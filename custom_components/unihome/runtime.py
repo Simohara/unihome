@@ -713,6 +713,7 @@ class UniHomeRuntime:
                 "devices": n,
                 "push": bool(getattr(t, "supports_push", False)),
                 "host": _host_of(t),
+                "channel": getattr(t, "channel", None),
                 "enabled": d.get("enabled", True), "source": d.get("source", "auto"),
                 "reason": d.get("reason", ""), "built": True,
             })
@@ -737,6 +738,25 @@ class UniHomeRuntime:
                 "last_sync": int(summ["fetched_at"]) if summ.get("fetched_at") else None,
                 "methods": methods if acc is not None else []}
 
+    def central_ssh_payload(self, opts: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Secret-free view of the hardware central hub SSH fast-link configuration."""
+        src = opts if opts is not None else self.option("central_ssh", {})
+        cssh = src.get("central_ssh") if isinstance(src, Mapping) and "central_ssh" in src else src
+        if not isinstance(cssh, Mapping):
+            cssh = {}
+        return {
+            "enabled": bool(cssh.get("enabled")),
+            "host": str(cssh.get("host") or ""),
+            "port": int(cssh.get("port") or 22),
+            "user": str(cssh.get("user") or "root"),
+            "key_path": str(cssh.get("key_path") or ""),
+            "has_password": bool(cssh.get("password")),
+            "mode": str(cssh.get("mode") or "ssh_tunnel"),
+            "remote_port": int(cssh.get("remote_port") or 0),
+            "lan_port": int(cssh.get("lan_port") or 18889),
+            "plaintext": bool(cssh.get("plaintext", True)),
+        }
+
     def hubs_payload(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
         opts = self.options
         built: dict[str, list[dict[str, Any]]] = {}
@@ -746,12 +766,14 @@ class UniHomeRuntime:
         xr = (built.get("xiaomihub") or [None])[0]
         xh = {"found": xr is not None, "name": "xiaomihub", "host": opts["xiaomihub"].get("host") or "",
               "state": xr["state"] if xr else "searching",
-              "rtt_ms": xr["rtt_ms"] if xr else None, "devices": xr["devices"] if xr else None}
+              "rtt_ms": xr["rtt_ms"] if xr else None, "devices": xr["devices"] if xr else None,
+              "channel": xr.get("channel") if xr else None}
         hosts = [str(h.get("host") or "") for h in opts.get("central_hosts") or []]
         exp_fn = getattr(self.account, "central_cert_expires", None)
         cert_exp = exp_fn() if callable(exp_fn) else None
         central = [{"name": r["name"], "host": r.get("host") or (hosts[i] if i < len(hosts) else ""),
                     "state": r["state"],
+                    "channel": r.get("channel") or "mtls",
                     "rtt_ms": r["rtt_ms"], "devices": r["devices"],
                     "cert_expires": int(cert_exp) if cert_exp else None}
                    for i, r in enumerate(built.get("central_mips") or [])]
@@ -766,7 +788,13 @@ class UniHomeRuntime:
         from .aqara import hub_rows
 
         aqara = hub_rows(opts, list(getattr(self.stack, "platforms", None) or []))
-        return {"xiaomihub": xh, "central": central, "gateways": gateways, "aqara": aqara}
+        return {
+            "xiaomihub": xh,
+            "central": central,
+            "central_ssh": self.central_ssh_payload(opts),
+            "gateways": gateways,
+            "aqara": aqara,
+        }
 
     def status_payload(self) -> dict[str, Any]:
         """``unihome/status`` (docs/ui.md)."""
@@ -792,12 +820,36 @@ class UniHomeRuntime:
         return sorted(rooms)
 
     def devices_payload(self) -> dict[str, Any]:
-        return {"devices": [self.device_payload(d) for d in self.hub.devices], "rooms": self.rooms()}
+        dids = list(self.hub.devices)
+        routes = self._routes_batch(dids)
+        transports = self._router_transports()
+        manual_keys = {k.upper() for k in (self.option("ble_bindkeys") or {})}
+        return {
+            "devices": [
+                self.device_payload(d, _route=routes.get(d), _transports=transports, _manual_keys=manual_keys)
+                for d in dids
+            ],
+            "rooms": self.rooms(),
+        }
 
-    def _bindkey(self, info: Any) -> tuple[str, str | None] | None:
+    def _routes_batch(self, dids: list[str]) -> dict[str, dict[str, Any]]:
+        fn = getattr(self.stack.router, "snapshot", None)
+        if not callable(fn) or not dids:
+            return {}
+        try:
+            snap = fn(dids) or {}
+            return {d: dict(v) for d, v in snap.items() if isinstance(v, Mapping)}
+        except Exception:
+            return {}
+
+    def _bindkey(self, info: Any, _manual_keys: set[str] | None = None) -> tuple[str, str | None] | None:
         if info.protocol not in ("ble", "mesh") and not info.mac:
             return None
-        manual = {k.upper() for k in (self.options.get("ble_bindkeys") or {})}
+        manual = (
+            _manual_keys
+            if _manual_keys is not None
+            else {k.upper() for k in (self.option("ble_bindkeys") or {})}
+        )
         if info.mac and info.mac.upper() in manual:
             return "set", "manual"
         src = self.account.bindkey_source(info.did) if self.account is not None and hasattr(
@@ -808,13 +860,20 @@ class UniHomeRuntime:
             return "missing", None
         return None
 
-    def device_payload(self, did: str) -> dict[str, Any]:
+    def device_payload(
+        self,
+        did: str,
+        *,
+        _route: Mapping[str, Any] | None = None,
+        _transports: list[tuple[str, Any]] | None = None,
+        _manual_keys: set[str] | None = None,
+    ) -> dict[str, Any]:
         """One ``unihome/devices`` row (docs/ui.md). Never carries tokens or keys."""
         info = self.hub.device(did)
-        route = self.route(did)
+        route = dict(_route) if _route is not None else self.route(did)
         metrics = self.path_metrics(did)
         paths = []
-        for name, t in self._router_transports():
+        for name, t in (_transports if _transports is not None else self._router_transports()):
             try:
                 if not t.can_reach(did):
                     continue
@@ -853,7 +912,7 @@ class UniHomeRuntime:
         if info.mac:
             row["mac"] = info.mac.upper()
         row["badge"] = bdg.route_badge(row, self.explain(did))
-        bk = self._bindkey(info)
+        bk = self._bindkey(info, _manual_keys=_manual_keys)
         if bk is not None:
             row["bindkey"] = bk[0]
             if bk[1]:
@@ -979,11 +1038,13 @@ class UniHomeRuntime:
         return [(i.value, i.description) for i in p.value_list]
 
     async def async_set(self, did: str, values: Mapping[tuple[int, int], Any]) -> None:
+        from unihome.core.types import is_write_ok
+
         try:
             res = await self.hub.set_props(did, dict(values))
         except Exception as e:
             raise HomeAssistantError(f"UniHome: set failed on {did}: {e}") from e
-        bad = [r for r in res if getattr(r, "code", 0) not in (0, 1)]
+        bad = [r for r in res if not is_write_ok(getattr(r, "code", 0))]
         self._notify(did, "prop", None)
         if bad or not res:
             code = bad[0].code if bad else -1
@@ -1066,14 +1127,21 @@ def _safe(fn: Any) -> Any:
         return {"error": type(e).__name__}
 
 
+_INTEGRATION_VERSION: str | None = None
+
+
 def integration_version() -> str:
+    global _INTEGRATION_VERSION
+    if _INTEGRATION_VERSION is not None:
+        return _INTEGRATION_VERSION
     import json
     from pathlib import Path
 
     try:
-        return str(json.loads((Path(__file__).parent / "manifest.json").read_text())["version"])
+        _INTEGRATION_VERSION = str(json.loads((Path(__file__).parent / "manifest.json").read_text())["version"])
     except Exception:
-        return "0"
+        _INTEGRATION_VERSION = "0"
+    return _INTEGRATION_VERSION
 
 
 def room_of(info: Any) -> str | None:

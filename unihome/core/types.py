@@ -27,6 +27,13 @@ DEFAULT_PRIORITY: dict[TransportKind, int] = {
     TransportKind.BLE: 50,
 }
 
+# MIoT set_properties result codes indicating acceptance: 0 = done, 1 = accepted asynchronously.
+MIOT_WRITE_OK = frozenset({0, 1})
+
+
+def is_write_ok(code: int | None) -> bool:
+    return code in MIOT_WRITE_OK
+
 
 @dataclass(frozen=True, slots=True)
 class PropKey:

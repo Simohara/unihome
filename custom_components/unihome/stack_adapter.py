@@ -70,6 +70,10 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
     lan["options"] = {"subscribe": bool(options.get("lan_subscribe", True))}
     if options.get("central_client_id"):
         lan["options"]["client_id"] = str(options["central_client_id"])
+    cssh = options.get("central_ssh")
+    if isinstance(cssh, Mapping) and cssh.get("enabled") and cssh.get("host"):
+        cm = transports.setdefault("central_mips", {"enabled": None})
+        cm.setdefault("options", {})["ssh"] = dict(cssh)
     xh = options.get("xiaomihub") or {}
     gateways = [dict(g) for g in options.get("gateways") or () if isinstance(g, Mapping) and g.get("host")]
     return {
@@ -195,6 +199,11 @@ def _preload_sync_resources() -> None:
     try:
         from unihome.core.customizes.miio2miot import for_model
         for_model("_preload_")
+    except Exception:
+        pass
+    try:
+        from .runtime import integration_version
+        integration_version()
     except Exception:
         pass
 

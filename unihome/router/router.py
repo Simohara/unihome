@@ -64,7 +64,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from unihome.core.bus import AVAILABILITY, EVENT, PROP, EventBus
-from unihome.core.types import ActionCall, Event, PropKey, PropValue, TransportKind
+from unihome.core.types import ActionCall, Event, PropKey, PropValue, TransportKind, is_write_ok
 from unihome.transports.base import NotSupported, Transport, TransportError
 
 from .breaker import BreakerState, CircuitBreaker
@@ -989,7 +989,7 @@ class TransportRouter:
                       t: Transport, cuts: list[tuple[Transport, float]], sent_at: float) -> None:
         """Bookkeeping after a write for ``did`` (routed at ``sent_at``) landed on ``t``."""
         now = self._clock()
-        ok = {pv.key for pv in res if pv.code in (0, 1)}
+        ok = {pv.key for pv in res if is_write_ok(pv.code)}
         gs = self._guards.get(did)
         if gs:
             for g in gs.values():

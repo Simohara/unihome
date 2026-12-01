@@ -101,6 +101,18 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "poll_interval": 60,
     "xiaomihub": {"host": "", "mqtt_port": 0},   # empty host / 0 port = auto
     "central_hosts": [],                        # filled by HA zeroconf discovery (browse only)
+    "central_ssh": {                            # optional SSH fast-link to hardware central hub
+        "enabled": False,
+        "host": "",
+        "port": 22,
+        "user": "root",
+        "key_path": "",
+        "password": "",
+        "mode": "ssh_tunnel",
+        "remote_port": 0,
+        "lan_port": 18889,
+        "plaintext": True,
+    },
     "gateways": [],                             # rooted gateways, filled by the root wizard
     "ble_local_radio": False,                   # scan with this host's own BLE adapter (bleak)
     "ble_bindkeys": {},                         # MAC -> hex key (secret, never echoed)
@@ -125,7 +137,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
 # changing only these keys does not rebuild the stack (applied live)
 CONF_CENTRAL_CLIENT_ID = "central_client_id"   # persistent hub client id (P0-9)
 LIVE_KEYS = frozenset({"pins", "filters", "display", CONF_CENTRAL_CLIENT_ID})
-SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password")
+SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password", "central_ssh_password")
 
 LOG_BUFFER = 500
 PUSH_COALESCE_S = 0.25

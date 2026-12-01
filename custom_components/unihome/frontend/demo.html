@@ -126,8 +126,9 @@ const status = () => ({
   latency_history: hist,
   cloud: cloudState,
   hubs: {
-    xiaomihub: { found: true, name: "xiaomihub", host: "10.0.0.5", state: options.xiaomihub_enabled ? "connected" : "disabled", rtt_ms: 6.2, devices: 4 },
-    central: [{ did: "central-1", name: "米家中枢网关", host: "10.0.0.8", state: options.central_enabled ? "connected" : "disabled", rtt_ms: 18.4, devices: 2 }],
+    xiaomihub: { found: true, name: "xiaomihub", host: "10.0.0.5", state: options.xiaomihub_enabled ? "connected" : "disabled", rtt_ms: 6.2, devices: 4, channel: "link-tcp" },
+    central: [{ did: "central-1", name: "米家中枢网关", host: "10.0.0.8", state: options.central_enabled ? "connected" : "disabled", channel: centralSsh.enabled ? centralSsh.mode : "mtls", rtt_ms: 18.4, devices: 2 }],
+    central_ssh: { ...centralSsh },
     gateways: [{ host: "10.0.0.20", name: "多模网关", model: "lumi.gateway.mcn001", rooted: true, state: "connected", devices: 4 }],
   },
 });
@@ -152,7 +153,11 @@ const fltPreview = (f) => { const keep = DEVICES.filter((d) => !(f.devices.items
 const fltChoices = () => { const cnt = (k) => { const m = {}; for (const d of DEVICES) if (d[k]) m[d[k]] = (m[d[k]] || 0) + 1; return Object.entries(m).map(([value, count]) => ({ value, count })); };
   return { homes: [{ value: "我的家", count: DEVICES.length }], rooms: cnt("room"), connection: cnt("protocol"), models: cnt("model"), devices: DEVICES.map((d) => ({ did: d.did, name: d.name, model: d.model, room: d.room || "", home: "我的家", connection: d.protocol })) }; };
 
+let centralSsh = { enabled: false, host: "", port: 22, user: "root", key_path: "", has_password: false, mode: "ssh_tunnel", remote_port: 0, lan_port: 18889, plaintext: true };
 const HANDLERS = {
+  "unihome/central_ssh_probe": (m) => ({ reachable: true, host: m.host, model: "RD08-demo", ports: [1883, 18883], local_mips_port: 1883, plaintext_available: true, has_socat: true, has_python3: false, central_running: true, recommended_mode: "lan_direct", error: "" }),
+  "unihome/central_ssh_save": (m) => { centralSsh = { ...centralSsh, enabled: m.enabled !== false, host: m.host, port: m.port || 22, user: m.user || "root", key_path: m.key_path || "", has_password: !!(m.password || (m.keep_password && centralSsh.has_password)), mode: m.mode || "ssh_tunnel", plaintext: m.plaintext !== false }; return { central_ssh: { ...centralSsh } }; },
+  "unihome/central_ssh_clear": () => { centralSsh = { enabled: false, host: "", port: 22, user: "root", key_path: "", has_password: false, mode: "ssh_tunnel", remote_port: 0, lan_port: 18889, plaintext: true }; return { ok: true, central_ssh: { ...centralSsh } }; },
   "unihome/display_set": (m) => ({ did: m.did, key: m.key, display: m.options }),
   "unihome/gateway_control": (m) => ({ plan: { action: m.action, gateway: m.gateway || "10.0.0.20", warning: m.action === "force_pair" ? "Local force pairing without cloud approval." : "", steps: [{ via: "mqtt", target: "zigbee/send", summary: `(demo) ${m.action}` }] }, ran: m.dry_run === false && m.confirm === m.action, dry_run: m.dry_run !== false, results: [] }),
   "unihome/spec_refresh": (m) => ({ devices: m.did ? 1 : DEVICES.length, entities: 0, failed: [], specs: 1 }),

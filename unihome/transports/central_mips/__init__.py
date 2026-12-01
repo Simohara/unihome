@@ -1,9 +1,13 @@
-"""CENTRAL_MIPS transport: Xiaomi central hub LAN TLS MQTT (zero config)."""
+"""CENTRAL_MIPS transport: Xiaomi central hub LAN TLS MQTT (zero config) + SSH fast-link."""
 from .certs import CertBundle, CertProvider, CertSlot, CertsUnavailable, FileCertProvider, StaticCertProvider
+from .ssh_bridge import CentralSshBridge, CentralSshConfig, CentralSshError, CentralSshProbe, probe_central_ssh
 from .transport import CentralMipsConfig, CentralMipsTransport
 
-__all__ = ["CentralMipsTransport", "CentralMipsConfig", "CertBundle", "CertProvider",
-           "CertSlot", "CertsUnavailable", "FileCertProvider", "StaticCertProvider"]
+__all__ = [
+    "CentralMipsTransport", "CentralMipsConfig",
+    "CentralSshBridge", "CentralSshConfig", "CentralSshError", "CentralSshProbe", "probe_central_ssh",
+    "CertBundle", "CertProvider", "CertSlot", "CertsUnavailable", "FileCertProvider", "StaticCertProvider",
+]
 
 
 class _SyncCertAdapter:

@@ -394,6 +394,10 @@ class Stack:
                     return True, f"link port open on {host}:{lport}", found_on, []
             return False, f"nothing listening on {host}:{port}", {}, []
         if kind is TransportKind.CENTRAL_MIPS:
+            topts = o["transports"].get(kind, {}).get("options", {})
+            ssh = topts.get("ssh")
+            if isinstance(ssh, Mapping) and ssh.get("enabled") and ssh.get("host"):
+                return True, f"SSH fast-link configured ({ssh['host']})", {}, []
             if p.zeroconf is None:
                 return False, "no zeroconf browser provided", {}, []
             try:

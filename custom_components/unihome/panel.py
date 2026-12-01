@@ -12,13 +12,18 @@ from .const import DOMAIN, PANEL_ELEMENT, PANEL_ICON, PANEL_STATIC_URL, PANEL_TI
 _LOG = logging.getLogger(__name__)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PANEL_FILE = "unihome-panel.js"
+_VERSION: str | None = None
 
 
 def _version() -> str:
+    global _VERSION
+    if _VERSION is not None:
+        return _VERSION
     try:
-        return str(json.loads((Path(__file__).parent / "manifest.json").read_text())["version"])
+        _VERSION = str(json.loads((Path(__file__).parent / "manifest.json").read_text())["version"])
     except Exception:
-        return "0"
+        _VERSION = "0"
+    return _VERSION
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:
@@ -34,11 +39,20 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return
     from homeassistant.components import panel_custom
 
+    exec_job = getattr(hass, "async_add_executor_job", None)
+    if _VERSION is not None:
+        ver = _VERSION
+    elif callable(exec_job):
+        ver = await exec_job(_version)
+    else:
+        import asyncio
+
+        ver = await asyncio.to_thread(_version)
     await panel_custom.async_register_panel(
         hass,
         webcomponent_name=PANEL_ELEMENT,
         frontend_url_path=PANEL_URL_PATH,
-        module_url=f"{PANEL_STATIC_URL}/{PANEL_FILE}?v={_version()}",
+        module_url=f"{PANEL_STATIC_URL}/{PANEL_FILE}?v={ver}",
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
         require_admin=True,
