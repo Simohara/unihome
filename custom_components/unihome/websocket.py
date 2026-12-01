@@ -488,11 +488,132 @@ async def ws_gateway_control(hass: HomeAssistant, connection: Any, msg: dict) ->
     connection.send_result(msg["id"], res)
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "unihome/central_ssh_probe",
+    vol.Required("host"): str,
+    vol.Optional("port", default=22): int,
+    vol.Optional("user", default="root"): str,
+    vol.Optional("key_path", default=""): str,
+    vol.Optional("password", default=""): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    """Read-only SSH probe of a Xiaomi hardware central hub router."""
+    rt = _need_rt(hass, connection, msg)
+    if rt is None:
+        return
+    from unihome.transports.central_mips.ssh_bridge import CentralSshConfig, probe_central_ssh
+
+    from .redact import MASK
+
+    stored = rt.option("central_ssh") or {}
+    host = str(msg.get("host") or "").strip()
+    pwd = str(msg.get("password") or "")
+    if (not pwd or pwd == MASK) and host and host == str(stored.get("host") or ""):
+        pwd = str(stored.get("password") or "")
+    try:
+        cfg = CentralSshConfig(
+            enabled=True,
+            host=host,
+            port=int(msg.get("port", 22)),
+            user=str(msg.get("user") or "root"),
+            key_path=str(msg.get("key_path") or ""),
+            password=pwd,
+        ).validated()
+    except ValueError as e:
+        connection.send_error(msg["id"], "invalid_settings", str(e))
+        return
+    res = await probe_central_ssh(cfg)
+    connection.send_result(msg["id"], res.to_dict())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "unihome/central_ssh_save",
+    vol.Optional("enabled", default=True): bool,
+    vol.Required("host"): str,
+    vol.Optional("port", default=22): int,
+    vol.Optional("user", default="root"): str,
+    vol.Optional("key_path", default=""): str,
+    vol.Optional("password"): str,
+    vol.Optional("keep_password", default=False): bool,
+    vol.Optional("mode", default="ssh_tunnel"): vol.In(("ssh_tunnel", "lan_direct")),
+    vol.Optional("remote_port", default=0): int,
+    vol.Optional("lan_port", default=18889): int,
+    vol.Optional("plaintext", default=True): bool,
+})
+@websocket_api.require_admin
+@callback
+def ws_central_ssh_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    """Validate and save hardware central hub SSH fast-link settings (never echoes password)."""
+    rt = _need_rt(hass, connection, msg)
+    if rt is None:
+        return
+    from unihome.transports.central_mips.ssh_bridge import CentralSshConfig
+
+    from .redact import MASK
+
+    stored = rt.option("central_ssh") or {}
+    raw_pwd = msg.get("password")
+    if raw_pwd == MASK or (not raw_pwd and msg.get("keep_password")):
+        pwd = str(stored.get("password") or "")
+    else:
+        pwd = str(raw_pwd or "")
+    try:
+        cfg = CentralSshConfig(
+            enabled=bool(msg.get("enabled", True)),
+            host=str(msg.get("host") or "").strip(),
+            port=int(msg.get("port", 22)),
+            user=str(msg.get("user") or "root"),
+            key_path=str(msg.get("key_path") or "").strip(),
+            password=pwd,
+            mode=str(msg.get("mode") or "ssh_tunnel"),
+            remote_port=int(msg.get("remote_port", 0)),
+            lan_port=int(msg.get("lan_port", 18889)),
+            plaintext=bool(msg.get("plaintext", True)),
+        ).validated()
+    except ValueError as e:
+        connection.send_error(msg["id"], "invalid_settings", str(e))
+        return
+    saved = {
+        "enabled": cfg.enabled,
+        "host": cfg.host,
+        "port": cfg.port,
+        "user": cfg.user,
+        "key_path": cfg.key_path,
+        "password": cfg.password,
+        "mode": cfg.mode,
+        "remote_port": cfg.remote_port,
+        "lan_port": cfg.lan_port,
+        "plaintext": cfg.plaintext,
+    }
+    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_ssh": saved})
+    connection.send_result(msg["id"], {"central_ssh": rt.central_ssh_payload({"central_ssh": saved})})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "unihome/central_ssh_clear"})
+@websocket_api.require_admin
+@callback
+def ws_central_ssh_clear(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    """Disable and remove saved hardware central hub SSH fast-link credentials."""
+    rt = _need_rt(hass, connection, msg)
+    if rt is None:
+        return
+    import copy
+
+    from .const import DEFAULT_OPTIONS
+
+    blank = copy.deepcopy(DEFAULT_OPTIONS["central_ssh"])
+    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_ssh": blank})
+    connection.send_result(msg["id"], {"ok": True, "central_ssh": rt.central_ssh_payload({"central_ssh": blank})})
+
+
 COMMANDS = (
     ws_devices, ws_status, ws_cloud_login_start, ws_cloud_login_poll, ws_root_detect,
     ws_root_plan, ws_root_execute, ws_settings_get, ws_settings_set, ws_logs, ws_subscribe,
     ws_path_set, ws_filters_get, ws_filters_preview, ws_filters_set,
     ws_spec_refresh, ws_display_set, ws_gateway_control,
+    ws_central_ssh_probe, ws_central_ssh_save, ws_central_ssh_clear,
 )
 
 

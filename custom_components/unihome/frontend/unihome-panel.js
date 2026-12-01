@@ -23,6 +23,9 @@ export const WS = {
   SPEC_REFRESH: "unihome/spec_refresh",
   DISPLAY_SET: "unihome/display_set",
   GATEWAY_CONTROL: "unihome/gateway_control",
+  CENTRAL_SSH_PROBE: "unihome/central_ssh_probe",
+  CENTRAL_SSH_SAVE: "unihome/central_ssh_save",
+  CENTRAL_SSH_CLEAR: "unihome/central_ssh_clear",
 };
 const FILTER_CATS = ["rooms", "connection", "models", "devices"];
 
@@ -124,21 +127,22 @@ const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
 const HISTORY = 60;
 
 const CSS = `
-:host{display:block;min-height:100vh;background:var(--primary-background-color,#fafafa);color:var(--primary-text-color,#212121);font-family:var(--paper-font-body1_-_font-family,Roboto,"Noto Sans SC","PingFang SC",sans-serif);
+:host{display:block;min-height:100vh;color-scheme:light dark;container-type:inline-size;background:var(--primary-background-color,#fafafa);color:var(--primary-text-color,#212121);font-family:var(--paper-font-body1_-_font-family,Roboto,"Noto Sans SC","PingFang SC",sans-serif);
  --uh-card:var(--ha-card-background,var(--card-background-color,#fff));--uh-radius:var(--ha-card-border-radius,12px);--uh-div:var(--divider-color,rgba(0,0,0,.12));
  --uh-pri:var(--primary-color,#03a9f4);--uh-sec:var(--secondary-text-color,#727272);--uh-ok:var(--success-color,#43a047);--uh-warn:var(--warning-color,#ffa600);--uh-err:var(--error-color,#db4437);
- --uh-soft:color-mix(in srgb,var(--uh-pri) 12%,transparent)}
+ --uh-soft:color-mix(in srgb,var(--uh-pri) 12%,transparent);--uh-elev:0 2px 10px color-mix(in srgb,var(--primary-text-color,#212121) 8%,transparent)}
 *{box-sizing:border-box}
 a{color:var(--uh-pri)}
+:is(button,input,select,textarea,a):focus-visible{outline:2px solid var(--uh-pri);outline-offset:2px}
 .mdi{fill:currentColor;flex:none;vertical-align:middle}
 header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;height:var(--header-height,56px);padding:0 12px;background:var(--app-header-background-color,var(--uh-pri));color:var(--app-header-text-color,#fff);border-bottom:var(--app-header-border-bottom,none)}
-header h1{font-size:20px;font-weight:400;margin:0 8px 0 4px;white-space:nowrap}
-header .sub{opacity:.75;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header h1{font-size:20px;font-weight:500;margin:0 8px 0 4px;white-space:nowrap;letter-spacing:-.01em}
+header .sub{opacity:.8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header .sp{flex:1}
-.ib{background:none;border:0;color:inherit;width:40px;height:40px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.ib{background:none;border:0;color:inherit;width:40px;height:40px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s}
 .ib:hover{background:rgba(127,127,127,.18)}
-nav{position:sticky;top:var(--header-height,56px);z-index:2;display:flex;gap:4px;overflow-x:auto;padding:8px 12px;background:var(--primary-background-color,#fafafa);border-bottom:1px solid var(--uh-div);scrollbar-width:none}
-nav button{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--uh-sec);padding:8px 12px;border-radius:999px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+nav{position:sticky;top:var(--header-height,56px);z-index:2;display:flex;gap:4px;overflow-x:auto;padding:8px 12px;background:color-mix(in srgb,var(--primary-background-color,#fafafa) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--uh-div);scrollbar-width:none}
+nav button{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--uh-sec);padding:8px 14px;border-radius:999px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
 nav button:hover{background:var(--uh-soft)}
 nav button.on{background:var(--uh-soft);color:var(--uh-pri);font-weight:500}
 main{max-width:1280px;margin:0 auto;padding:16px}
@@ -186,11 +190,12 @@ input:focus,select:focus{outline:2px solid var(--uh-pri);outline-offset:-1px;bor
 .btn.danger{background:var(--uh-err);color:#fff;border-color:transparent}
 .btn[disabled]{opacity:.45;cursor:not-allowed;filter:none}
 .btn.sm{padding:4px 10px;min-height:30px;font-size:13px}
-.dev{display:flex;flex-direction:column;gap:10px;transition:box-shadow .15s}
+.dev{display:flex;flex-direction:column;gap:10px;transition:border-color .15s,box-shadow .15s}
+.dev:hover{border-color:color-mix(in srgb,var(--uh-pri) 36%,var(--uh-div));box-shadow:var(--uh-elev)}
 .dev.off{opacity:.62}
 .dev .top{display:flex;align-items:center;gap:12px}
-.dev .di{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(127,127,127,.12);color:var(--uh-sec);flex:none}
-.dev .di.act{background:color-mix(in srgb,var(--state-active-color,var(--uh-warn)) 18%,transparent);color:var(--state-active-color,var(--uh-warn))}
+.dev .di{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(127,127,127,.12);color:var(--uh-sec);flex:none;transition:background .15s,color .15s}
+.dev .di.act{background:color-mix(in srgb,var(--state-active-color,var(--uh-warn)) 18%,transparent);color:var(--state-active-color,var(--uh-warn));box-shadow:0 0 0 3px color-mix(in srgb,var(--state-active-color,var(--uh-warn)) 10%,transparent)}
 .dev .t{flex:1;min-width:0}
 .dev .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dev .t small{color:var(--uh-sec);font-size:12px}
@@ -212,6 +217,12 @@ input:focus,select:focus{outline:2px solid var(--uh-pri);outline-offset:-1px;bor
 .banner .mdi{color:var(--uh-pri);margin-top:1px}
 .banner.warn{background:color-mix(in srgb,var(--uh-warn) 14%,transparent)}.banner.warn .mdi{color:var(--uh-warn)}
 .banner.err{background:color-mix(in srgb,var(--uh-err) 12%,transparent)}.banner.err .mdi{color:var(--uh-err)}
+.banner.ok{background:color-mix(in srgb,var(--uh-ok) 13%,transparent)}.banner.ok .mdi{color:var(--uh-ok)}
+.loc-pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ssh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 14px;margin:10px 0}
+.ssh-grid label{display:grid;gap:4px;font-size:13px;color:var(--uh-sec)}
+.ssh-check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--primary-text-color);cursor:pointer;margin:6px 0 12px}
+.ssh-check input{width:18px;height:18px;min-height:0;accent-color:var(--uh-pri)}
 .steps{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
 .steps span{font-size:13px;padding:6px 12px;border-radius:999px;background:rgba(127,127,127,.12);color:var(--uh-sec)}
 .steps span.on{background:var(--uh-pri);color:var(--text-primary-color,#fff)}
@@ -257,6 +268,9 @@ section.room h2{font-size:15px;font-weight:500;margin:0 0 10px 2px;display:flex;
 .pdet .x{border-top:0;padding-top:0;font-size:13px;display:grid;gap:6px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 18px;border-radius:8px;font-size:14px;z-index:9;box-shadow:0 3px 10px rgba(0,0,0,.3)}
 .spin{animation:uhspin 1s linear infinite}@keyframes uhspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}}
+@media (pointer:coarse){.chip,.btn.sm{min-height:38px;padding:6px 14px}}
+@container (max-width:640px){main{padding:10px}.grid{gap:10px}.g2,.gd{grid-template-columns:1fr}.set{grid-template-columns:1fr auto}.set>:nth-child(2){grid-column:1/-1;grid-row:2}header .sub{display:none}}
 @media (max-width:600px){main{padding:10px}.grid{gap:10px}.g2,.gd{grid-template-columns:1fr}.set{grid-template-columns:1fr auto}.set>:nth-child(2){grid-column:1/-1;grid-row:2}header .sub{display:none}}
 `;
 
@@ -268,15 +282,18 @@ class UniHomePanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._s = {
       page: "devices", sub: "paths", status: null, devices: null, rooms: [], err: "",
-      q: "", room: "", online: "", expanded: new Set(),
+      q: "", room: "", online: "", loc: "", expanded: new Set(),
       hist: {}, logs: [], logLevel: "INFO", logQ: "", follow: true,
       settings: null, schema: [], draft: {},
-      wiz: null, cloud: null, keyDraft: {}, toast: "",
+      wiz: null, cloud: null, keyDraft: {}, cssh: null, csshProbe: null, toast: "",
       langPref: (typeof localStorage !== "undefined" && localStorage.getItem("unihome.lang")) || "auto",
     };
     this._busy = new Set();
     this._unsub = null;
     this._raf = 0;
+    this._mount = null;
+    this._eidStates = null;
+    this._lastLang = "";
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
@@ -289,16 +306,41 @@ class UniHomePanel extends HTMLElement {
   set hass(h) {
     const first = !this._hass;
     const oldConn = this._hass && this._hass.connection;
+    const lang = (h && (h.locale?.language || h.language)) || "";
+    const langChanged = !first && lang !== this._lastLang;
     this._hass = h;
-    if (first || (oldConn && oldConn !== h.connection)) this._init();
+    if (first || (oldConn && oldConn !== h.connection)) { this._lastLang = lang; this._init(); }
+    else if (langChanged) { this._lastLang = lang; this._render(); }
     else if (this._view === "devices" || this._view === "paths") {
-      // do not repaint under an open dropdown or a slider being dragged
+      // do not repaint under an open dropdown or a slider being dragged,
+      // and skip HA ticks where no UniHome entity state changed
       const a = this.shadowRoot.activeElement;
       if (a && (a.tagName === "SELECT" || a.type === "range")) return;
+      if (!this._hassDirty(h)) return;
       this._render();
     }
   }
   get hass() { return this._hass; }
+  _hassDirty(h) {
+    const states = h && h.states;
+    if (!states) return false;
+    if (!this._eidStates) return true;
+    for (const d of this._s.devices || []) {
+      for (const e of d.entities || []) {
+        if (e.entity_id && states[e.entity_id] !== this._eidStates.get(e.entity_id)) return true;
+      }
+    }
+    return false;
+  }
+  _snapEidStates() {
+    const states = this._hass && this._hass.states;
+    if (!states || !this._s.devices) return;
+    const m = new Map();
+    for (const d of this._s.devices) {
+      for (const e of d.entities || []) if (e.entity_id) m.set(e.entity_id, states[e.entity_id]);
+    }
+    this._eidStates = m;
+  }
   set narrow(v) { this._narrow = v; this._render(); }
   set panel(p) { this._panel = p; }
   set route(r) {
@@ -342,6 +384,22 @@ class UniHomePanel extends HTMLElement {
     this._s.status = st || {};
     const lh = (st && st.latency_history) || {};
     for (const [k, arr] of Object.entries(lh)) this._s.hist[k] = arr.slice(-HISTORY);
+    if (!this._s.cssh && st && st.hubs) this._syncCssh(st.hubs);
+  }
+  _syncCssh(hubs) {
+    const cs = (hubs && hubs.central_ssh) || {};
+    const hintHost = (hubs && hubs.central && hubs.central[0] && hubs.central[0].host) || "";
+    this._s.cssh = {
+      enabled: !!cs.enabled,
+      host: cs.host || hintHost || "",
+      port: cs.port || 22,
+      user: cs.user || "root",
+      key_path: cs.key_path || "",
+      password: "",
+      has_password: !!cs.has_password,
+      mode: cs.mode || "ssh_tunnel",
+      plaintext: cs.plaintext !== false,
+    };
   }
 
   _setDevices(res) {
@@ -402,9 +460,11 @@ class UniHomePanel extends HTMLElement {
         const r = await this._ws(WS.LOGS, { limit: 500 });
         this._s.logs = (r && r.lines) || [];
       } else if (page === "settings" || page === "keys" || page === "hubs") {
-        const r = await this._ws(WS.SETTINGS_GET);
+        const reqs = page === "hubs" ? [this._ws(WS.SETTINGS_GET), this._ws(WS.STATUS)] : [this._ws(WS.SETTINGS_GET)];
+        const [r, st] = await Promise.all(reqs);
         this._s.settings = (r && r.options) || {};
         this._s.schema = (r && r.schema) || [];
+        if (st) this._setStatus(st);
         if (page === "settings") this._s.draft = {};
       } else if (page === "import") {
         const r = await this._ws(WS.FILTERS_GET);
@@ -436,6 +496,7 @@ class UniHomePanel extends HTMLElement {
     if (k === "q" || k === "logQ") { this._s[k] = el.value; this._render(); }
     else if (k.startsWith("wiz.")) { this._s.wiz[k.slice(4)] = el.value; this._render(); }
     else if (k.startsWith("key.")) { this._s.keyDraft[k.slice(4)] = el.value; this._render(); }
+    else if (k.startsWith("cssh.")) { this._ensureCssh()[k.slice(5)] = el.value; this._render(); }
     else if (k.startsWith("set.")) { this._setDraft(k.slice(4), el); }
   }
   _onChange(e) {
@@ -447,8 +508,17 @@ class UniHomePanel extends HTMLElement {
     if (k === "room" || k === "online" || k === "logLevel") { this._s[k] = el.value; this._render(); }
     else if (k === "lang") { this._s.langPref = el.value; try { localStorage.setItem("unihome.lang", el.value); } catch (x) {} this._render(); }
     else if (k === "region") { this._s.cloudRegion = el.value; }
+    else if (k.startsWith("cssh.")) {
+      const f = k.slice(5), c = this._ensureCssh();
+      c[f] = el.type === "checkbox" ? el.checked : (f === "port" ? parseInt(el.value, 10) || 22 : el.value);
+      this._render();
+    }
     else if (k.startsWith("flt.")) this._fltChange(k.slice(4), el);
     else if (k.startsWith("set.")) this._setDraft(k.slice(4), el);
+  }
+  _ensureCssh() {
+    if (!this._s.cssh) this._syncCssh(this._s.status && this._s.status.hubs);
+    return this._s.cssh;
   }
 
   // Backlog P0-5: home picker + include/exclude filters, live matching count before saving
@@ -490,6 +560,7 @@ class UniHomePanel extends HTMLElement {
         case "menu": return this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }));
         case "reload": return this._init();
         case "room": s.room = s.room === ds.v ? "" : ds.v; return this._render();
+        case "loc": s.loc = s.loc === ds.v ? "" : ds.v; return this._render();
         case "expand": s.expanded.has(ds.did) ? s.expanded.delete(ds.did) : s.expanded.add(ds.did); return this._render();
         case "svc": {
           if (ds.confirm && !window.confirm(this.t[ds.confirm])) return;
@@ -566,6 +637,38 @@ class UniHomePanel extends HTMLElement {
           return this._render();
         }
         case "gw_ctl_close": s.gwCtl = null; return this._render();
+        case "cssh_probe": {
+          const c = this._ensureCssh();
+          if (!c.host.trim()) return;
+          this._busy.add("cssh"); this._render();
+          s.csshProbe = await this._ws(WS.CENTRAL_SSH_PROBE, {
+            host: c.host.trim(), port: Number(c.port) || 22, user: c.user || "root",
+            key_path: c.key_path || "", password: c.password || "",
+          }).finally(() => this._busy.delete("cssh"));
+          if (s.csshProbe && s.csshProbe.reachable && s.csshProbe.recommended_mode) c.mode = s.csshProbe.recommended_mode;
+          return this._render();
+        }
+        case "cssh_save": {
+          const c = this._ensureCssh();
+          if (!c.host.trim()) return;
+          this._busy.add("cssh"); this._render();
+          const r = await this._ws(WS.CENTRAL_SSH_SAVE, {
+            enabled: true, host: c.host.trim(), port: Number(c.port) || 22, user: c.user || "root",
+            key_path: c.key_path || "", password: c.password || "", keep_password: !c.password && !!c.has_password,
+            mode: c.mode || "ssh_tunnel", plaintext: c.plaintext !== false,
+          }).finally(() => this._busy.delete("cssh"));
+          if (r && r.central_ssh) s.cssh = { ...r.central_ssh, password: "" };
+          this._toast(this.t.saved);
+          return this._loadPage("hubs");
+        }
+        case "cssh_clear": {
+          this._busy.add("cssh"); this._render();
+          const r = await this._ws(WS.CENTRAL_SSH_CLEAR).finally(() => this._busy.delete("cssh"));
+          s.csshProbe = null;
+          s.cssh = r && r.central_ssh ? { ...r.central_ssh, password: "" } : null;
+          this._toast(this.t.saved);
+          return this._loadPage("hubs");
+        }
         case "set_toggle": {
           const r = await this._ws(WS.SETTINGS_SET, { options: { [ds.key]: !(s.settings && s.settings[ds.key]) } });
           s.settings = (r && r.options) || s.settings; this._toast(this.t.saved);
@@ -659,13 +762,26 @@ class UniHomePanel extends HTMLElement {
     else if (!s.status) body = `<div class="empty">${icon("refresh", 40, "spin")}<p>${t.loading}</p></div>`;
     else body = this[`_p_${this._view}`]();
     const narrow = this._narrow;
-    root.innerHTML = `<style>${CSS}</style>
-<header>${narrow ? `<button class="ib" data-a="menu" title="menu">${icon("menu", 24)}</button>` : ""}
+    const html = `
+<header>${narrow ? `<button class="ib" data-a="menu" title="menu" aria-label="menu">${icon("menu", 24)}</button>` : ""}
 ${icon("home-automation", 26)}<h1>${t.title}</h1><span class="sub">${t.subtitle}</span><span class="sp"></span>
-<button class="ib" data-a="reload" title="${t.refresh}">${icon("refresh", 22)}</button></header>
-<nav>${TOP.map(([p, ic]) => `<button class="${s.page === p ? "on" : ""}" data-a="nav" data-p="${p}">${icon(ic, 18)}${t["nav_" + p]}</button>`).join("")}</nav>
-${s.page === "advanced" ? `<nav class="subnav">${ADV.map(([p, ic]) => `<button class="${s.sub === p ? "on" : ""}" data-a="nav" data-p="${p}">${icon(ic, 16)}${t["nav_" + p]}</button>`).join("")}</nav>` : ""}
-<main>${body}</main>${s.toast ? `<div class="toast">${esc(s.toast)}</div>` : ""}`;
+<button class="ib" data-a="reload" title="${t.refresh}" aria-label="${esc(t.refresh)}">${icon("refresh", 22)}</button></header>
+<nav aria-label="${esc(t.nav_devices)}">${TOP.map(([p, ic]) => `<button class="${s.page === p ? "on" : ""}" ${s.page === p ? 'aria-current="page"' : ""} data-a="nav" data-p="${p}">${icon(ic, 18)}${t["nav_" + p]}</button>`).join("")}</nav>
+${s.page === "advanced" ? `<nav class="subnav" aria-label="${esc(t.nav_advanced)}">${ADV.map(([p, ic]) => `<button class="${s.sub === p ? "on" : ""}" ${s.sub === p ? 'aria-current="page"' : ""} data-a="nav" data-p="${p}">${icon(ic, 16)}${t["nav_" + p]}</button>`).join("")}</nav>` : ""}
+<main>${body}</main>${s.toast ? `<div class="toast" role="status" aria-live="polite">${esc(s.toast)}</div>` : ""}`;
+    if (typeof document !== "undefined") {
+      if (!this._mount) {
+        const st = document.createElement("style");
+        st.textContent = CSS;
+        const m = document.createElement("div");
+        root.replaceChildren(st, m);
+        this._mount = m;
+      }
+      this._mount.innerHTML = html;
+    } else {
+      root.innerHTML = `<style>${CSS}</style>${html}`;
+    }
+    this._snapEidStates();
     if (focus) {
       const el = root.querySelector(`[data-bind="${focus.k}"]`);
       if (el) { el.focus(); try { if (focus.a != null) el.setSelectionRange(focus.a, focus.b); } catch (e) {} }
@@ -745,21 +861,27 @@ ${list.length ? list.map((d) => this._pathRow(d)).join("") : `<div class="empty"
     return (s.devices || []).filter((d) =>
       (!s.room || (s.room === "-" ? !d.room : d.room === s.room)) &&
       (!s.online || (s.online === "on" ? d.online : !d.online)) &&
+      (!s.loc || (s.loc === "off" ? !d.online : localityOf(d) === s.loc)) &&
       (!q || [d.name, d.model, d.did, d.room, d.ip, d.path].some((v) => v && String(v).toLowerCase().includes(q))))
       .sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || String(a.room || "~").localeCompare(String(b.room || "~")) || String(a.name).localeCompare(String(b.name)));
   }
 
   // Simple view: rooms -> device cards with live controls and one path badge.
   _p_devices() {
-    const t = this.t, s = this._s, list = this._filteredDevices(), cloud = (s.status && s.status.cloud) || {};
+    const t = this.t, s = this._s, all = s.devices || [], list = this._filteredDevices(), cloud = (s.status && s.status.cloud) || {};
     const groups = new Map();
     for (const d of list) { const k = d.room || ""; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(d); }
     const keys = [...groups.keys()].sort((x, y) => (x === "") - (y === "") || x.localeCompare(y));
-    const rooms = s.rooms.filter((r) => (s.devices || []).some((d) => d.room === r));
-    const chip = (v, label) => `<button class="chip ${s.room === v ? "on" : ""}" data-a="room" data-v="${esc(v)}">${esc(label)}</button>`;
-    return `${!cloud.logged_in && !(s.devices || []).length ? `<div class="banner warn">${icon("qrcode")}<div>${t.setup_hint} <button class="btn sm" data-a="nav" data-p="cloud">${t.cloud_login}</button></div></div>` : ""}
-<div class="toolbar"><div class="search">${icon("magnify")}<input type="search" data-bind="q" placeholder="${t.search_simple}" value="${esc(s.q)}"></div></div>
-${rooms.length > 1 ? `<div class="chips rooms">${chip("", t.all_rooms)}${rooms.map((r) => chip(r, r)).join("")}${(s.devices || []).some((d) => !d.room) ? chip("-", t.no_room) : ""}</div>` : ""}
+    const rooms = s.rooms.filter((r) => all.some((d) => d.room === r));
+    const nLoc = all.filter((d) => localityOf(d) === "local").length;
+    const nCld = all.filter((d) => localityOf(d) === "cloud").length;
+    const nOff = all.filter((d) => !d.online).length;
+    const chip = (v, label) => `<button class="chip ${s.room === v ? "on" : ""}" aria-pressed="${s.room === v}" data-a="room" data-v="${esc(v)}">${esc(label)}</button>`;
+    const lchip = (v, label, n) => `<button class="chip ${s.loc === v ? "on" : ""}" aria-pressed="${s.loc === v}" data-a="loc" data-v="${v}">${esc(label)} <span class="num">${n}</span></button>`;
+    return `${!cloud.logged_in && !all.length ? `<div class="banner warn">${icon("qrcode")}<div>${t.setup_hint} <button class="btn sm" data-a="nav" data-p="cloud">${t.cloud_login}</button></div></div>` : ""}
+<div class="toolbar"><div class="search">${icon("magnify")}<input type="search" data-bind="q" placeholder="${t.search_simple}" value="${esc(s.q)}" aria-label="${esc(t.search_simple)}"></div>
+${all.length ? `<div class="loc-pills">${lchip("", t.loc_all, all.length)}${lchip("local", t.loc_local, nLoc)}${nCld ? lchip("cloud", t.loc_cloud, nCld) : ""}${nOff ? lchip("off", t.offline, nOff) : ""}</div>` : ""}</div>
+${rooms.length > 1 ? `<div class="chips rooms">${chip("", t.all_rooms)}${rooms.map((r) => chip(r, r)).join("")}${all.some((d) => !d.room) ? chip("-", t.no_room) : ""}</div>` : ""}
 ${list.length ? keys.map((k) => `<section class="room"><h2>${esc(k || t.no_room)}<span class="muted num">${groups.get(k).length}</span></h2>
 <div class="grid gd">${groups.get(k).map((d) => this._devCard(d)).join("")}</div></section>`).join("")
       : `<div class="empty">${icon("devices", 48)}<p>${t.no_devices}</p></div>`}`;
@@ -829,7 +951,7 @@ ${d.online && p ? `<div class="ctl">${this._controls(p, st)}</div>` : ""}
   // Advanced -> paths: one compact row per device, details on expand.
   _pathRow(d) {
     const t = this.t, open = this._s.expanded.has(d.did);
-    return `<div class="row prow"><button class="ib" data-a="expand" data-did="${esc(d.did)}" title="${open ? t.less : t.more}">${icon(open ? "chevron-up" : "chevron-down", 18)}</button>
+    return `<div class="row prow"><button class="ib" data-a="expand" data-did="${esc(d.did)}" aria-expanded="${open}" aria-label="${esc(open ? t.less : t.more)}" title="${open ? t.less : t.more}">${icon(open ? "chevron-up" : "chevron-down", 18)}</button>
 ${icon(deviceIcon(d), 20, "muted")}<div class="name"><b>${esc(d.name || d.did)}</b><small>${esc(d.room || t.no_room)} · <code>${esc(d.model)}</code></small></div>
 ${d.path ? `<span class="pill ${d.circuit === "open" ? "err" : d.pinned ? "pri" : ""}">${icon(KIND_ICONS[d.kind] || "lan-connect", 14)}${esc(this._pathLabel(d.path))} · <span class="num">${fmtMs(d.p50_ms)} ${t.ms}</span>${d.pinned ? ` · ${t.path_pinned}` : ""}</span>` : `<span class="pill err">${t.no_path}</span>`}
 ${this._badge(d)}</div>${open ? `<div class="pdet">${this._devDetail(d)}</div>` : ""}`;
@@ -900,23 +1022,52 @@ ${(d.entities || []).length > 1 ? `<div class="kv">${d.entities.filter((e) => !e
   }
 
   // ---- hubs
+  _chLabel(ch) {
+    const t = this.t;
+    return ch === "ssh_tunnel" ? t.ch_ssh_tunnel : ch === "lan_direct" ? t.ch_lan_direct : t.ch_mtls;
+  }
+
   _p_hubs() {
     const t = this.t, s = this._s, h = (s.status && s.status.hubs) || {}, xh = h.xiaomihub || {}, so = s.settings || {};
     const hubRow = (ic, name, sub, st, right = "") => `<div class="row">${icon(ic, 22, "muted")}<div class="name"><b>${esc(name)}</b><small>${sub}</small></div>${right}<span class="pill ${this._stateCls(st)}">${this._stateLabel(st)}</span></div>`;
-    const togKey = (key) => key in so ? `<button class="tog ${so[key] ? "on" : ""}" data-a="set_toggle" data-key="${key}" title="${t.enabled}"></button>` : "";
+    const togKey = (key) => key in so ? `<button class="tog ${so[key] ? "on" : ""}" aria-pressed="${!!so[key]}" data-a="set_toggle" data-key="${key}" title="${t.enabled}"></button>` : "";
     return `<div class="banner">${icon("information-outline")}<div>${t.hubs_hint}</div></div>
 <div class="grid g2">
 <div class="card"><h2>${icon("home-import-outline")}${t.hubs_xiaomihub}</h2>
-${hubRow("home-import-outline", xh.name || "xiaomihub", xh.found ? `${t.hub_host}: <code>${esc(xh.host)}</code>${xh.rtt_ms != null ? ` · ${fmtMs(xh.rtt_ms)} ${t.ms}` : ""}${xh.devices != null ? ` · ${xh.devices} ${t.devices}` : ""}` : t.hub_not_found, xh.state || (xh.found ? "idle" : "searching"), togKey("xiaomihub_enabled"))}
+${hubRow("home-import-outline", xh.name || "xiaomihub", xh.found ? `${t.hub_host}: <code>${esc(xh.host)}</code>${xh.channel ? ` · <span class="pill pri">${esc(xh.channel)}</span>` : ""}${xh.rtt_ms != null ? ` · ${fmtMs(xh.rtt_ms)} ${t.ms}` : ""}${xh.devices != null ? ` · ${xh.devices} ${t.devices}` : ""}` : t.hub_not_found, xh.state || (xh.found ? "idle" : "searching"), togKey("xiaomihub_enabled"))}
 </div>
 <div class="card"><h2>${icon("hub")}${t.hubs_central}</h2>
-${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.rtt_ms != null ? ` · ${fmtMs(c.rtt_ms)} ${t.ms}` : ""}${c.devices != null ? ` · ${c.devices} ${t.devices}` : ""}${c.cert_expires ? ` · ${t.cert_expires || "cert"} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
+${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.channel ? ` · <span class="pill pri">${esc(this._chLabel(c.channel))}</span>` : ""}${c.rtt_ms != null ? ` · ${fmtMs(c.rtt_ms)} ${t.ms}` : ""}${c.devices != null ? ` · ${c.devices} ${t.devices}` : ""}${c.cert_expires ? ` · ${t.cert_expires || "cert"} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
 </div></div>
+${this._centralSshCard(h)}
 <div class="card" style="margin-top:16px"><h2>${icon("router-wireless")}${t.hubs_gateways}<span class="sp"></span><button class="btn pri sm" data-a="nav" data-p="root">${icon("plus", 16)}${t.add_gateway}</button></h2>
 ${(h.gateways || []).length ? h.gateways.map((g) => hubRow("router-wireless", g.name || g.model || g.host, `<code>${esc(g.host)}</code> · ${esc(g.model || "")} · ${g.rooted ? `<span class="ok">${t.rooted}</span>` : t.not_rooted}${g.devices != null ? ` · ${g.devices} ${t.devices}` : ""}`, g.state, g.rooted ? `<span style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="pair">${t.gw_pair}</button><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="force_pair">${t.gw_force_pair}</button><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="parent_scan">${t.gw_parent_scan}</button></span>` : "")).join("") : `<div class="empty" style="padding:20px">${icon("router-wireless", 36)}<p>${t.hub_not_found}</p></div>`}
 ${s.gwCtl ? `<div class="banner" style="margin-top:12px;align-items:flex-start">${icon("information-outline")}<div style="flex:1"><b>${esc(s.gwCtl.host)} · ${esc(s.gwCtl.action)}</b>${s.gwCtl.plan?.warning ? `<p class="muted" style="margin:4px 0">${esc(s.gwCtl.plan.warning)}</p>` : ""}<ul style="margin:6px 0;padding-left:18px">${(s.gwCtl.plan?.steps || []).map((st) => `<li>${esc(st.summary)}</li>`).join("")}</ul><div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri sm" data-a="gw_ctl_run">${t.gw_confirm_run}</button><button class="btn sm" data-a="gw_ctl_close">${t.cancel}</button></div></div></div>` : ""}
 </div>
 ${(h.aqara || []).length ? `<div class="card" style="margin-top:16px"><h2>${icon("router-wireless")}Aqara</h2>${h.aqara.map((a) => hubRow("router-wireless", a.name || a.model || a.host, `<code>${esc(a.host)}</code> · ${esc(a.model || "")} · ${esc(a.source)}${a.paths.length ? ` · ${esc(a.paths.join(", "))}` : ` · ${esc(a.needs === "root" ? t.not_rooted : "cloud")}`}`, a.running ? "connected" : "idle")).join("")}</div>` : ""}`;
+  }
+
+  _centralSshCard(h) {
+    const t = this.t, s = this._s, c = this._ensureCssh(), busy = this._busy.has("cssh"), pr = s.csshProbe;
+    const saved = (h && h.central_ssh) || {};
+    const spin = busy ? icon("refresh", 16, "spin") : "";
+    return `<div class="card" style="margin-top:16px"><h2>${icon("flash")}${t.ssh_title}<span class="sp"></span>${saved.enabled ? `<span class="pill ok">${esc(this._chLabel(saved.mode))}</span>` : ""}</h2>
+<p class="muted" style="margin:0 0 8px;font-size:13px">${t.ssh_hint}</p>
+<div class="ssh-grid">
+<label>${t.hub_host}<input data-bind="cssh.host" data-enter="cssh_probe" value="${esc(c.host)}" placeholder="10.0.0.1" autocomplete="off"></label>
+<label>${t.ssh_port}<input type="number" min="1" max="65535" data-bind="cssh.port" value="${esc(c.port)}"></label>
+<label>${t.ssh_user}<input data-bind="cssh.user" value="${esc(c.user)}" autocomplete="off"></label>
+<label>${t.ssh_mode}<select data-bind="cssh.mode"><option value="ssh_tunnel" ${c.mode === "ssh_tunnel" ? "selected" : ""}>${t.ssh_mode_tunnel}</option><option value="lan_direct" ${c.mode === "lan_direct" ? "selected" : ""}>${t.ssh_mode_direct}</option></select></label>
+<label>${t.ssh_key}<input data-bind="cssh.key_path" value="${esc(c.key_path)}" placeholder="~/.ssh/id_ed25519" autocomplete="off"></label>
+<label>${t.ssh_pass}<input type="password" data-bind="cssh.password" value="${esc(c.password)}" placeholder="${c.has_password ? "***" : ""}" autocomplete="new-password"></label>
+</div>
+<label class="ssh-check"><input type="checkbox" data-bind="cssh.plaintext" ${c.plaintext !== false ? "checked" : ""}><span>${t.ssh_plaintext}</span></label>
+${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:0 0 12px">${icon(pr.reachable ? "check" : "alert-circle-outline")}<div>${pr.reachable ? `<b>${t.ssh_probe_ok}</b>${pr.model ? ` · <code>${esc(pr.model)}</code>` : ""}${pr.local_mips_port ? ` · MIPS <code>:${esc(pr.local_mips_port)}</code>` : ""}${pr.has_socat ? " · socat ✓" : ""} · ${esc(this._chLabel(pr.recommended_mode))}` : esc(pr.error || t.error)}</div></div>` : ""}
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn sm" data-a="cssh_probe" ${busy || !String(c.host || "").trim() ? "disabled" : ""}>${spin || icon("magnify", 16)}${t.ssh_probe}</button>
+<button class="btn pri sm" data-a="cssh_save" ${busy || !String(c.host || "").trim() ? "disabled" : ""}>${spin || icon("flash", 16)}${t.ssh_enable}</button>
+${saved.enabled || saved.host ? `<button class="btn sm" data-a="cssh_clear" ${busy ? "disabled" : ""}>${t.ssh_clear}</button>` : ""}
+</div></div>`;
   }
 
   _p_root() {

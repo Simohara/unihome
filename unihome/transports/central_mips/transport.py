@@ -6,7 +6,7 @@ import inspect
 import logging
 import random
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
@@ -19,6 +19,7 @@ from unihome.core.types import (
     PropKey,
     PropValue,
     TransportKind,
+    is_write_ok,
 )
 from unihome.net.backoff import Backoff
 from unihome.transports.base import NotSupported, Transport, TransportError
@@ -36,6 +37,7 @@ from .certs import (
 )
 from .mqtt import MqttClient, MqttError
 from .renew import cert_not_after
+from .ssh_bridge import CentralSshBridge, CentralSshConfig, CentralSshError
 
 _LOG = logging.getLogger(__name__)
 
@@ -68,6 +70,8 @@ class CentralMipsConfig:
     discover_timeout: float = 2.0
     rediscover_interval: float = 30.0
     cert_check_interval: float = 300.0  # while connected: pick up a renewed cert this often
+    devlist_timeout: float | None = None
+    ssh: dict[str, Any] | None = None   # optional CentralSshConfig dict for SSH fast-link
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> CentralMipsConfig:
@@ -85,6 +89,7 @@ class CentralMipsTransport(Transport):
         *,
         cert_provider: CertProvider | None = None,
         browser: mdns.Browser | None = None,
+        ssh_bridge_factory: Callable[[CentralSshConfig], CentralSshBridge] | None = None,
     ) -> None:
         super().__init__(bus)
         cfg = config if isinstance(config, CentralMipsConfig) else CentralMipsConfig.from_dict(config)
@@ -92,6 +97,9 @@ class CentralMipsTransport(Transport):
         # default provider is an empty slot the cloud account sync fills later
         self.cert_provider: CertProvider = cert_provider if cert_provider is not None else CertSlot()
         self._browser: mdns.Browser = browser if browser is not None else OneShotBrowser()
+        self._ssh_bridge_factory = ssh_bridge_factory
+        self._ssh_bridge: CentralSshBridge | None = None
+        self.channel: str | None = None
         self._host, self._port = cfg.host, cfg.port
         self._home_mid = bytes.fromhex(cfg.home_mid_hex) if cfg.home_mid_hex else None
         self._expected_uid = cfg.expected_uid
@@ -259,33 +267,97 @@ class CentralMipsTransport(Transport):
 
     async def _connect_once(self) -> None:
         self._cert_gen = getattr(self.cert_provider, "generation", None)
-        try:
-            bundle = await self.cert_provider.get_certs()
-        except CertsUnavailable as exc:
-            self.state = "waiting_certs"
-            self.health.last_error = "waiting for cloud login (central hub cert)"
-            raise TransportError(str(exc)) from exc
-        except Exception as exc:
-            self.state = "waiting_certs"
-            self._note_error(f"certs: {type(exc).__name__}")
-            raise TransportError(f"cert provider failed: {type(exc).__name__}") from exc
-        host, port = await self._resolve()
+        ssh_cfg = CentralSshConfig.from_dict(self.config.ssh) if self.config.ssh else None
+        use_ssh = bool(ssh_cfg and ssh_cfg.enabled and ssh_cfg.host)
+        bridge: CentralSshBridge | None = None
+        ssh_err: str | None = None
+        host: str | None = None
+        port: int | None = None
+        use_tls = True
+        channel: str | None = None
+
+        if use_ssh and ssh_cfg is not None:
+            self.state = "connecting"
+            try:
+                bridge = (
+                    self._ssh_bridge_factory(ssh_cfg)
+                    if self._ssh_bridge_factory is not None
+                    else CentralSshBridge(ssh_cfg)
+                )
+                host, port = await bridge.start()
+                use_tls = bridge.use_tls
+                channel = bridge.active_mode or "ssh_tunnel"
+            except (CentralSshError, ValueError, OSError) as exc:
+                ssh_err = str(exc) or type(exc).__name__
+                _LOG.warning("central_mips SSH fast-link failed (%s); falling back to LAN mTLS", ssh_err)
+                if bridge is not None:
+                    await bridge.stop()
+                    bridge = None
+
+        bundle = None
+        if use_tls:
+            try:
+                bundle = await self.cert_provider.get_certs()
+            except CertsUnavailable as exc:
+                if bridge is not None:
+                    await bridge.stop()
+                self.state = "idle" if ssh_err else "waiting_certs"
+                self.health.last_error = (
+                    f"SSH failed ({ssh_err}); waiting for central hub cert"
+                    if ssh_err
+                    else "waiting for cloud login (central hub cert)"
+                )
+                raise TransportError(str(exc)) from exc
+            except Exception as exc:
+                if bridge is not None:
+                    await bridge.stop()
+                self.state = "waiting_certs"
+                self._note_error(f"certs: {type(exc).__name__}")
+                raise TransportError(f"cert provider failed: {type(exc).__name__}") from exc
+        else:
+            try:
+                bundle = await self.cert_provider.get_certs()
+            except Exception:
+                bundle = None
+
+        if host is None or port is None:
+            try:
+                host, port = await self._resolve()
+            except TransportError:
+                if use_ssh and ssh_cfg is not None and ssh_cfg.host:
+                    host, port = ssh_cfg.host, self._port or mdns.DEFAULT_PORT
+                else:
+                    raise
+
         self.state = "connecting"
-        client_id = self.config.client_id or bundle.client_id or self.client_id or _fallback_client_id()
+        client_id = (
+            self.config.client_id
+            or (bundle.client_id if bundle is not None else "")
+            or self.client_id
+            or _fallback_client_id()
+        )
         self.client_id = client_id
-        try:
-            ctx = await asyncio.to_thread(build_ssl_context, bundle)
-            own_uid = uid_from_cn(cert_common_name(bundle.cert_pem))
-        except Exception as exc:
-            self._note_error(f"certs: {type(exc).__name__}")
-            raise TransportError(f"client certs unusable: {type(exc).__name__}") from exc
+        ctx = None
+        own_uid = None
+        if use_tls and bundle is not None:
+            try:
+                ctx = await asyncio.to_thread(build_ssl_context, bundle)
+                own_uid = uid_from_cn(cert_common_name(bundle.cert_pem))
+            except Exception as exc:
+                if bridge is not None:
+                    await bridge.stop()
+                self._note_error(f"certs: {type(exc).__name__}")
+                raise TransportError(f"client certs unusable: {type(exc).__name__}") from exc
+
         client = MqttClient(self.client_id, keepalive=self.keepalive,
                             on_message=self._on_message, on_close=self._on_close,
                             ack_timeout=self.request_timeout, version=P.MQTT_VERSION)
         try:
             await client.connect(host, port, ssl_ctx=ctx, timeout=self.connect_timeout)
         except MqttError as exc:
-            if exc.auth:
+            if bridge is not None:
+                await bridge.stop()
+            if exc.auth and use_tls:
                 # Backlog P0-9: a refused cert triggers a renewal instead of blind retries
                 self.state = "cert_rejected"
                 self._note_error("hub rejected the client certificate; renewing")
@@ -294,15 +366,23 @@ class CentralMipsTransport(Transport):
                 self.state = "idle"
                 self._note_error(str(exc))
             raise TransportError(str(exc)) from exc
-        self._cert_pem = bundle.cert_pem
-        self.cert_expires_at = cert_not_after(bundle.cert_pem)
-        want_uid = self._expected_uid or own_uid
-        peer_uid = uid_from_cn(peer_common_name(client.peer_cert))
-        if want_uid and peer_uid and peer_uid != want_uid:
-            await client.disconnect()
-            self.state = "no_hub"
-            self._note_error("hub belongs to another home")
-            raise TransportError("hub cert uid does not match this home")
+        if use_tls and bundle is not None:
+            self._cert_pem = bundle.cert_pem
+            self.cert_expires_at = cert_not_after(bundle.cert_pem)
+            want_uid = self._expected_uid or own_uid
+            peer_uid = uid_from_cn(peer_common_name(client.peer_cert))
+            if want_uid and peer_uid and peer_uid != want_uid:
+                await client.disconnect()
+                if bridge is not None:
+                    await bridge.stop()
+                self.state = "no_hub"
+                self._note_error("hub belongs to another home")
+                raise TransportError("hub cert uid does not match this home")
+        else:
+            self._cert_pem = None
+            self.cert_expires_at = None
+        self._ssh_bridge = bridge
+        self.channel = channel
         self._mqtt = client
         self._lost = asyncio.Event()
         self._subscribed.clear()
@@ -317,7 +397,10 @@ class CentralMipsTransport(Transport):
         self.state = "connected"
         self.health.connected = True
         self.health.last_ok = time.monotonic()
-        _LOG.info("central_mips connected to %s:%d (%d devices)", host, port, len(self._devices))
+        _LOG.info(
+            "central_mips connected to %s:%d via %s (%d devices)",
+            host, port, channel or "mtls", len(self._devices),
+        )
 
     def _on_close(self, exc: BaseException | None) -> None:
         self._note_error(f"link lost: {type(exc).__name__ if exc else 'closed'}")
@@ -325,6 +408,8 @@ class CentralMipsTransport(Transport):
 
     async def _drop(self, reason: str, *, publish: bool) -> None:
         client, self._mqtt = self._mqtt, None
+        bridge, self._ssh_bridge = self._ssh_bridge, None
+        self.channel = None
         self.health.connected = False
         if self.state == "connected":
             self.state = "idle"
@@ -335,6 +420,8 @@ class CentralMipsTransport(Transport):
         self._subscribed.clear()
         if client is not None:
             await client.disconnect()
+        if bridge is not None:
+            await bridge.stop()
         if publish:
             offline = {}
             for did, dev in self._devices.items():
@@ -392,7 +479,12 @@ class CentralMipsTransport(Transport):
         return rid
 
     async def list_devices(self) -> list[DeviceInfo]:
-        result = await self._request(P.M_DEVLIST, P.devlist_payload())
+        timeout = (
+            self.config.devlist_timeout
+            if self.config.devlist_timeout is not None
+            else (max(self.request_timeout, 15.0) if self.request_timeout >= 5.0 else self.request_timeout)
+        )
+        result = await self._request(P.M_DEVLIST, P.devlist_payload(), timeout=timeout)
         if not isinstance(result, dict) or "devList" not in result:
             raise TransportError("getDevList: reply has no devList")
         devs = _parse_devlist(result)
@@ -594,12 +686,12 @@ def _set_code(res: Any, did: str) -> int:
         if (isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict)
                 and str(items[0].get("did")) == did and isinstance(items[0].get("code"), int)):
             code = items[0]["code"]
-            return 0 if code == 1 else code
+            return 0 if is_write_ok(code) else code
         if isinstance(res.get("error"), dict):
             code = res["error"].get("code")
             return code if isinstance(code, int) and code else CODE_NO_RESULT
         if isinstance(res.get("code"), int) and res["code"]:
-            return 0 if res["code"] == 1 else res["code"]
+            return 0 if is_write_ok(res["code"]) else res["code"]
     return CODE_NO_RESULT
 
 

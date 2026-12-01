@@ -72,10 +72,17 @@ class UniHomeEntity(Entity):
         self._attr_entity_registry_enabled_default = not getattr(desc, "disabled", False)
         self._refs = {role_ref(desc, r) for r in (desc.props or {})}
         self._refs.discard(None)
+        self._sorted_refs = tuple(sorted(self._refs))
+        self._last_snap: tuple[bool, tuple[tuple[type, Any], ...]] | None = None
+
+    def _state_snapshot(self) -> tuple[bool, tuple[tuple[type, Any], ...]]:
+        vals = tuple((type(v), v) for v in (self.rt.value(self.did, s, p) for s, p in self._sorted_refs))
+        return (self.available, vals)
 
     # ---- push
 
     async def async_added_to_hass(self) -> None:
+        self._last_snap = self._state_snapshot()
         self.async_on_remove(self.rt.subscribe(self.did, self._on_push))
 
     @callback
@@ -86,6 +93,16 @@ class UniHomeEntity(Entity):
             if self._handle_event(payload):
                 self.async_write_ha_state()
             return
+        snap = self._state_snapshot()
+        # Forced full refresh (payload is None on "prop", e.g. display option change or initial read)
+        # and ref-less diagnostic entities always write; targeted prop/avail/device pushes skip no-op writes.
+        if (kind in ("avail", "device") or (kind == "prop" and payload is not None)) and self._sorted_refs:
+            if self._last_snap is not None and snap == self._last_snap:
+                return
+        elif kind == "avail" and not self._sorted_refs:
+            if self._last_snap is not None and snap[0] == self._last_snap[0]:
+                return
+        self._last_snap = snap
         self.async_write_ha_state()
 
     def _handle_event(self, ev: Any) -> bool:

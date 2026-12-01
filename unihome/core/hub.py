@@ -30,6 +30,7 @@ from unihome.core.types import (
     PropKey,
     PropValue,
     TransportKind,
+    is_write_ok,
 )
 from unihome.core.values import (
     SpecValueError,
@@ -46,7 +47,6 @@ _LOG = logging.getLogger(__name__)
 _RANKED_FIELDS = ("ip", "token", "parent_did")
 _PLAIN_FIELDS = ("model", "name", "urn", "mac", "protocol")
 _UNRANKED = 1000
-_WRITE_OK_CODES = (0, 1)  # MIoT 0 = done, 1 = accepted asynchronously (e.g. BLE Mesh)
 
 # Virtual siid=90 MiBeacon readings (xiaomihub / BLE_LOCAL) -> candidate MIoT spec prop names.
 _VIRTUAL_SENSOR_SIID = 90
@@ -116,6 +116,7 @@ class Hub:
         self._state: dict[PropKey, PropValue] = {}
         self._spec_tasks: dict[str, asyncio.Future] = {}
         self._dev_specs: dict[str, DeviceSpec] = {}
+        self._virtual_index: dict[int, dict[int, tuple[int, int, Any]]] = {}
         self.spec_errors: dict[str, str] = {}      # did -> why its spec could not be resolved
         self._device_listeners: list[Callable[[DeviceInfo, bool], None]] = []
         self._unsubs: list[Callable[[], None]] = []
@@ -262,14 +263,24 @@ class Hub:
                 self._bridge_virtual_prop(pv)
 
     def _virtual_target(self, spec: DeviceSpec, vpiid: int) -> tuple[int, int, Any] | None:
-        names = _VIRTUAL_PROP_NAMES.get(vpiid)
-        if not names:
-            return None
-        for want in names:
+        sid = id(spec)
+        idx = self._virtual_index.get(sid)
+        if idx is None:
+            if len(self._virtual_index) >= 512:
+                self._virtual_index.clear()
+            by_name: dict[str, Any] = {}
             for p in spec.iter_props():
-                if p.name == want and (p.readable or p.notifiable):
-                    return p.siid, p.piid, p
-        return None
+                if (p.readable or p.notifiable) and p.name not in by_name:
+                    by_name[p.name] = p
+            idx = {}
+            for k, names in _VIRTUAL_PROP_NAMES.items():
+                for want in names:
+                    p = by_name.get(want)
+                    if p is not None:
+                        idx[k] = (p.siid, p.piid, p)
+                        break
+            self._virtual_index[sid] = idx
+        return idx.get(vpiid)
 
     def _bridge_virtual_prop(self, pv: PropValue) -> None:
         spec = self._dev_specs.get(pv.key.did)
@@ -432,14 +443,14 @@ class Hub:
         res = await self.router.set_props(out)
         sent = {pv.key: pv for pv in out}
         for r in res:
-            if r.code in _WRITE_OK_CODES and r.key in sent:
+            if is_write_ok(r.code) and r.key in sent:
                 # optimistic: the device accepted the write (0=done, 1=async accepted)
                 self._store(PropValue(key=r.key, value=sent[r.key].value, source=r.source))
         return res
 
     async def set(self, did: str, siid: int, piid: int, value: Any, *, clamp: bool = False) -> None:
         res = await self.set_props(did, {(siid, piid): value}, clamp=clamp)
-        bad = [r for r in res if r.code not in _WRITE_OK_CODES]
+        bad = [r for r in res if not is_write_ok(r.code)]
         if bad or not res:
             code = bad[0].code if bad else -1
             raise HubError(f"set {did} {siid}.{piid} failed: code {code}")

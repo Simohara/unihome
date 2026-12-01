@@ -377,6 +377,13 @@ class MqttSession:
                 asyncio.open_connection(host, port, ssl=ssl,
                                         server_hostname=server_hostname if ssl else None),
                 timeout)
+            sock = self.writer.get_extra_info("socket")
+            if sock is not None:
+                try:
+                    import socket as _sock
+                    sock.setsockopt(_sock.IPPROTO_TCP, _sock.TCP_NODELAY, 1)
+                except OSError:
+                    pass
             ssl_obj = self.writer.get_extra_info("ssl_object")
             if ssl_obj is not None:
                 self.peer_cert = ssl_obj.getpeercert()

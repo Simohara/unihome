@@ -1,0 +1,424 @@
+"""SSH-assisted direct fast-link to a Xiaomi hardware central hub (e.g. RD08 / OpenWrt).
+
+When the user has SSH access to a hardware central hub router, UniHome can connect
+directly to the hub's internal loopback MIPS broker (typically plaintext ``127.0.0.1:1883``
+or ``127.0.0.1:18883``) without flash writes on the router:
+
+* ``ssh_tunnel`` (default, zero router binaries/files): persistent ``ssh -N -L`` local
+  loopback forward with ``TCP_NODELAY``, bypassing external mTLS handshake and cert expiry.
+* ``lan_direct`` (opt-in plaintext LAN stream, lowest CPU/latency on ARM routers): launches
+  an ephemeral RAM-only ``socat`` relay over SSH (no files written to router flash, stops
+  automatically when SSH closes or the router reboots).
+
+Security invariants:
+* Host, user, port, and key path are strictly validated (no option injection).
+* Passwords never appear in argv, logs, or repr (passed via ephemeral 0700 ``SSH_ASKPASS``).
+* Never auto-probes without explicit user-configured host.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import re
+import socket
+import stat
+import tempfile
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, fields
+from typing import Any
+
+_LOG = logging.getLogger(__name__)
+
+_HOST_RE = re.compile(r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]{0,252})$")
+_USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
+_VALID_MODES = ("ssh_tunnel", "lan_direct")
+_MIPS_LOOPBACK_CANDIDATES = (1883, 8884, 18883, 8883)
+_PLAINTEXT_PORTS = frozenset({1883, 8884})
+
+_PROBE_CMD = (
+    "echo MODEL=$(uci -q get misc.hardware.model 2>/dev/null || "
+    "tr -d '\\0' </proc/device-tree/model 2>/dev/null || uname -m); "
+    "echo PORTS=$("
+    "{ ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null; } | "
+    "awk '/127\\.0\\.0\\.1:|0\\.0\\.0\\.0:|:::/ {print $4}' | tr '\\n' ','); "
+    "echo SOCAT=$(command -v socat >/dev/null 2>&1 && echo 1 || echo 0); "
+    "echo PYTHON3=$(command -v python3 >/dev/null 2>&1 && echo 1 || echo 0); "
+    "echo CENTRAL=$(pgrep -f 'central_service|miot_central|mosquitto' >/dev/null 2>&1 && echo 1 || echo 0)"
+)
+
+
+class CentralSshError(Exception):
+    """SSH fast-link configuration, probe, or tunnel failure."""
+
+
+def validate_host(host: str) -> str:
+    h = str(host or "").strip()
+    if not h or h.startswith("-") or not _HOST_RE.fullmatch(h):
+        raise ValueError("invalid ssh host")
+    return h
+
+
+def validate_user(user: str) -> str:
+    u = str(user or "root").strip() or "root"
+    if u.startswith("-") or not _USER_RE.fullmatch(u):
+        raise ValueError("invalid ssh user")
+    return u
+
+
+def validate_port(port: int, *, allow_zero: bool = False) -> int:
+    if isinstance(port, bool) or not isinstance(port, int):
+        raise ValueError("invalid port")
+    lo = 0 if allow_zero else 1
+    if not lo <= port <= 65535:
+        raise ValueError("port out of range")
+    return port
+
+
+@dataclass(slots=True)
+class CentralSshConfig:
+    enabled: bool = False
+    host: str = ""
+    port: int = 22
+    user: str = "root"
+    key_path: str = ""
+    password: str = field(default="", repr=False)
+    mode: str = "ssh_tunnel"         # "ssh_tunnel" | "lan_direct"
+    remote_port: int = 0             # 0 = auto-detect (prefers plaintext 1883/8884, else 18883/8883)
+    lan_port: int = 18889            # used only when mode == "lan_direct"
+    plaintext: bool = True
+    connect_timeout: float = 8.0
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> CentralSshConfig:
+        if not isinstance(raw, Mapping):
+            return cls()
+        names = {f.name for f in fields(cls)}
+        kw: dict[str, Any] = {}
+        for k, v in raw.items():
+            if k not in names or v is None:
+                continue
+            kw[k] = v
+        cfg = cls(**kw)
+        cfg.mode = cfg.mode if cfg.mode in _VALID_MODES else "ssh_tunnel"
+        return cfg
+
+    def validated(self) -> CentralSshConfig:
+        host = validate_host(self.host)
+        user = validate_user(self.user)
+        port = validate_port(self.port)
+        rport = validate_port(self.remote_port, allow_zero=True)
+        lport = validate_port(self.lan_port)
+        mode = self.mode if self.mode in _VALID_MODES else "ssh_tunnel"
+        kp = str(self.key_path or "").strip()
+        if kp.startswith("-"):
+            raise ValueError("invalid key_path")
+        return CentralSshConfig(
+            enabled=bool(self.enabled),
+            host=host,
+            port=port,
+            user=user,
+            key_path=kp,
+            password=str(self.password or ""),
+            mode=mode,
+            remote_port=rport,
+            lan_port=lport,
+            plaintext=bool(self.plaintext),
+            connect_timeout=max(2.0, min(float(self.connect_timeout), 30.0)),
+        )
+
+
+@dataclass(slots=True)
+class CentralSshProbe:
+    reachable: bool
+    host: str
+    model: str = ""
+    ports: list[int] = field(default_factory=list)
+    local_mips_port: int = 0
+    plaintext_available: bool = False
+    has_socat: bool = False
+    has_python3: bool = False
+    central_running: bool = False
+    recommended_mode: str = "ssh_tunnel"
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reachable": self.reachable,
+            "host": self.host,
+            "model": self.model,
+            "ports": list(self.ports),
+            "local_mips_port": self.local_mips_port,
+            "plaintext_available": self.plaintext_available,
+            "has_socat": self.has_socat,
+            "has_python3": self.has_python3,
+            "central_running": self.central_running,
+            "recommended_mode": self.recommended_mode,
+            "error": self.error,
+        }
+
+
+def parse_probe_output(host: str, stdout: str) -> CentralSshProbe:
+    """Parse output of ``_PROBE_CMD`` into a structured probe result."""
+    kv: dict[str, str] = {}
+    for line in (stdout or "").splitlines():
+        k, sep, v = line.partition("=")
+        if sep:
+            kv[k.strip()] = v.strip()
+    found_ports: set[int] = set()
+    for token in kv.get("PORTS", "").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        _, _, tail = token.rpartition(":")
+        if tail.isdigit():
+            p = int(tail)
+            if 1 <= p <= 65535:
+                found_ports.add(p)
+    best_port = 0
+    for cand in _MIPS_LOOPBACK_CANDIDATES:
+        if cand in found_ports:
+            best_port = cand
+            break
+    plaintext = best_port in _PLAINTEXT_PORTS
+    has_socat = kv.get("SOCAT") == "1"
+    has_python3 = kv.get("PYTHON3") == "1"
+    central_running = kv.get("CENTRAL") == "1"
+    rec_mode = "lan_direct" if (has_socat and plaintext) else "ssh_tunnel"
+    return CentralSshProbe(
+        reachable=True,
+        host=host,
+        model=kv.get("MODEL", "")[:80],
+        ports=sorted(p for p in found_ports if p in _MIPS_LOOPBACK_CANDIDATES or p in (54322, 1883, 8883, 18883)),
+        local_mips_port=best_port,
+        plaintext_available=plaintext,
+        has_socat=has_socat,
+        has_python3=has_python3,
+        central_running=central_running,
+        recommended_mode=rec_mode,
+    )
+
+
+def _pick_free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _make_askpass(password: str) -> tuple[str, dict[str, str]]:
+    """Create a 0700 ephemeral SSH_ASKPASS script without placing the password in argv."""
+    fd, path = tempfile.mkstemp(prefix="uh-askpass-")
+    try:
+        os.fchmod(fd, stat.S_IRWXU)
+        # Write raw script reading password from a sibling env var so the file contains no secret.
+        script = b"#!/bin/sh\nprintf '%s\\n' \"$UNIHOME_SSH_PASS\"\n"
+        os.write(fd, script)
+    finally:
+        os.close(fd)
+    env = dict(os.environ)
+    env["SSH_ASKPASS"] = path
+    env["SSH_ASKPASS_REQUIRE"] = "force"
+    env["DISPLAY"] = env.get("DISPLAY") or "none"
+    env["UNIHOME_SSH_PASS"] = password
+    return path, env
+
+
+def _base_ssh_argv(cfg: CentralSshConfig) -> list[str]:
+    argv = [
+        "ssh",
+        "-T",
+        "-p", str(cfg.port),
+        "-o", f"ConnectTimeout={int(cfg.connect_timeout)}",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=3",
+    ]
+    if cfg.key_path:
+        argv += ["-i", cfg.key_path]
+    if not cfg.password:
+        argv += ["-o", "BatchMode=yes"]
+    return argv
+
+
+CmdRunner = Callable[[list[str], dict[str, str] | None, float], Awaitable[tuple[int, str, str]]]
+
+
+async def _default_runner(argv: list[str], env: dict[str, str] | None, timeout: float) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.wait()
+        raise
+    return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+async def probe_central_ssh(
+    config: CentralSshConfig | Mapping[str, Any],
+    *,
+    runner: CmdRunner = _default_runner,
+) -> CentralSshProbe:
+    """Read-only SSH inspection of a hardware central hub router."""
+    cfg = (config if isinstance(config, CentralSshConfig) else CentralSshConfig.from_dict(config)).validated()
+    argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", _PROBE_CMD]
+    askpass_path: str | None = None
+    env: dict[str, str] | None = None
+    try:
+        if cfg.password:
+            askpass_path, env = _make_askpass(cfg.password)
+        rc, out, err = await runner(argv, env, cfg.connect_timeout + 4.0)
+    except TimeoutError:
+        return CentralSshProbe(reachable=False, host=cfg.host, error="SSH timeout")
+    except OSError as exc:
+        return CentralSshProbe(reachable=False, host=cfg.host, error=f"SSH error: {type(exc).__name__}")
+    finally:
+        if askpass_path:
+            with contextlib.suppress(OSError):
+                os.unlink(askpass_path)
+    if rc != 0:
+        msg = (err or out).strip().splitlines()[:1]
+        return CentralSshProbe(reachable=False, host=cfg.host, error=(msg[0][:160] if msg else f"SSH exit {rc}"))
+    return parse_probe_output(cfg.host, out)
+
+
+async def _wait_tcp_open(host: str, port: int, timeout: float, proc: Any = None) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if proc is not None and proc.returncode is not None:
+            raise CentralSshError(f"ssh bridge exited early (rc={proc.returncode})")
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 0.5)
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+            return
+        except (OSError, TimeoutError):
+            await asyncio.sleep(0.12)
+    raise CentralSshError(f"fast-link endpoint {host}:{port} did not open within {timeout:.1f}s")
+
+
+class CentralSshBridge:
+    """Manages one persistent SSH tunnel or RAM-only LAN fast-link to a hardware central hub."""
+
+    def __init__(
+        self,
+        config: CentralSshConfig | Mapping[str, Any],
+        *,
+        probe_fn: Callable[[CentralSshConfig], Awaitable[CentralSshProbe]] | None = None,
+        spawn_fn: Callable[..., Awaitable[Any]] | None = None,
+        wait_fn: Callable[[str, int, float, Any], Awaitable[None]] | None = None,
+    ) -> None:
+        raw = config if isinstance(config, CentralSshConfig) else CentralSshConfig.from_dict(config)
+        self.config = raw
+        self._probe_fn = probe_fn or probe_central_ssh
+        self._spawn_fn = spawn_fn
+        self._wait_fn = wait_fn or _wait_tcp_open
+        self._proc: Any = None
+        self._askpass: str | None = None
+        self.endpoint: tuple[str, int] | None = None
+        self.remote_port: int = 0
+        self.use_tls: bool = False
+        self.active_mode: str = ""
+
+    @property
+    def running(self) -> bool:
+        return self.endpoint is not None and (self._proc is None or self._proc.returncode is None)
+
+    async def start(self) -> tuple[str, int]:
+        """Bring up the fast-link and return ``(host, port)`` for ``MqttClient``."""
+        if self.running and self.endpoint is not None:
+            return self.endpoint
+        await self.stop()
+        cfg = self.config.validated()
+        remote_port = cfg.remote_port
+        plaintext = cfg.plaintext
+        mode = cfg.mode
+        if remote_port == 0:
+            probe = await self._probe_fn(cfg)
+            if not probe.reachable:
+                raise CentralSshError(probe.error or "router SSH unreachable")
+            remote_port = probe.local_mips_port or 18883
+            plaintext = probe.plaintext_available if cfg.plaintext else False
+            if mode == "lan_direct" and not probe.has_socat:
+                mode = "ssh_tunnel"
+        self.remote_port = remote_port
+        self.use_tls = not plaintext
+        self.active_mode = mode
+
+        if mode == "lan_direct":
+            # RAM-only socat forwarder on router: dies immediately when SSH closes, zero flash writes.
+            remote_cmd = (
+                f"exec socat TCP-LISTEN:{cfg.lan_port},reuseaddr,fork,nodelay "
+                f"TCP:127.0.0.1:{remote_port},nodelay"
+            )
+            argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", remote_cmd]
+            target_host, target_port = cfg.host, cfg.lan_port
+        else:
+            local_port = _pick_free_loopback_port()
+            argv = _base_ssh_argv(cfg) + [
+                "-N",
+                "-o", "ExitOnForwardFailure=yes",
+                "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
+                f"{cfg.user}@{cfg.host}",
+            ]
+            target_host, target_port = "127.0.0.1", local_port
+
+        env: dict[str, str] | None = None
+        if cfg.password:
+            self._askpass, env = _make_askpass(cfg.password)
+        try:
+            if self._spawn_fn is not None:
+                self._proc = await self._spawn_fn(argv, env)
+            else:
+                self._proc = await asyncio.create_subprocess_exec(
+                    *argv,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    env=env,
+                )
+            await self._wait_fn(target_host, target_port, cfg.connect_timeout, self._proc)
+        except BaseException:
+            await self.stop()
+            raise
+        finally:
+            if self._askpass:
+                with contextlib.suppress(OSError):
+                    os.unlink(self._askpass)
+                self._askpass = None
+        self.endpoint = (target_host, target_port)
+        _LOG.info(
+            "central_ssh fast-link ready (%s -> %s:%d, tls=%s)",
+            mode, target_host, target_port, self.use_tls,
+        )
+        return self.endpoint
+
+    async def stop(self) -> None:
+        proc, self._proc = self._proc, None
+        self.endpoint = None
+        if self._askpass:
+            with contextlib.suppress(OSError):
+                os.unlink(self._askpass)
+            self._askpass = None
+        if proc is not None:
+            if getattr(proc, "returncode", None) is None:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 1.5)
+                except (TimeoutError, Exception):
+                    with contextlib.suppress(ProcessLookupError, OSError):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        await proc.wait()
