@@ -119,6 +119,7 @@ _PRIMARY_SERVICES: dict[str, Platform] = {
     "heater": Platform.CLIMATE,
     "ptc-bath-heater": Platform.CLIMATE,
     "fan": Platform.FAN,
+    "ceiling-fan": Platform.FAN,
     "air-purifier": Platform.FAN,
     "air-fresh": Platform.FAN,
     "curtain": Platform.COVER,
@@ -738,6 +739,12 @@ class _Builder:
         if p.readable or p.notifiable:
             if p.is_bool:
                 return Platform.BINARY_SENSOR
+            # Read-only uint8 occupancy/contact/submersion props with exactly 2 distinct labels
+            # (e.g. linp.sensor_occupy.es2: 0=No One, 1..255=Has One) are binary sensors.
+            if p.name in _BINARY_CLASS and p.value_list:
+                labels = {item.description.strip().lower() for item in p.value_list if item.description}
+                if len(labels) == 2:
+                    return Platform.BINARY_SENSOR
             return Platform.SENSOR
         return None
 

@@ -7,6 +7,7 @@ integration touches is imported here, lazily, so a missing package gives
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import logging
 from collections.abc import Callable, Mapping
@@ -83,27 +84,125 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class DiscoveredCentralHubs:
-    """:class:`unihome.stack.ZeroconfBrowser` backed by HA's own zeroconf discovery.
+    """:class:`unihome.stack.ZeroconfBrowser` backed by HA's own zeroconf instance + stored hosts.
 
-    HA browses ``_miot-central._tcp`` (manifest ``zeroconf``) and hands each hit to the config
-    flow, which stores it in ``central_hosts``. We only read that list: nothing is browsed,
-    registered or advertised from here."""
+    Reads ``options["central_hosts"]`` and HA's shared Zeroconf cache for ``_miot-central._tcp``
+    (zero extra sockets; never advertises)."""
 
-    def __init__(self, hosts: list[Mapping[str, Any]]) -> None:
+    def __init__(self, hosts: list[Mapping[str, Any]], *, hass: Any = None) -> None:
         self._hosts = [dict(h) for h in hosts if h.get("host")]
+        self._hass = hass
 
     async def browse(self, service_type: str, timeout: float = 3.0) -> list[Any]:
         from unihome.stack import CENTRAL_SERVICE, ServiceRecord
 
         if service_type != CENTRAL_SERVICE:
             return []
-        return [ServiceRecord(name=str(h.get("name") or h["host"]), host=str(h["host"]),
-                              port=int(h.get("port") or 8883)) for h in self._hosts]
+        seen: dict[tuple[str, int], Any] = {}
+        for h in self._hosts:
+            host = str(h["host"])
+            port = int(h.get("port") or 8883)
+            seen[(host, port)] = ServiceRecord(name=str(h.get("name") or host), host=host, port=port)
+        for rec in await self._from_ha_zeroconf(service_type, timeout):
+            seen.setdefault((rec.host, rec.port), rec)
+        return list(seen.values())
+
+    async def _from_ha_zeroconf(self, service_type: str, timeout: float) -> list[Any]:
+        if self._hass is None:
+            return []
+        try:
+            import asyncio
+            import socket
+            from homeassistant.components.zeroconf import async_get_async_instance
+            from zeroconf import DNSPointer, ServiceStateChange
+            from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
+            from unihome.stack import ServiceRecord
+        except Exception:
+            return []
+        try:
+            azc = await async_get_async_instance(self._hass)
+            zc = getattr(azc, "zeroconf", azc)
+            stype = service_type if service_type.endswith(".") else f"{service_type}."
+            names: list[str] = []
+            for entry in zc.cache.async_entries_with_name(stype):
+                if isinstance(entry, DNSPointer) and entry.alias not in names:
+                    names.append(entry.alias)
+            if not names:
+                found_ev = asyncio.Event()
+
+                def _on_state(_zc: Any, _stype: str, name: str, state_change: Any) -> None:
+                    if state_change is ServiceStateChange.Added and name not in names:
+                        names.append(name)
+                        found_ev.set()
+
+                browser = AsyncServiceBrowser(zc, [stype], handlers=[_on_state])
+                try:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(found_ev.wait(), min(max(timeout, 0.3), 1.5))
+                        # brief grace window to catch a second hub if present
+                        await asyncio.sleep(0.15)
+                finally:
+                    await browser.async_cancel()
+            from unihome.transports.central_mips.mdns import decode_profile
+
+            records: list[Any] = []
+            for name in names:
+                info = AsyncServiceInfo(stype, name)
+                if not info.load_from_cache(zc):
+                    await info.async_request(zc, 1000)
+                props = info.properties or {}
+                raw_prof = props.get(b"profile") or props.get("profile")
+                if raw_prof is not None:
+                    prof_s = raw_prof.decode("utf-8", "ignore") if isinstance(raw_prof, (bytes, bytearray)) else str(raw_prof)
+                    prof = decode_profile(prof_s)
+                    if prof is not None and not prof.usable:
+                        continue  # skip secondary/standby hubs when a primary is present
+                port = int(info.port or 8883)
+                addrs = [socket.inet_ntoa(a) for a in (info.addresses or ()) if len(a) == 4]
+                for ip in addrs:
+                    if ip.startswith("127."):
+                        continue
+                    label = name.removesuffix(f".{stype}").removesuffix(f".{service_type}")
+                    records.append(ServiceRecord(name=label or ip, host=ip, port=port))
+                    break
+            return records
+        except Exception as exc:
+            _LOG.debug("HA zeroconf cache lookup for %s failed: %s", service_type, type(exc).__name__)
+            return []
+
+
+def _preload_sync_resources() -> None:
+    """Warm shipped JSON data files & lazy modules off the HA event loop."""
+    import importlib
+
+    for mod in (
+        "unihome.router",
+        "unihome.core.hub",
+        "unihome.transports.xiaomihub",
+        "unihome.transports.central_mips",
+        "unihome.transports.miio_lan",
+        "unihome.transports.cloud",
+    ):
+        try:
+            importlib.import_module(mod)
+        except Exception:
+            pass
+    try:
+        from unihome.core.customizes.store import load_customizes
+        load_customizes()
+    except Exception:
+        pass
+    try:
+        from unihome.core.customizes.miio2miot import for_model
+        for_model("_preload_")
+    except Exception:
+        pass
 
 
 def default_spec_loader(session: Any, cache_dir: str | None, patch_file: str | None = None) -> Any:
     from unihome.core.spec import HttpSpecFetcher, SpecLoader
 
+    _preload_sync_resources()
     loader = SpecLoader(HttpSpecFetcher(session) if session is not None else None, cache_dir)
     # Apply shipped MIoT spec patches together with any user-provided patch file.
     loader.patch_paths = (patch_file,) if patch_file else ()
@@ -136,7 +235,8 @@ async def async_reload_spec_patches(loader: Any) -> int | None:
 
 
 def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any,
-                   overrides: Any = None, probe: Any = None, config_dir: str | None = None) -> Any:
+                   overrides: Any = None, probe: Any = None, config_dir: str | None = None,
+                   hass: Any = None) -> Any:
     from unihome.account_providers import ha_xiaomi_home_ca_paths
 
     from .aqara import lan_password
@@ -150,7 +250,7 @@ def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any
         tokens=account,
         cert=account,
         bindkeys=bindkeys,
-        zeroconf=DiscoveredCentralHubs(list(options.get("central_hosts") or [])),
+        zeroconf=DiscoveredCentralHubs(list(options.get("central_hosts") or []), hass=hass),
         probe=probe,
         spec_loader=spec_loader,
         overrides=overrides,

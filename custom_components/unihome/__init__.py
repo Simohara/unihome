@@ -104,7 +104,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         providers = sa.make_providers(account=account, options=options, spec_loader=spec_loader,
                                       config_dir=getattr(getattr(hass, "config", None), "config_dir", None),
-                                      probe=data.get(INJECT_PROBE))
+                                      probe=data.get(INJECT_PROBE), hass=hass)
         stack = await sa.build(factory, options, bus, providers, data.get(INJECT_STACK_PARTS))
     except sa.StackUnavailable as e:
         raise ConfigEntryNotReady(str(e)) from e

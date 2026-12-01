@@ -21,6 +21,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["unihome*"]
 
+[tool.setuptools.package-data]
+"unihome.core.customizes" = ["data/*.json"]
+"unihome.transports.gateway_root.converters" = ["data/*.json"]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100
