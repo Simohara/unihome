@@ -46,6 +46,34 @@ _LOG = logging.getLogger(__name__)
 _RANKED_FIELDS = ("ip", "token", "parent_did")
 _PLAIN_FIELDS = ("model", "name", "urn", "mac", "protocol")
 _UNRANKED = 1000
+_WRITE_OK_CODES = (0, 1)  # MIoT 0 = done, 1 = accepted asynchronously (e.g. BLE Mesh)
+
+# Virtual siid=90 MiBeacon readings (xiaomihub / BLE_LOCAL) -> candidate MIoT spec prop names.
+_VIRTUAL_SENSOR_SIID = 90
+_VIRTUAL_PROP_NAMES: dict[int, tuple[str, ...]] = {
+    1: ("temperature",),
+    2: ("relative-humidity", "humidity"),
+    3: ("battery-level",),
+    4: ("illumination", "illuminance"),
+    5: ("contact-state", "door-state", "window-state"),
+    6: ("occupancy-status", "motion-state", "presence-status"),
+    7: ("no-one-duration", "no-motion-duration"),
+    8: ("submersion-state", "water-leak"),
+    9: ("smoke-status", "smoke-concentration", "status"),
+}
+
+
+def _is_placeholder_model(val: str | None) -> bool:
+    s = (val or "").strip().lower()
+    return not s or s == "xiaomi.unknown" or s.startswith(("miot.ble.", "miot.mesh.", "miot.ble", "miot.mesh"))
+
+
+def _is_placeholder_name(val: str | None) -> bool:
+    s = (val or "").strip()
+    if not s:
+        return True
+    head, _, tail = s.partition(" ")
+    return head in ("BLE", "Mesh") and (tail.isdigit() or tail == "Device")
 
 
 class Router(Protocol):
@@ -181,11 +209,17 @@ class Hub:
                 rec.field_rank[f] = rank
         for f in _PLAIN_FIELDS:
             v = getattr(new, f)
-            if v and getattr(info, f) != v:
-                if f == "urn" and info.urn and info.urn != v:
-                    self._dev_specs.pop(new.did, None)
-                setattr(info, f, v)
-                changed = True
+            cur = getattr(info, f)
+            if not v or cur == v:
+                continue
+            if f == "model" and cur and not _is_placeholder_model(cur) and _is_placeholder_model(v):
+                continue
+            if f == "name" and cur and not _is_placeholder_name(cur) and _is_placeholder_name(v):
+                continue
+            if f == "urn" and cur and cur != v:
+                self._dev_specs.pop(new.did, None)
+            setattr(info, f, v)
+            changed = True
         if new.extra:
             for k, v in new.extra.items():
                 if info.extra.get(k) != v:
@@ -223,7 +257,49 @@ class Hub:
 
     def _on_prop(self, pv: Any) -> None:
         if isinstance(pv, PropValue):
-            self._store(pv)
+            stored = self._store(pv)
+            if stored and pv.key.siid == _VIRTUAL_SENSOR_SIID:
+                self._bridge_virtual_prop(pv)
+
+    def _virtual_target(self, spec: DeviceSpec, vpiid: int) -> tuple[int, int, Any] | None:
+        names = _VIRTUAL_PROP_NAMES.get(vpiid)
+        if not names:
+            return None
+        for want in names:
+            for p in spec.iter_props():
+                if p.name == want and (p.readable or p.notifiable):
+                    return p.siid, p.piid, p
+        return None
+
+    def _bridge_virtual_prop(self, pv: PropValue) -> None:
+        spec = self._dev_specs.get(pv.key.did)
+        if spec is None:
+            return
+        hit = self._virtual_target(spec, pv.key.piid)
+        if hit is None:
+            return
+        siid, piid, prop = hit
+        val = pv.value
+        if isinstance(val, bool) and not prop.is_bool and prop.is_numeric:
+            val = int(val)
+        elif isinstance(val, int) and not isinstance(val, bool) and prop.is_bool:
+            val = bool(val)
+        bridged = PropValue(
+            key=PropKey(pv.key.did, siid, piid),
+            value=val,
+            code=0,
+            ts=pv.ts,
+            source=pv.source,
+        )
+        self.bus.publish(topics.PROP, bridged)
+
+    def _replay_virtual_props(self, did: str) -> None:
+        vprops = [
+            pv for k, pv in list(self._state.items())
+            if k.did == did and k.siid == _VIRTUAL_SENSOR_SIID and pv.code == 0
+        ]
+        for pv in vprops:
+            self._bridge_virtual_prop(pv)
 
     def _store(self, pv: PropValue) -> bool:
         if pv.code != 0:
@@ -281,11 +357,13 @@ class Hub:
         if not info.urn:
             info.urn = spec.type
         self._dev_specs[did] = spec
+        self._replay_virtual_props(did)
         return spec
 
     def set_spec(self, did: str, spec: DeviceSpec) -> None:
         self._dev_specs[did] = spec
         self.spec_errors.pop(did, None)
+        self._replay_virtual_props(did)
 
     def spec_for(self, did: str) -> DeviceSpec | None:
         return self._dev_specs.get(did)
@@ -354,14 +432,14 @@ class Hub:
         res = await self.router.set_props(out)
         sent = {pv.key: pv for pv in out}
         for r in res:
-            if r.code == 0 and r.key in sent:
-                # optimistic: the device accepted the write
+            if r.code in _WRITE_OK_CODES and r.key in sent:
+                # optimistic: the device accepted the write (0=done, 1=async accepted)
                 self._store(PropValue(key=r.key, value=sent[r.key].value, source=r.source))
         return res
 
     async def set(self, did: str, siid: int, piid: int, value: Any, *, clamp: bool = False) -> None:
         res = await self.set_props(did, {(siid, piid): value}, clamp=clamp)
-        bad = [r for r in res if r.code != 0]
+        bad = [r for r in res if r.code not in _WRITE_OK_CODES]
         if bad or not res:
             code = bad[0].code if bad else -1
             raise HubError(f"set {did} {siid}.{piid} failed: code {code}")

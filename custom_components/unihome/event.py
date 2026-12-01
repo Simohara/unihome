@@ -31,6 +31,8 @@ def event_types(desc: Any) -> list[str]:
     types = [str(t) for t in opts.get("event_types") or ()]
     if not types:
         types = [str(opts.get("event_type") or desc.key)]
+    if getattr(desc, "device_class", None) == "doorbell" and "ring" not in types:
+        types.append("ring")
     return types
 
 

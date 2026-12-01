@@ -695,12 +695,18 @@ class UniHomeRuntime:
             d = decisions.get(kind, {})
             try:
                 n = sum(1 for did in dids if t.can_reach(did))
+                if n == 0 and hasattr(t, "watched"):
+                    n = len(t.watched or ())
             except Exception:
                 n = 0
+            connected = bool(getattr(h, "connected", False))
+            raw_state = str(getattr(h, "state", "") or "")
+            if connected and raw_state in ("", "idle"):
+                raw_state = "connected"
             rows.append({
                 "name": name, "label": name, "kind": kind,
-                "state": str(getattr(h, "state", "") or ("connected" if getattr(h, "connected", False) else "idle")),
-                "connected": bool(getattr(h, "connected", False)),
+                "state": raw_state or ("connected" if connected else "idle"),
+                "connected": connected,
                 "rtt_ms": getattr(h, "rtt_ms_ewma", None),
                 "errors": int(getattr(h, "errors", 0) or 0),
                 "last_error": str(getattr(h, "last_error", "") or "")[:200],
@@ -977,7 +983,7 @@ class UniHomeRuntime:
             res = await self.hub.set_props(did, dict(values))
         except Exception as e:
             raise HomeAssistantError(f"UniHome: set failed on {did}: {e}") from e
-        bad = [r for r in res if getattr(r, "code", 0) != 0]
+        bad = [r for r in res if getattr(r, "code", 0) not in (0, 1)]
         self._notify(did, "prop", None)
         if bad or not res:
             code = bad[0].code if bad else -1

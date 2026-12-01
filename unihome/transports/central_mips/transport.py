@@ -124,6 +124,15 @@ class CentralMipsTransport(Transport):
         self._changed: set[str] = set()
         self.endpoint: tuple[str, int] | None = None
 
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @state.setter
+    def state(self, value: str) -> None:
+        self._state = value
+        self.health.state = value
+
     # ------------------------------------------------------------------ lifecycle
     @property
     def supports_push(self) -> bool:
@@ -584,12 +593,13 @@ def _set_code(res: Any, did: str) -> int:
         items = res.get("result")
         if (isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict)
                 and str(items[0].get("did")) == did and isinstance(items[0].get("code"), int)):
-            return items[0]["code"]
+            code = items[0]["code"]
+            return 0 if code == 1 else code
         if isinstance(res.get("error"), dict):
             code = res["error"].get("code")
             return code if isinstance(code, int) and code else CODE_NO_RESULT
         if isinstance(res.get("code"), int) and res["code"]:
-            return res["code"]
+            return 0 if res["code"] == 1 else res["code"]
     return CODE_NO_RESULT
 
 

@@ -6,6 +6,7 @@ returning the decoded body). Everything MIoT-specific lives here once.
 from __future__ import annotations
 
 import abc
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -14,6 +15,9 @@ from unihome.transports.base import TransportError
 
 # MIoT code used when the cloud answers but leaves a requested prop out.
 CODE_NO_RESULT = -1
+# MIoT spec profile suffix for BLE Mesh devices (e.g. :0000C801, :0000C802).
+_MESH_URN_RE = re.compile(r":0000[cC]8[0-9a-fA-F]{2}$")
+_PID_PROTOCOLS = {"6": "ble", "16": "mesh", "17": "mesh", "3": "zigbee", "0": "wifi"}
 
 
 class CloudError(TransportError):
@@ -70,6 +74,22 @@ def _opt_str(v: Any) -> str | None:
     return str(v)
 
 
+def _infer_protocol(did: str, urn: str, raw: dict[str, Any]) -> str:
+    explicit = str(raw.get("protocol") or "").strip().lower()
+    if explicit:
+        return explicit
+    if did.startswith("blt."):
+        return "ble"
+    if urn and _MESH_URN_RE.search(urn):
+        return "mesh"
+    pid = raw.get("pid")
+    if pid is not None:
+        mapped = _PID_PROTOCOLS.get(str(pid).strip())
+        if mapped:
+            return mapped
+    return ""
+
+
 def parse_device(d: dict[str, Any]) -> DeviceInfo | None:
     if not isinstance(d, dict):
         return None
@@ -77,18 +97,21 @@ def parse_device(d: dict[str, Any]) -> DeviceInfo | None:
     model = d.get("model")
     if not did or not model:
         return None
+    did_s = str(did)
+    urn_s = str(d.get("spec_type") or d.get("urn") or "")
     online = d.get("isOnline", d.get("is_online"))
     known = {"did", "model", "name", "spec_type", "urn", "token", "localip", "local_ip",
-             "mac", "parent_id", "isOnline", "is_online"}
+             "mac", "parent_id", "isOnline", "is_online", "protocol"}
     return DeviceInfo(
-        did=str(did),
+        did=did_s,
         model=str(model),
         name=str(d.get("name") or ""),
-        urn=str(d.get("spec_type") or d.get("urn") or ""),
+        urn=urn_s,
         token=_opt_str(d.get("token")),
         ip=_opt_str(d.get("localip") or d.get("local_ip")),
         mac=_opt_str(d.get("mac")),
         parent_did=_opt_str(d.get("parent_id")),
+        protocol=_infer_protocol(did_s, urn_s, d),
         online=None if online is None else bool(online),
         extra={k: v for k, v in d.items() if k not in known},
     )
@@ -154,6 +177,9 @@ class CloudApi(abc.ABC):
                     continue
             for v in chunk:
                 code = codes.get((v.key.did, v.key.siid, v.key.piid), CODE_NO_RESULT)
+                # MIoT code 1 means "accepted, executing asynchronously" (standard for BLE Mesh).
+                if code == 1:
+                    code = 0
                 out.append(PropValue(v.key, v.value, code=code, source=source))
         return out
 

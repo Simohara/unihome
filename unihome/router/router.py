@@ -989,7 +989,7 @@ class TransportRouter:
                       t: Transport, cuts: list[tuple[Transport, float]], sent_at: float) -> None:
         """Bookkeeping after a write for ``did`` (routed at ``sent_at``) landed on ``t``."""
         now = self._clock()
-        ok = {pv.key for pv in res if pv.code == 0}
+        ok = {pv.key for pv in res if pv.code in (0, 1)}
         gs = self._guards.get(did)
         if gs:
             for g in gs.values():

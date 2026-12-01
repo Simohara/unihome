@@ -24,6 +24,8 @@ import dataclasses
 import importlib
 import inspect
 import logging
+import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -32,6 +34,20 @@ from unihome.core.bus import EventBus
 from unihome.core.types import DEFAULT_PRIORITY, DeviceInfo, TransportKind
 
 _LOG = logging.getLogger(__name__)
+_MESH_URN_RE = re.compile(r":0000[cC]8[0-9a-fA-F]{2}$")
+_NON_LAN_PROTOS = frozenset({"ble", "bt", "mesh", "zigbee", "subdevice"})
+
+
+def _is_miio_lan_candidate(d: DeviceInfo) -> bool:
+    if not d.ip or not d.token:
+        return False
+    if d.did.startswith("blt.") or d.parent_did:
+        return False
+    if (d.protocol or "").strip().lower() in _NON_LAN_PROTOS:
+        return False
+    if d.urn and _MESH_URN_RE.search(d.urn):
+        return False
+    return True
 
 CENTRAL_SERVICE = "_miot-central._tcp.local."
 DEFAULT_XIAOMIHUB_HOST = "127.0.0.1"
@@ -340,9 +356,14 @@ class Stack:
         if kind is TransportKind.MIIO_LAN:
             devs: dict[str, DeviceInfo] = {}
             if p.tokens is not None:
-                for d in p.tokens.devices() or ():
-                    if d.ip and d.token:
-                        devs[d.did] = d
+                cands = [d for d in (p.tokens.devices() or ()) if _is_miio_lan_candidate(d)]
+                # Multiple cloud devices sharing one localip are subdevices reporting their
+                # parent gateway's IP (e.g. BLE Mesh switches/lights), not standalone miio hosts.
+                ip_counts = Counter(d.ip for d in cands)
+                for d in cands:
+                    if ip_counts[d.ip] > 1 and ".router." not in (d.model or "") and ".gateway." not in (d.model or ""):
+                        continue
+                    devs[d.did] = d
             for raw in o["miio_devices"]:
                 d = _device_from_dict(raw)
                 devs[d.did] = d

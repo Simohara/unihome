@@ -6,6 +6,7 @@ rejected CONNACK forces a token refresh before the next reconnect.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import ssl as _ssl
@@ -42,6 +43,7 @@ class CloudMqttTransport(Transport):
         *,
         endpoints: CloudEndpoints | None = None,
         device_source: Transport | None = None,
+        initial_dids: Iterable[str] = (),
         client_uuid: str | None = None,
         ssl_context: _ssl.SSLContext | None = None,
         keepalive: int = 60,
@@ -52,11 +54,13 @@ class CloudMqttTransport(Transport):
         self.oauth = oauth
         self.endpoints = endpoints or oauth.endpoints
         self.device_source = device_source
+        self._initial_dids: tuple[str, ...] = tuple(str(d) for d in initial_dids if d)
         self.client_uuid = client_uuid or secrets.token_hex(16)
         self._force_refresh = False
         self._watched: set[str] = set()
-        if ssl_context is None and self.endpoints.mqtt_tls:
-            ssl_context = _ssl.create_default_context()
+        self._unsub_devices: Callable[[], None] | None = None
+        self._watch_tasks: set[asyncio.Task[Any]] = set()
+        self._need_default_ssl = ssl_context is None and self.endpoints.mqtt_tls
         self.client = client_factory(
             self.endpoints.mqtt_host,
             self.endpoints.mqtt_port,
@@ -92,17 +96,42 @@ class CloudMqttTransport(Transport):
 
     def _on_connect(self) -> None:
         self.health.connected = True
+        self.health.state = "connected"
         self.health.last_error = ""
 
     def _on_disconnect(self, err: BaseException | None) -> None:
         self.health.connected = False
+        self.health.state = "idle"
         if err is not None:
             self.health.errors += 1
             self.health.last_error = type(err).__name__
 
+    def _on_bus_devices(self, payload: Any) -> None:
+        try:
+            _src, infos = payload
+        except (TypeError, ValueError):
+            return
+        dids = [d.did for d in infos if getattr(d, "did", None) and d.did not in self._watched]
+        if not dids:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self.watch(dids))
+        self._watch_tasks.add(task)
+        task.add_done_callback(self._watch_tasks.discard)
+
     # ---- lifecycle ----
     async def start(self) -> None:
+        if self._need_default_ssl and getattr(self.client, "ssl", None) is None:
+            self.client.ssl = await asyncio.to_thread(_ssl.create_default_context)
+        if self._unsub_devices is None:
+            self._unsub_devices = self.bus.subscribe(topics.DEVICES, self._on_bus_devices)
+        self.health.state = "connecting"
         await self.client.start()
+        if self._initial_dids:
+            await self.watch(self._initial_dids)
         if self.device_source is not None:
             try:
                 devs = await self.device_source.list_devices()
@@ -112,8 +141,17 @@ class CloudMqttTransport(Transport):
                 await self.watch(d.did for d in devs)
 
     async def stop(self) -> None:
+        if self._unsub_devices is not None:
+            self._unsub_devices()
+            self._unsub_devices = None
+        for t in tuple(self._watch_tasks):
+            t.cancel()
+        if self._watch_tasks:
+            await asyncio.gather(*tuple(self._watch_tasks), return_exceptions=True)
+            self._watch_tasks.clear()
         await self.client.stop()
         self.health.connected = False
+        self.health.state = "idle"
 
     async def watch(self, dids: Iterable[str]) -> None:
         for did in dids:

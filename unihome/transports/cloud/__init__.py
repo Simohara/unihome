@@ -54,7 +54,12 @@ def create_transport(kind, bus, options=None, providers=None):
         oauth = session.get("oauth")
         if oauth is None:
             raise LookupError("cloud push needs an OAuth login")
-        return CloudMqttTransport(bus, oauth)
+        dids: list[str] = []
+        if providers is not None and getattr(providers, "tokens", None) is not None:
+            for d in providers.tokens.devices() or ():
+                if getattr(d, "did", None):
+                    dids.append(str(d.did))
+        return CloudMqttTransport(bus, oauth, initial_dids=dids)
     raise ValueError(f"cloud cannot build {kind}")
 
 

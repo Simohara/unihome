@@ -38,6 +38,7 @@ class CloudHttpTransport(Transport):
     async def stop(self) -> None:
         await self.api.close()
         self.health.connected = False
+        self.health.state = "idle"
 
     async def _timed(self, coro: Awaitable[T]) -> T:
         t0 = self._clock()
@@ -47,11 +48,13 @@ class CloudHttpTransport(Transport):
             self.health.errors += 1
             self.health.last_error = str(e)[:200]
             self.health.connected = False
+            self.health.state = "error"
             raise
         except Exception as e:  # unexpected: surface as TransportError for failover
             self.health.errors += 1
             self.health.last_error = type(e).__name__
             self.health.connected = False
+            self.health.state = "error"
             raise TransportError(f"cloud request failed: {type(e).__name__}") from e
         now = self._clock()
         ms = (now - t0) * 1000.0
@@ -59,6 +62,7 @@ class CloudHttpTransport(Transport):
         h.rtt_ms_ewma = ms if h.rtt_ms_ewma is None else (1 - _EWMA) * h.rtt_ms_ewma + _EWMA * ms
         h.last_ok = now
         h.connected = True
+        h.state = "connected"
         return res
 
     async def list_devices(self) -> list[DeviceInfo]:

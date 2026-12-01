@@ -77,6 +77,7 @@ class _Dev:
     wildcard: bool = False
     sub_busy: bool = False
     last_seen: float = 0.0
+    dead_until: float = 0.0      # cooldown after repeated initial timeouts (non-miio host)
     ka_task: Any = None
 
     def stamp(self, now: float) -> int:
@@ -182,6 +183,7 @@ class MiioLanTransport(Transport):
             self.add_device(info)
         self._configured.clear()
         self.health.connected = True
+        self.health.state = "connected"
         if self.subscribe:
             for dev in self._devs.values():
                 self._start_keepalive(dev)
@@ -210,6 +212,7 @@ class MiioLanTransport(Transport):
         self._pending.clear()
         self._hello_wait.clear()
         self.health.connected = False
+        self.health.state = "idle"
 
     @property
     def local_addr(self) -> tuple[str, int] | None:
@@ -221,6 +224,8 @@ class MiioLanTransport(Transport):
         if self._udp is None:
             self._configured.append(info)
             return True
+        if info.did.startswith("blt.") or (info.protocol or "").lower() in ("ble", "bt", "mesh", "zigbee"):
+            return False
         ip = _norm_ip(info.ip)
         if ip is None or not info.token:
             return False
@@ -266,7 +271,14 @@ class MiioLanTransport(Transport):
         return out
 
     def can_reach(self, did: str) -> bool:
-        return did in self._devs and self._udp is not None
+        if self._udp is None:
+            return False
+        dev = self._devs.get(did)
+        if dev is None:
+            return False
+        if dev.dead_until and time.monotonic() < dev.dead_until:
+            return False
+        return True
 
     # ------------------------------------------------------------ socket
     def _on_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -439,6 +451,7 @@ class MiioLanTransport(Transport):
     def _mark(self, dev: _Dev, ok: bool, err: str = "") -> None:
         if ok:
             dev.fails = 0
+            dev.dead_until = 0.0
             self.health.last_ok = time.time()
             if dev.online is not True:
                 dev.online = True
@@ -446,9 +459,12 @@ class MiioLanTransport(Transport):
             return
         dev.fails += 1
         self.health.last_error = err
-        if dev.fails >= self.offline_after and dev.online is not False:
-            dev.online = False
-            self.bus.publish(AVAILABILITY, (dev.info.did, False, self.kind))
+        if dev.fails >= self.offline_after:
+            if dev.last_seen == 0.0:
+                dev.dead_until = time.monotonic() + 300.0
+            if dev.online is not False:
+                dev.online = False
+                self.bus.publish(AVAILABILITY, (dev.info.did, False, self.kind))
 
     async def request(self, did: str, method: str, params: Any = None) -> Any:
         """Send one miio RPC and return its ``result``. Retries on timeout."""
