@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import enum
 import itertools
 from typing import Any
 
@@ -11,6 +12,11 @@ SOURCE_ZEROCONF = "zeroconf"
 SOURCE_REAUTH = "reauth"
 
 
+class ConfigEntryDisabler(enum.StrEnum):
+    USER = "user"
+    INTEGRATION = "integration"
+
+
 class ConfigEntry:
     def __init__(self, domain: str, data: dict | None = None, options: dict | None = None,
                  title: str = "", unique_id: str | None = None) -> None:
@@ -20,6 +26,7 @@ class ConfigEntry:
         self.options = dict(options or {})
         self.title = title
         self.unique_id = unique_id
+        self.disabled_by: ConfigEntryDisabler | str | None = None
         self._on_unload: list = []
         self._update_listeners: list = []
 

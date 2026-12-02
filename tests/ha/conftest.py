@@ -195,6 +195,18 @@ class FakeConfigEntries:
 
             await mod.async_setup_entry(self.hass, entry, add)
 
+    async def async_set_disabled_by(self, entry_id: str, disabled_by: Any) -> bool:
+        entry = self.entries[entry_id]
+        if entry.disabled_by == disabled_by:
+            return False
+        entry.disabled_by = disabled_by
+        if disabled_by is not None and getattr(entry, "state", "") == "loaded":
+            if entry.domain == DOMAIN:
+                await self.async_unload(entry_id)
+            else:
+                entry.state = "not_loaded"
+        return True
+
     async def async_unload_platforms(self, entry: ConfigEntry, platforms: Iterable[str]) -> bool:
         for e in self.entities.pop(entry.entry_id, []):
             await e._test_remove()

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 
+from unihome.cli import migrate_cmd
 from unihome.daemon.config import ConfigError, default_path, load_config
 
 DEFAULT_URL = "http://127.0.0.1:8099"
@@ -68,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp = sub.add_parser("root-plan", help="print the dry-run plan for rooting a gateway (never connects)")
     rp.add_argument("--host", required=True, help="gateway address (only printed, never contacted)")
     rp.add_argument("--model", default="", help="gateway model, e.g. lumi.gateway.mgl03")
+    migrate_cmd.register_parser(sub)
     return p
 
 
@@ -222,6 +224,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_run(args)
         if args.cmd == "root-plan":
             return cmd_root_plan(args)
+        if args.cmd == "migrate":
+            return migrate_cmd.run_migrate(args)
         return asyncio.run(run_client(args))
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
