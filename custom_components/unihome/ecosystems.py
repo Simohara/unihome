@@ -534,6 +534,27 @@ def _dev_record(
     }
 
 
+def _deviceless_cam_record(eid: str, row: dict[str, Any], dom: str, brand: str) -> dict[str, Any]:
+    return {
+        "id": eid,
+        "device_id": "",
+        "entity_id": eid,
+        "name": row["name"],
+        "mac": "",
+        "brand": brand,
+        "domain": dom,
+        "manufacturer": "",
+        "model": "",
+        "sw_version": "",
+        "state": row["state"],
+        "supported_features": row["supported_features"],
+        "streams": [row],
+        "entities": [row],
+        "entity_count": 1,
+        "subdevices": [],
+    }
+
+
 def _collect_ha_ecosystem_data(
     hass: Any,
     eco_cfg: Mapping[str, Mapping[str, Any]] | None = None,
@@ -585,6 +606,8 @@ def _collect_ha_ecosystem_data(
                         hints["lan_iot"]["mqtt_port"] = int(edata["port"])
 
     er_cams_by_dev: dict[str, list[Any]] = {}
+    er_ents_by_dev: dict[str, list[Any]] = {}
+    has_er_index = False
     deviceless_cams: list[Any] = []
     disabled_cam_eids: set[str] = set()
     try:
@@ -594,14 +617,18 @@ def _collect_ha_ecosystem_data(
         raw_entities = getattr(reg, "entities", None) or {}
         iter_ents = raw_entities.values() if isinstance(raw_entities, Mapping) else raw_entities
         for ent in iter_ents:
+            has_er_index = True
             eid = str(getattr(ent, "entity_id", "") or "")
             dom = str(getattr(ent, "domain", "") or (eid.split(".", 1)[0] if "." in eid else ""))
+            dev_id = getattr(ent, "device_id", None)
+            disabled = getattr(ent, "disabled_by", None) is not None
+            if not disabled and dev_id:
+                er_ents_by_dev.setdefault(str(dev_id), []).append(ent)
             if dom != "camera" or not eid:
                 continue
-            if getattr(ent, "disabled_by", None) is not None:
+            if disabled:
                 disabled_cam_eids.add(eid)
                 continue
-            dev_id = getattr(ent, "device_id", None)
             if dev_id:
                 er_cams_by_dev.setdefault(str(dev_id), []).append(ent)
             else:
@@ -631,6 +658,19 @@ def _collect_ha_ecosystem_data(
 
     ents_by_dev: dict[str, list[dict[str, Any]]] = {}
     seen_cam_eids: set[str] = set(disabled_cam_eids)
+
+    def _get_dev_ents(dev_id: str) -> list[dict[str, Any]]:
+        cached = ents_by_dev.get(dev_id)
+        if cached is not None:
+            return cached
+        if has_er_index:
+            out_ents = [_entity_entry_to_summary(hass, ent) for ent in er_ents_by_dev.get(dev_id, ())]
+        else:
+            out_ents = _entity_summary(hass, dev_id)
+            if not out_ents and dev_id in er_cams_by_dev:
+                out_ents = [_entity_entry_to_summary(hass, ent) for ent in er_cams_by_dev[dev_id]]
+        ents_by_dev[dev_id] = out_ents
+        return out_ents
 
     for dev in (dev_reg.devices.values() if dev_reg is not None else ()):
         if getattr(dev, "disabled_by", None) is not None:
@@ -674,12 +714,7 @@ def _collect_ha_ecosystem_data(
             continue
 
         # Fetch entity summary AT MOST ONCE per matched device.
-        ents = ents_by_dev.get(dev.id)
-        if ents is None:
-            ents = _entity_summary(hass, dev.id)
-            if not ents and has_er_cam:
-                ents = [_entity_entry_to_summary(hass, ent) for ent in er_cams_by_dev[dev.id]]
-            ents_by_dev[dev.id] = ents
+        ents = _get_dev_ents(dev.id)
         dev_mac = _dev_mac(dev)
 
         cam_ents = [e for e in ents if e.get("domain") == "camera"]
@@ -698,10 +733,7 @@ def _collect_ha_ecosystem_data(
             )
             subdevices: list[dict[str, Any]] = []
             for child in children_by_parent.get(dev.id, []):
-                c_ents = ents_by_dev.get(child.id)
-                if c_ents is None:
-                    c_ents = _entity_summary(hass, child.id)
-                    ents_by_dev[child.id] = c_ents
+                c_ents = _get_dev_ents(child.id)
                 subdevices.append({
                     "id": child.id,
                     "name": getattr(child, "name_by_user", None) or getattr(child, "name", None) or getattr(child, "model", None) or child.id,
@@ -746,24 +778,7 @@ def _collect_ha_ecosystem_data(
         row = _entity_entry_to_summary(hass, ent)
         dom = str(getattr(ent, "platform", "") or entry_domain.get(str(getattr(ent, "config_entry_id", "") or ""), "") or "camera")
         brand = _CAMERA_BRANDS.get(dom) or _DOMAIN_LABELS.get(dom) or dom.replace("_", " ").title()
-        groups["cameras"].append({
-            "id": eid,
-            "device_id": "",
-            "entity_id": eid,
-            "name": row["name"],
-            "mac": "",
-            "brand": brand,
-            "domain": dom,
-            "manufacturer": "",
-            "model": "",
-            "sw_version": "",
-            "state": row["state"],
-            "supported_features": row["supported_features"],
-            "streams": [row],
-            "entities": [row],
-            "entity_count": 1,
-            "subdevices": [],
-        })
+        groups["cameras"].append(_deviceless_cam_record(eid, row, dom, brand))
 
     # Fallback: camera.* entities present in hass.states but missing from entity_registry
     states_mgr = getattr(hass, "states", None)
@@ -790,24 +805,7 @@ def _collect_ha_ecosystem_data(
                 "unit": "",
                 "supported_features": sf,
             }
-            groups["cameras"].append({
-                "id": eid,
-                "device_id": "",
-                "entity_id": eid,
-                "name": nm,
-                "mac": "",
-                "brand": "Camera",
-                "domain": "camera",
-                "manufacturer": "",
-                "model": "",
-                "sw_version": "",
-                "state": st,
-                "supported_features": sf,
-                "streams": [row],
-                "entities": [row],
-                "entity_count": 1,
-                "subdevices": [],
-            })
+            groups["cameras"].append(_deviceless_cam_record(eid, row, "camera", "Camera"))
 
     return {"groups": groups, "ha_entries": ha_entries, "proto_devices": proto_devices, "hints": hints}
 

@@ -249,13 +249,15 @@ function renderEntityControl(e, s, esc, icon) {
   return "";
 }
 
+function renderEntityRow(e, s, esc, icon) {
+  const ctl = renderEntityControl(e, s, esc, icon);
+  return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
+}
+
 function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
   if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(emptyMsg)}</p>`;
   return `<div class="grid gd">${items.map((d) => {
-    const ents = (d.entities || []).slice(0, 6).map((e) => {
-      const ctl = renderEntityControl(e, s, esc, icon);
-      return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
-    }).join("");
+    const ents = (d.entities || []).slice(0, 6).map((e) => renderEntityRow(e, s, esc, icon)).join("");
     const meta = [
       d.manufacturer ? esc(d.manufacturer) : "",
       d.model ? `<code>${esc(d.model)}</code>` : "",
@@ -284,10 +286,7 @@ function renderCameraCards(items, s, { esc, icon }) {
           ${st.entity_id ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="open_entity" data-eid="${esc(st.entity_id)}">${icon("play", 14)}${esc(s.cam_open)}</button>` : ""}
         </span>
       </div>`).join("");
-    const otherEnts = (d.entities || []).filter((e) => e && e.domain !== "camera").slice(0, 4).map((e) => {
-      const ctl = renderEntityControl(e, s, esc, icon);
-      return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
-    }).join("");
+    const otherEnts = (d.entities || []).filter((e) => e && e.domain !== "camera").slice(0, 4).map((e) => renderEntityRow(e, s, esc, icon)).join("");
     const subs = Array.isArray(d.subdevices) ? d.subdevices : [];
     const subCard = subs.length ? `<details class="sub-card" style="margin:6px 0 0"><summary><span>${esc(s.cam_subdevices)} (${subs.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div class="kv-rows">${subs.map((c) => `<div class="kv"><span>${esc(c.name || c.id || "–")}${c.model ? ` <code>${esc(c.model)}</code>` : ""}</span><span class="num muted">${esc(c.entity_count ?? 0)} ${esc(s.entities)}</span></div>`).join("")}</div></div></details>` : "";
     const meta = [

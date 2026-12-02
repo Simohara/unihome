@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.components.cover import ATTR_POSITION, CoverDeviceClass, CoverEntity, CoverEntityFeature
 
 from .display import cover_position, cover_target
-from .entity import UniHomeEntity, async_setup_platform_entities
+from .entity import UniHomeEntity, async_setup_platform_entities, coerce_device_class
 
 
 def scale_to_ha(v: Any, lo: float, hi: float) -> int | None:
@@ -25,10 +25,7 @@ class UniHomeCover(UniHomeEntity, CoverEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         o = self.desc_opts
-        try:
-            self._attr_device_class = CoverDeviceClass(desc.device_class) if desc.device_class else None
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = coerce_device_class(CoverDeviceClass, desc.device_class)
         self._motor: dict[str, Any] = dict(o.get("motor_values") or {})
         pr = o.get("position_range") or (0, 100)
         self._range = (float(pr[0]), float(pr[1]))

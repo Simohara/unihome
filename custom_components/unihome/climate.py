@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE
 
 from .entity import UniHomeEntity, async_setup_platform_entities
 
@@ -31,17 +31,7 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
 
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
-        o = self.desc_opts
-        unit = UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS
-        if hasattr(ClimateEntity, "_attr_native_temperature_unit") or hasattr(ClimateEntity, "native_temperature_unit"):
-            self._attr_native_temperature_unit = unit
-        else:
-            self._attr_temperature_unit = unit
-        tr = o.get("temp_range")
-        if tr:
-            self._attr_min_temp, self._attr_max_temp = float(tr[0]), float(tr[1])
-            if len(tr) > 2 and tr[2]:
-                self._attr_target_temperature_step = float(tr[2])
+        self.init_temperature_range(ClimateEntity, desc, with_step=True)
         f = ClimateEntityFeature(0)
         if self.has("target_temperature"):
             f |= ClimateEntityFeature.TARGET_TEMPERATURE
@@ -78,27 +68,23 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
 
     @property
     def native_target_temperature(self) -> float | None:
-        v = self.pv("target_temperature")
-        return None if v is None else float(v)
+        return self.pv_float("target_temperature")
 
     @property
     def native_current_temperature(self) -> float | None:
-        v = self.pv("current_temperature")
-        return None if v is None else float(v)
+        return self.pv_float("current_temperature")
 
     @property
     def current_humidity(self) -> float | None:
-        v = self.pv("current_humidity")
-        return None if v is None else float(v)
+        return self.pv_float("current_humidity")
 
     @property
     def fan_modes(self) -> list[str] | None:
-        return [d for _, d in self.vlist("fan_level")] or None
+        return self.vlist_descriptions("fan_level") or None
 
     @property
     def fan_mode(self) -> str | None:
-        v = self.pv("fan_level")
-        return None if v is None else self.describe("fan_level", v)
+        return self.pv_describe("fan_level")
 
     @property
     def swing_mode(self) -> str | None:

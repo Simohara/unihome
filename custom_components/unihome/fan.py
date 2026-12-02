@@ -43,8 +43,7 @@ class UniHomeFan(UniHomeEntity, FanEntity):
 
     @property
     def is_on(self) -> bool | None:
-        v = self.pv("on")
-        return None if v is None else bool(v)
+        return self.pv_bool("on")
 
     @property
     def percentage(self) -> int | None:
@@ -56,19 +55,15 @@ class UniHomeFan(UniHomeEntity, FanEntity):
 
     @property
     def preset_modes(self) -> list[str] | None:
-        return [d for _, d in self.vlist(self._preset_role)] if self._preset_role else None
+        return self.vlist_descriptions(self._preset_role) if self._preset_role else None
 
     @property
     def preset_mode(self) -> str | None:
-        if not self._preset_role:
-            return None
-        v = self.pv(self._preset_role)
-        return None if v is None else self.describe(self._preset_role, v)
+        return self.pv_describe(self._preset_role) if self._preset_role else None
 
     @property
     def oscillating(self) -> bool | None:
-        v = self.pv("swing")
-        return None if v is None else bool(v)
+        return self.pv_bool("swing")
 
     async def async_turn_on(self, percentage: int | None = None, preset_mode: str | None = None,
                             **kwargs: Any) -> None:

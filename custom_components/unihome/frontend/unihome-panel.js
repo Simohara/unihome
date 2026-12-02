@@ -337,6 +337,13 @@ class UniHomePanel extends HTMLElement {
     this._busy = new Set();
     this._unsub = null;
     this._raf = 0;
+    this._scrollRaf = 0;
+    this._pollT = 0;
+    this._toastT = 0;
+    this._fltT = 0;
+    this._cloudDoneT = 0;
+    this._initSeq = 0;
+    this._initInFlight = false;
     this._mount = null;
     this._eidStates = null;
     this._lastLang = "";
@@ -355,6 +362,10 @@ class UniHomePanel extends HTMLElement {
       }
     });
   }
+
+  _hassLang() { return (this._hass && (this._hass.locale?.language || this._hass.language)) || ""; }
+  _effLang() { return pickLang(this._s.langPref, this._hassLang()); }
+  _loading() { return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`; }
 
   set hass(h) {
     const first = !this._hass;
@@ -401,41 +412,70 @@ class UniHomePanel extends HTMLElement {
   }
   get _view() { return this._s.page === "advanced" ? this._s.sub : this._s.page; }
 
-  connectedCallback() { this._render(); }
+  connectedCallback() {
+    this._render();
+    if (this._hass && !this._unsub && !this._initInFlight) this._init();
+  }
   disconnectedCallback() { this._stop(); }
 
-  get t() { return strings(pickLang(this._s.langPref, this._hass && (this._hass.locale?.language || this._hass.language))); }
+  get t() { return strings(this._effLang()); }
 
   async _ws(type, extra = {}) {
     return this._hass.connection.sendMessagePromise({ type, ...extra });
   }
+  async _refreshCore(seq = this._initSeq) {
+    const [st, dv] = await Promise.all([this._ws(WS.STATUS), this._ws(WS.DEVICES)]);
+    if (seq !== this._initSeq) return;
+    this._setStatus(st); this._setDevices(dv);
+  }
+  async _withBusy(k, fn) {
+    this._busy.add(k); this._render();
+    try { return await fn(); } finally { this._busy.delete(k); }
+  }
 
   async _init() {
     this._stop();
+    const seq = ++this._initSeq;
+    this._initInFlight = true;
+    this._busy.clear();
+    this._eidStates = null;
     this._s.err = "";
     try {
-      const [status, devs] = await Promise.all([this._ws(WS.STATUS), this._ws(WS.DEVICES)]);
-      this._setStatus(status);
-      this._setDevices(devs);
+      await this._refreshCore(seq);
+      if (seq !== this._initSeq) return;
     } catch (e) {
+      if (seq !== this._initSeq) return;
       this._s.err = (e && (e.message || e.code)) || String(e);
+    } finally {
+      if (seq === this._initSeq) this._initInFlight = false;
     }
     try {
-      this._unsub = await this._hass.connection.subscribeMessage((m) => this._onPush(m), { type: WS.SUBSCRIBE });
+      const unsub = await this._hass.connection.subscribeMessage((m) => this._onPush(m), { type: WS.SUBSCRIBE });
+      if (seq !== this._initSeq) { try { Promise.resolve(unsub()).catch(() => {}); } catch (e) {} return; }
+      this._unsub = unsub;
     } catch (e) { /* panel still works without live updates */ }
     this._render();
     if (this._view !== "devices") this._loadPage(this._view);
   }
 
   _stop() {
+    this._initSeq++;
+    this._initInFlight = false;
     if (this._unsub) { try { const u = this._unsub; this._unsub = null; Promise.resolve(u()).catch(() => {}); } catch (e) {} }
-    clearTimeout(this._pollT);
+    if (this._raf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(this._raf); this._raf = 0; }
+    if (this._scrollRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(this._scrollRaf); this._scrollRaf = 0; }
+    clearTimeout(this._pollT); this._pollT = 0;
+    clearTimeout(this._toastT); this._toastT = 0;
+    clearTimeout(this._fltT); this._fltT = 0;
+    clearTimeout(this._cloudDoneT); this._cloudDoneT = 0;
   }
 
   _setStatus(st) {
     this._s.status = st || {};
-    const lh = (st && st.latency_history) || {};
-    for (const [k, arr] of Object.entries(lh)) this._s.hist[k] = arr.slice(-HISTORY);
+    if (st && st.latency_history) {
+      this._s.hist = {};
+      for (const [k, arr] of Object.entries(st.latency_history)) this._s.hist[k] = arr.slice(-HISTORY);
+    }
     if (!this._s.cssh && st && st.hubs) this._syncCssh(st.hubs);
   }
   _syncCssh(hubs) {
@@ -552,8 +592,7 @@ class UniHomePanel extends HTMLElement {
         const r = await this._ws(WS.FILTERS_GET);
         this._s.flt = { saved: r.filters, draft: JSON.parse(JSON.stringify(r.filters)), choices: r.choices, preview: r.preview };
       } else if (page === "paths" || page === "devices" || page === "cloud") {
-        const [st, dv] = await Promise.all([this._ws(WS.STATUS), this._ws(WS.DEVICES)]);
-        this._setStatus(st); this._setDevices(dv);
+        await this._refreshCore(this._initSeq);
       }
     } catch (e) { this._toast(this._errText(e)); }
     this._render();
@@ -675,35 +714,30 @@ class UniHomePanel extends HTMLElement {
         case "wiz_back": s.wiz.step = Math.max(1, s.wiz.step - 1); s.wiz.confirm = ""; return this._render();
         case "wiz_detect": {
           if (!s.wiz.host.trim()) return;
-          this._busy.add("wiz"); this._render();
           const q = { host: s.wiz.host.trim() }; if (s.wiz.model.trim()) q.model = s.wiz.model.trim();
-          s.wiz.det = await this._ws(WS.ROOT_DETECT, q).finally(() => this._busy.delete("wiz"));
+          s.wiz.det = await this._withBusy("wiz", () => this._ws(WS.ROOT_DETECT, q));
           return this._render();
         }
         case "wiz_attach": {
           const det = s.wiz.det || {};
           if (!det.host) return;
-          this._busy.add("wiz"); this._render();
-          await this._ws(WS.ROOT_ATTACH, { host: det.host, model: det.model || s.wiz.model || "" }).finally(() => this._busy.delete("wiz"));
+          await this._withBusy("wiz", () => this._ws(WS.ROOT_ATTACH, { host: det.host, model: det.model || s.wiz.model || "" }));
           s.wiz = null; this._toast(this.t.saved); return this._go("hubs");
         }
         case "wiz_plan": {
-          this._busy.add("wiz"); this._render();
-          s.wiz.plan = await this._ws(WS.ROOT_PLAN, { host: s.wiz.det.host, profile: s.wiz.det }).finally(() => this._busy.delete("wiz"));
+          s.wiz.plan = await this._withBusy("wiz", () => this._ws(WS.ROOT_PLAN, { host: s.wiz.det.host, profile: s.wiz.det }));
           s.wiz.step = 2; return this._render();
         }
         case "wiz_to_confirm": s.wiz.step = 3; s.wiz.result = null; return this._render();
         case "wiz_exec": {
           const p = s.wiz.plan;
           if (!p || s.wiz.confirm !== p.confirm_token) return;
-          this._busy.add("wiz"); this._render();
-          s.wiz.result = await this._ws(WS.ROOT_EXECUTE, { plan: p, confirm: s.wiz.confirm }).finally(() => this._busy.delete("wiz"));
+          s.wiz.result = await this._withBusy("wiz", () => this._ws(WS.ROOT_EXECUTE, { plan: p, confirm: s.wiz.confirm }));
           return this._render();
         }
         case "cloud_start": {
           const method = ds.method || "qr";
-          this._busy.add("cloud"); this._render();
-          const r = await this._ws(WS.CLOUD_START, { method, region: s.cloudRegion || (s.status?.cloud?.region) || "cn" }).finally(() => this._busy.delete("cloud"));
+          const r = await this._withBusy("cloud", () => this._ws(WS.CLOUD_START, { method, region: s.cloudRegion || (s.status?.cloud?.region) || "cn" }));
           s.cloud = { ...r, state: "pending", t0: Date.now() }; s.oauthCode = "";
           if (method === "oauth" && r.url) window.open(r.url, "_blank", "noopener");
           this._render(); if (method !== "oauth") this._pollCloud(); return;
@@ -711,13 +745,12 @@ class UniHomePanel extends HTMLElement {
         case "cloud_oauth_submit": {
           const f = s.cloud, v = (s.oauthCode || "").trim();
           if (!f || !v) return;
-          this._busy.add("cloud"); this._render();
-          const r = await this._ws(WS.CLOUD_OAUTH_SUBMIT, { flow_id: f.flow_id, code_or_url: v }).finally(() => this._busy.delete("cloud"));
-          if (r && r.state === "done") { clearTimeout(this._pollT); s.cloud = r; s.oauthCode = ""; }
+          const r = await this._withBusy("cloud", () => this._ws(WS.CLOUD_OAUTH_SUBMIT, { flow_id: f.flow_id, code_or_url: v }));
+          if (r && r.state === "done") { clearTimeout(this._pollT); this._pollT = 0; s.cloud = r; s.oauthCode = ""; }
           else { s.cloud = { ...f, ...r }; }
           return this._render();
         }
-        case "cloud_cancel": clearTimeout(this._pollT); s.cloud = null; s.oauthCode = ""; return this._render();
+        case "cloud_cancel": clearTimeout(this._pollT); this._pollT = 0; clearTimeout(this._cloudDoneT); this._cloudDoneT = 0; s.cloud = null; s.oauthCode = ""; return this._render();
         case "key_save": {
           const mac = ds.mac, v = (s.keyDraft[mac] || "").trim().toLowerCase();
           if (!/^[0-9a-f]{32}$/.test(v)) return this._toast(this.t.key_invalid);
@@ -746,30 +779,27 @@ class UniHomePanel extends HTMLElement {
           const c = this._ensureCssh();
           if (!c.host.trim()) return;
           c.lan_port = Number(c.lan_port || 18889);
-          this._busy.add("cssh"); this._render();
-          s.csshProbe = await this._ws(WS.CENTRAL_SSH_PROBE, {
+          s.csshProbe = await this._withBusy("cssh", () => this._ws(WS.CENTRAL_SSH_PROBE, {
             host: c.host.trim(), port: Number(c.port) || 22, lan_port: c.lan_port,
             user: c.user || "root", key_path: c.key_path || "", password: c.password || "",
-          }).finally(() => this._busy.delete("cssh"));
+          }));
           return this._render();
         }
         case "cssh_save": {
           const c = this._ensureCssh();
           if (!c.host.trim()) return;
-          this._busy.add("cssh"); this._render();
-          const r = await this._ws(WS.CENTRAL_SSH_SAVE, {
+          const r = await this._withBusy("cssh", () => this._ws(WS.CENTRAL_SSH_SAVE, {
             enabled: true, host: c.host.trim(), port: Number(c.port) || 22,
             lan_port: Number(c.lan_port || 18889), user: c.user || "root",
             key_path: c.key_path || "", password: c.password || "", keep_password: !c.password && !!c.has_password,
             mode: c.mode || "ssh_tunnel", plaintext: c.plaintext !== false,
-          }).finally(() => this._busy.delete("cssh"));
+          }));
           if (r && r.central_ssh) s.cssh = { ...r.central_ssh, lan_port: r.central_ssh.lan_port || 18889, password: "" };
           this._toast(this.t.saved);
           return this._loadPage("hubs");
         }
         case "cssh_clear": {
-          this._busy.add("cssh"); this._render();
-          const r = await this._ws(WS.CENTRAL_SSH_CLEAR).finally(() => this._busy.delete("cssh"));
+          const r = await this._withBusy("cssh", () => this._ws(WS.CENTRAL_SSH_CLEAR));
           s.csshProbe = null; s.csshAdv = null; s.csshShowPwd = false;
           s.cssh = r && r.central_ssh ? { ...r.central_ssh, lan_port: r.central_ssh.lan_port || 18889, password: "" } : null;
           this._toast(this.t.saved);
@@ -778,15 +808,13 @@ class UniHomePanel extends HTMLElement {
         case "chost_save": {
           const ch = s.chost || {}, host = String(ch.host || "").trim();
           if (!host) return;
-          this._busy.add("chost"); this._render();
-          await this._ws(WS.CENTRAL_HOST_SAVE, { host, port: parseInt(ch.port, 10) || 18883 }).finally(() => this._busy.delete("chost"));
+          await this._withBusy("chost", () => this._ws(WS.CENTRAL_HOST_SAVE, { host, port: parseInt(ch.port, 10) || 18883 }));
           s.chost = { host: "", port: 18883 };
           this._toast(this.t.saved);
           return this._loadPage("hubs");
         }
         case "chost_clear": {
-          this._busy.add("chost"); this._render();
-          await this._ws(WS.CENTRAL_HOST_CLEAR, ds.host ? { host: ds.host } : {}).finally(() => this._busy.delete("chost"));
+          await this._withBusy("chost", () => this._ws(WS.CENTRAL_HOST_CLEAR, ds.host ? { host: ds.host } : {}));
           this._toast(this.t.saved);
           return this._loadPage("hubs");
         }
@@ -820,16 +848,14 @@ class UniHomePanel extends HTMLElement {
         case "spec_refresh": {
           const key = "spec:" + (ds.did || "");
           if (this._busy.has(key)) return;
-          this._busy.add(key); this._render();
-          const r = await this._ws(WS.SPEC_REFRESH, ds.did ? { did: ds.did } : {}).finally(() => this._busy.delete(key));
+          const r = await this._withBusy(key, () => this._ws(WS.SPEC_REFRESH, ds.did ? { did: ds.did } : {}));
           this._toast(`${this.t.spec_refreshed}: ${r.devices}${r.failed && r.failed.length ? ` · ${this.t.error} ${r.failed.length}` : ""}`);
           return this._loadPage(this._view);
         }
         case "flt_save": {
           const r = await this._ws(WS.FILTERS_SET, { filters: s.flt.draft });
           s.flt.saved = r.filters; s.flt.draft = JSON.parse(JSON.stringify(r.filters)); s.flt.preview = r.preview;
-          const [st, dv] = await Promise.all([this._ws(WS.STATUS), this._ws(WS.DEVICES)]);
-          this._setStatus(st); this._setDevices(dv);
+          await this._refreshCore(this._initSeq);
           this._toast(this.t.saved); return this._loadPage("import");
         }
         case "flt_discard": s.flt.draft = JSON.parse(JSON.stringify(s.flt.saved)); return this._loadPage("import");
@@ -853,18 +879,16 @@ class UniHomePanel extends HTMLElement {
         }
         case "esp_upgrade_core": {
           if (this._busy.has("esp_core")) return;
-          this._busy.add("esp_core"); this._render();
-          const r = await this._ws(WS.ESPHOME_ACTION, { action: "upgrade_core" }).finally(() => this._busy.delete("esp_core"));
+          const r = await this._withBusy("esp_core", () => this._ws(WS.ESPHOME_ACTION, { action: "upgrade_core" }));
           if (r && r.payload) s.eco = r.payload;
           this._toast(this.t.saved); return this._render();
         }
         case "esp_connect": case "esp_disconnect": case "esp_switch": case "esp_ota_update": {
           const id = ds.node, bk = "esp:" + id;
           if (this._busy.has(bk)) return;
-          this._busy.add(bk); this._render();
           const args = { action: a.slice(4), node_id: id };
           if (a === "esp_switch") { args.entity = ds.ent; args.state = ds.next === "1"; }
-          const r = await this._ws(WS.ESPHOME_ACTION, args).finally(() => this._busy.delete(bk));
+          const r = await this._withBusy(bk, () => this._ws(WS.ESPHOME_ACTION, args));
           const list = s.eco && s.eco.esphome && s.eco.esphome.nodes;
           if (r && r.node && Array.isArray(list)) {
             const i = list.findIndex((n) => n.node_id === id);
@@ -887,21 +911,22 @@ class UniHomePanel extends HTMLElement {
   _newWiz() { return { step: 1, host: "", model: "", det: null, plan: null, confirm: "", result: null }; }
 
   async _pollCloud() {
-    clearTimeout(this._pollT);
-    const c = this._s.cloud;
+    clearTimeout(this._pollT); this._pollT = 0;
+    const c = this._s.cloud, seq = this._initSeq;
     if (!c || c.state !== "pending") return;
     try {
       const r = await this._ws(WS.CLOUD_POLL, { flow_id: c.flow_id });
-      if (this._s.cloud !== c) return;
+      if (this._s.cloud !== c || seq !== this._initSeq) return;
       c.state = r.state; c.error = r.error || "";
-      if (r.state === "done") { setTimeout(() => this._loadPage("cloud"), 800); }
+      if (r.state === "done") { clearTimeout(this._cloudDoneT); this._cloudDoneT = setTimeout(() => { this._cloudDoneT = 0; this._loadPage("cloud"); }, 800); }
       this._render();
-    } catch (e) { c.state = "error"; c.error = String(e.message || e); this._render(); }
-    if (c.state === "pending") this._pollT = setTimeout(() => this._pollCloud(), 2000);
+    } catch (e) { if (seq !== this._initSeq) return; c.state = "error"; c.error = String(e.message || e); this._render(); }
+    if (c.state === "pending" && seq === this._initSeq) this._pollT = setTimeout(() => this._pollCloud(), 2000);
   }
 
   _scrollLogs() {
-    requestAnimationFrame(() => { const l = this.shadowRoot.querySelector(".logs"); if (l) l.scrollTop = l.scrollHeight; });
+    if (this._scrollRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this._scrollRaf);
+    this._scrollRaf = requestAnimationFrame(() => { this._scrollRaf = 0; const l = this.shadowRoot.querySelector(".logs"); if (l) l.scrollTop = l.scrollHeight; });
   }
 
   _render() {
@@ -916,9 +941,9 @@ class UniHomePanel extends HTMLElement {
     const logEl = root.querySelector(".logs");
     const logScroll = logEl ? logEl.scrollTop : 0;
     let body;
-    if (!this._hass) body = `<div class="empty">${icon("refresh", 40, "spin")}<p>${t.loading}</p></div>`;
+    if (!this._hass) body = this._loading();
     else if (s.err && !s.status) body = `<div class="banner err">${icon("alert-circle-outline")}<div>${esc(t.error)}: ${esc(s.err)} <button class="btn sm" data-a="reload">${t.retry}</button></div></div>`;
-    else if (!s.status) body = `<div class="empty">${icon("refresh", 40, "spin")}<p>${t.loading}</p></div>`;
+    else if (!s.status) body = this._loading();
     else body = this[`_p_${this._view}`]();
     const narrow = this._narrow;
     const html = `
@@ -1063,7 +1088,7 @@ ${list.length ? keys.map((k) => `<section class="room"><h2>${esc(k || t.no_room)
 
   _p_import() {
     const t = this.t, f = this._s.flt;
-    if (!f) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${t.loading}</p></div>`;
+    if (!f) return this._loading();
     const d = f.draft, ch = f.choices || {}, pv = f.preview || {};
     const dirty = JSON.stringify(d) !== JSON.stringify(f.saved);
     const chip = (bind, v, label, on) => `<label class="${on ? "on" : ""}"><input type="checkbox" data-bind="${bind}" data-v="${esc(v)}" ${on ? "checked" : ""}>${esc(label)}</label>`;
@@ -1369,19 +1394,19 @@ ${(c.methods || []).includes("oauth") ? `<button class="btn" data-a="cloud_start
 
   _p_ecosystems() {
     const s = this._s, m = this._mods && this._mods.ecosystems;
-    if (!m || !s.eco) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
+    if (!m || !s.eco) return this._loading();
     return m.renderEcosystems({
       data: s.eco, busy: this._busy, esc, icon, espDraft: s.espDraft,
       draft: s.lazyDraft && s.lazyDraft.ecosystems, haierProbe: s.haierProbe,
       protoProbe: s.protoProbe || {}, ecoTab: s.ecoTab || "",
-      lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
+      lang: this._effLang(),
     });
   }
 
   _lazyView(mod, key) {
     const s = this._s, m = this._mods && this._mods[mod];
-    if (!m || !s[key]) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
-    return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft[mod], lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)) });
+    if (!m || !s[key]) return this._loading();
+    return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft[mod], lang: this._effLang() });
   }
   _p_energy() { return this._lazyView("energy", "energy"); }
   _p_customizes() { return this._lazyView("customizes", "customizes"); }
@@ -1415,8 +1440,8 @@ ${has ? `<span class="pill ok">${icon("key-variant", 14)}${t.key_set} · ${d.bin
   }
 
   _p_settings() {
-    const t = this.t, s = this._s, so = s.settings, lang = pickLang(s.langPref, this._hass.locale?.language || this._hass.language);
-    if (!so) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${t.loading}</p></div>`;
+    const t = this.t, s = this._s, so = s.settings, lang = this._effLang();
+    if (!so) return this._loading();
     const sections = {};
     for (const f of s.schema) (sections[f.section || "general"] = sections[f.section || "general"] || []).push(f);
     const dirty = Object.keys(s.draft).length;

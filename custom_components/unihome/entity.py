@@ -40,6 +40,16 @@ def role_ref(desc: Any, role: str) -> tuple[int, int] | None:
     return int(r.siid), int(r.piid)
 
 
+def coerce_device_class(enum_cls: Any, raw: Any) -> Any:
+    """Convert a raw device_class string to *enum_cls*, returning None if unknown."""
+    if not raw:
+        return None
+    try:
+        return enum_cls(raw)
+    except ValueError:
+        return None
+
+
 LINK_STATS = ("last_seen", "path", "latency", "failed")
 
 
@@ -136,6 +146,48 @@ class UniHomeEntity(Entity):
         if ref is None:
             return None
         return self.rt.value(self.did, *ref)
+
+    def pv_bool(self, role: str = "value") -> bool | None:
+        v = self.pv(role)
+        return None if v is None else bool(v)
+
+    def pv_float(self, role: str = "value") -> float | None:
+        v = self.pv(role)
+        return None if v is None else float(v)
+
+    def pv_describe(self, role: str = "value") -> str | None:
+        v = self.pv(role)
+        return None if v is None else self.describe(role, v)
+
+    def vlist_descriptions(self, role: str = "value") -> list[str]:
+        return [d for _, d in self.vlist(role)]
+
+    def init_temperature_range(self, entity_cls: Any, desc: Any, *, with_step: bool = False) -> None:
+        """Configure HA temperature unit and optional min/max/step from *desc*."""
+        from homeassistant.const import UnitOfTemperature
+
+        unit = UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS
+        if hasattr(entity_cls, "_attr_native_temperature_unit") or hasattr(entity_cls, "native_temperature_unit"):
+            self._attr_native_temperature_unit = unit
+        else:
+            self._attr_temperature_unit = unit
+        tr = self.desc_opts.get("temp_range")
+        if tr:
+            self._attr_min_temp, self._attr_max_temp = float(tr[0]), float(tr[1])
+            if with_step and len(tr) > 2 and tr[2]:
+                self._attr_target_temperature_step = float(tr[2])
+
+    async def async_restore_last_value(self) -> str | None:
+        """Return the last persisted HA state string when the cached prop value is None."""
+        if self.pv() is not None:
+            return None
+        get_last = getattr(self, "async_get_last_state", None)
+        if not callable(get_last):
+            return None
+        last = await get_last()
+        if last is None or last.state in (None, "unknown", "unavailable"):
+            return None
+        return str(last.state)
 
     def vlist(self, role: str = "value") -> list[tuple[Any, str]]:
         ref = role_ref(self.desc, role)
@@ -237,7 +289,11 @@ class EntityManager:
             if ent is not None:
                 ents.append(ent)
         for platform, items in list(self._pending.items()):
-            self._pending[platform] = [p for p in items if getattr(p[0][1], "did", None) != did]
+            kept = [p for p in items if getattr(p[0][1], "did", None) != did]
+            if kept:
+                self._pending[platform] = kept
+            else:
+                self._pending.pop(platform, None)
         return ents
 
     def entity_rows(self, did: str) -> list[dict[str, Any]]:
@@ -382,7 +438,12 @@ class EntityManager:
 
 
 async def async_setup_platform_entities(hass: Any, entry: Any, async_add_entities: Any,
-                                        platform: str, factory: EntityFactory) -> None:
+                                        platform: str, factory: EntityFactory,
+                                        *, esphome: bool = False) -> None:
     """Shared ``async_setup_entry`` body of every platform module."""
     rt: UniHomeRuntime = entry.runtime_data
     rt.manager.register(platform, async_add_entities, factory)
+    if esphome:
+        from .esphome_bridge import async_setup_esphome_entities
+
+        await async_setup_esphome_entities(hass, entry, async_add_entities, platform)

@@ -4,10 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from .entity import UniHomeEntity, async_setup_platform_entities, coerce_device_class
 
 
 class UniHomeSensor(UniHomeEntity, RestoreEntity, SensorEntity):
@@ -16,10 +15,7 @@ class UniHomeSensor(UniHomeEntity, RestoreEntity, SensorEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         dc = desc.device_class
-        try:
-            self._attr_device_class = SensorDeviceClass(dc) if dc else None
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = coerce_device_class(SensorDeviceClass, dc)
         self._enum = dc == "enum"
         if self._enum:
             self._attr_native_unit_of_measurement = None
@@ -29,23 +25,18 @@ class UniHomeSensor(UniHomeEntity, RestoreEntity, SensorEntity):
             if isinstance(prec, int) and not isinstance(prec, bool) and 0 <= prec <= 6:
                 self._attr_suggested_display_precision = prec    # Backlog P1-6: from the spec step
             sc = self.desc_opts.get("state_class")
-            try:
-                self._attr_state_class = SensorStateClass(sc) if sc else None
-            except ValueError:
-                self._attr_state_class = None
+            self._attr_state_class = coerce_device_class(SensorStateClass, sc)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self.pv() is None:
-            last = await self.async_get_last_state()
-            if last is not None and last.state not in (None, STATE_UNKNOWN, STATE_UNAVAILABLE):
-                val: Any = last.state
-                if getattr(self, "_attr_state_class", None) is not None and isinstance(val, str):
-                    try:
-                        val = float(val) if "." in val else int(val)
-                    except ValueError:
-                        val = None
-                self._restored = val
+        val: Any = await self.async_restore_last_value()
+        if val is not None:
+            if getattr(self, "_attr_state_class", None) is not None:
+                try:
+                    val = float(val) if "." in val else int(val)
+                except ValueError:
+                    val = None
+            self._restored = val
 
     @property
     def options(self) -> Any:  # HA enum options (ENUM device class only)
@@ -192,7 +183,4 @@ def _factory(rt, info, desc, use_device_name=False):
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "sensor", _factory)
-    from .esphome_bridge import async_setup_esphome_entities
-
-    await async_setup_esphome_entities(hass, entry, async_add_entities, "sensor")
+    await async_setup_platform_entities(hass, entry, async_add_entities, "sensor", _factory, esphome=True)

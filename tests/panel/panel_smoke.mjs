@@ -262,4 +262,48 @@ el._s.devices.push({
 assert.doesNotMatch(el._p_devices(), /ExcludedLamp/);
 assert.doesNotMatch(el._p_paths(), /ExcludedLamp/);
 assert.doesNotMatch(el._p_keys(), /ExcludedLamp/);
+
+// lifecycle: disconnectedCallback clears timers & unsubscribes; stale _init on reconnect is ignored
+let unsubCount = 0;
+let subCount = 0;
+let staleUnsubCount = 0;
+const panel2 = new P.UniHomePanel();
+let resolveFirstStatus;
+const slowConn = {
+  sendMessagePromise: (m) => {
+    if (m.type === "unihome/status") return new Promise((r) => { resolveFirstStatus = r; });
+    return Promise.resolve({ devices: [], rooms: [] });
+  },
+  subscribeMessage: async () => () => { staleUnsubCount += 1; },
+};
+const fastConn = {
+  sendMessagePromise: async (m) => (m.type === "unihome/status"
+    ? { counts: {}, transports: [], latency_history: { new_path: [10] }, cloud: {}, hubs: {} }
+    : { devices: [], rooms: [] }),
+  subscribeMessage: async () => {
+    subCount += 1;
+    return () => { unsubCount += 1; };
+  },
+};
+panel2._busy.add("wiz");
+panel2.hass = { language: "en", states: {}, connection: slowConn };
+// Reconnect before first _init resolves -> stale _init must be discarded, _busy cleared
+panel2.hass = { language: "en", states: {}, connection: fastConn };
+resolveFirstStatus({ counts: {}, transports: [], latency_history: { stale_path: [999] }, cloud: {}, hubs: {} });
+await new Promise((r) => setTimeout(r, 20));
+assert.equal(panel2._busy.size, 0, "_init clears stale _busy on reconnect");
+assert.ok(!("stale_path" in panel2._s.hist), "stale _init must not overwrite hist");
+assert.ok("new_path" in panel2._s.hist, "new _init populates hist");
+assert.equal(subCount, 1);
+panel2._toast("hi");
+assert.ok(panel2._toastT);
+panel2.disconnectedCallback();
+assert.equal(unsubCount, 1, "disconnectedCallback unsubscribes WS");
+assert.equal(panel2._toastT, 0, "disconnectedCallback clears toast timer");
+panel2.connectedCallback();
+await new Promise((r) => setTimeout(r, 20));
+assert.equal(subCount, 2, "connectedCallback re-subscribes after detach/reattach");
+panel2.disconnectedCallback();
+assert.equal(unsubCount, 2);
+assert.equal(staleUnsubCount, 0);
 console.log("panel smoke ok");

@@ -379,6 +379,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
   };
 
   if (fn === "scan") {
+    if (panel._busy.has("migration_scan")) return;
     panel._busy.add("migration_scan");
     panel._render();
     try {
@@ -392,6 +393,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
   }
 
   if (fn === "backup") {
+    if (panel._busy.has("migration_apply")) return;
     panel._busy.add("migration_apply");
     panel._render();
     try {
@@ -409,6 +411,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
   }
 
   if (fn === "dry_run" || fn === "apply") {
+    if (panel._busy.has("migration_apply")) return;
     panel._busy.add("migration_apply");
     panel._render();
     try {
@@ -434,7 +437,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
 
   if (fn === "restore") {
     const id = ds.id;
-    if (!id) return;
+    if (!id || panel._busy.has("migration_restore")) return;
     panel._busy.add("migration_restore");
     panel._render();
     try {

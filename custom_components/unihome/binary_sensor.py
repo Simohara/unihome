@@ -2,30 +2,26 @@
 from __future__ import annotations
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_ON
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from .entity import UniHomeEntity, async_setup_platform_entities, coerce_device_class
 
 
 class UniHomeBinarySensor(UniHomeEntity, RestoreEntity, BinarySensorEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         dc = desc.device_class
-        try:
-            self._attr_device_class = BinarySensorDeviceClass(dc) if dc else None
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = coerce_device_class(BinarySensorDeviceClass, dc)
         # MIoT contact-state is true while the contact is closed; HA "door" is on = open.
         self._invert = bool(self.desc_opts.get("invert", dc == "door"))
         self._restored: bool | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self.pv() is None:
-            last = await self.async_get_last_state()
-            if last is not None and last.state not in (None, STATE_UNKNOWN, STATE_UNAVAILABLE):
-                self._restored = last.state == STATE_ON
+        val = await self.async_restore_last_value()
+        if val is not None:
+            self._restored = val == STATE_ON
 
     @property
     def is_on(self) -> bool | None:
@@ -37,7 +33,4 @@ class UniHomeBinarySensor(UniHomeEntity, RestoreEntity, BinarySensorEntity):
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "binary_sensor", UniHomeBinarySensor)
-    from .esphome_bridge import async_setup_esphome_entities
-
-    await async_setup_esphome_entities(hass, entry, async_add_entities, "binary_sensor")
+    await async_setup_platform_entities(hass, entry, async_add_entities, "binary_sensor", UniHomeBinarySensor, esphome=True)

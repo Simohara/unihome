@@ -1,7 +1,6 @@
 """Constants for the UniHome Home Assistant integration."""
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 DOMAIN = "unihome"
@@ -162,9 +161,20 @@ LOG_BUFFER = 500
 PUSH_COALESCE_S = 0.25
 
 
+def fast_copy(v: Any) -> Any:
+    """Copy nested JSON-like containers (dict/list/set) without copy.deepcopy overhead."""
+    if isinstance(v, dict):
+        return {k: fast_copy(val) for k, val in v.items()}
+    if isinstance(v, list):
+        return [fast_copy(x) for x in v]
+    if isinstance(v, set):
+        return set(v)
+    return v
+
+
 def merged_options(options: dict[str, Any] | None) -> dict[str, Any]:
     """Defaults deep-merged with stored options (one level for dict settings)."""
-    out = copy.deepcopy(DEFAULT_OPTIONS)
+    out = fast_copy(DEFAULT_OPTIONS)
     options = dict(options or {})
     legacy = options.pop("bindkeys", None)       # R1 name of ble_bindkeys
     if isinstance(legacy, dict) and not options.get("ble_bindkeys"):
@@ -174,9 +184,9 @@ def merged_options(options: dict[str, Any] | None) -> dict[str, Any]:
             if k == "transports":
                 for kind, tv in v.items():
                     if isinstance(tv, dict):
-                        out[k].setdefault(kind, {}).update(tv)
+                        out[k].setdefault(kind, {}).update(fast_copy(tv))
             else:
-                out[k].update(v)
+                out[k].update(fast_copy(v))
         else:
-            out[k] = copy.deepcopy(v)
+            out[k] = fast_copy(v)
     return out

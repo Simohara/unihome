@@ -65,8 +65,7 @@ class UniHomeLight(UniHomeEntity, LightEntity):
 
     @property
     def is_on(self) -> bool | None:
-        v = self.pv("on")
-        return None if v is None else bool(v)
+        return self.pv_bool("on")
 
     @property
     def brightness(self) -> int | None:
@@ -89,13 +88,11 @@ class UniHomeLight(UniHomeEntity, LightEntity):
 
     @property
     def effect_list(self) -> list[str] | None:
-        lst = self.vlist("mode")
-        return [d for _, d in lst] or None
+        return self.vlist_descriptions("mode") or None
 
     @property
     def effect(self) -> str | None:
-        v = self.pv("mode")
-        return None if v is None else self.describe("mode", v)
+        return self.pv_describe("mode")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         values: dict[str, Any] = {"on": True}
@@ -118,7 +115,4 @@ class UniHomeLight(UniHomeEntity, LightEntity):
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "light", UniHomeLight)
-    from .esphome_bridge import async_setup_esphome_entities
-
-    await async_setup_esphome_entities(hass, entry, async_add_entities, "light")
+    await async_setup_platform_entities(hass, entry, async_add_entities, "light", UniHomeLight, esphome=True)

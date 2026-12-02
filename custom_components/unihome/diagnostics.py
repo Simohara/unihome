@@ -169,10 +169,18 @@ def _spec_patch_summary(rt: Any) -> dict[str, Any] | None:
     }
 
 
-def _device_row(rt: Any, did: str, *, detail: bool = False) -> dict[str, Any]:
+def _device_row(
+    rt: Any,
+    did: str,
+    *,
+    detail: bool = False,
+    _route: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     from .runtime import sw_version
 
     info = rt.hub.device(did)
+    if info is None:
+        return {"did": did, "missing": True}
     last_seen_map = getattr(rt, "last_seen", None) or {}
     pins_map = getattr(rt, "pins", None) or {}
     excluded_set = getattr(rt, "excluded", None) or ()
@@ -197,7 +205,7 @@ def _device_row(rt: Any, did: str, *, detail: bool = False) -> dict[str, Any]:
         "excluded": did in excluded_set,
         "pinned": pins_map.get(did),
         "last_seen": last_seen_map.get(did),
-        "route": rt.route(did),
+        "route": dict(_route) if _route is not None else rt.route(did),
         "path_metrics": rt.path_metrics(did),
     }
     if detail:
@@ -254,7 +262,10 @@ async def async_get_config_entry_diagnostics(
                 "last_error": getattr(sgcc, "last_error", ""),
                 "cooldown_until": getattr(sgcc, "cooldown_until", 0.0),
             }
-        out["devices"] = [_device_row(rt, d) for d in rt.hub.devices]
+        dids = list(rt.hub.devices)
+        batch_fn = getattr(rt, "_routes_batch", None)
+        routes = batch_fn(dids) if callable(batch_fn) else {}
+        out["devices"] = [_device_row(rt, d, _route=routes.get(d)) for d in dids]
         out["recent_logs"] = list(rt.logs.records)[-50:]
     return redact(out)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.water_heater import WaterHeaterEntity, WaterHeaterEntityFeature
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF
 
 from .entity import UniHomeEntity, async_setup_platform_entities
 
@@ -15,15 +15,7 @@ DEFAULT_MODE = "on"
 class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
-        o = self.desc_opts
-        unit = UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS
-        if hasattr(WaterHeaterEntity, "_attr_native_temperature_unit") or hasattr(WaterHeaterEntity, "native_temperature_unit"):
-            self._attr_native_temperature_unit = unit
-        else:
-            self._attr_temperature_unit = unit
-        tr = o.get("temp_range")
-        if tr:
-            self._attr_min_temp, self._attr_max_temp = float(tr[0]), float(tr[1])
+        self.init_temperature_range(WaterHeaterEntity, desc)
         f = F(0)
         if self.has("target_temperature"):
             f |= F.TARGET_TEMPERATURE
@@ -35,27 +27,25 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
 
     @property
     def operation_list(self) -> list[str]:
-        modes = [d for _, d in self.vlist("mode")] or ([DEFAULT_MODE] if self.has("on") else [])
+        modes = self.vlist_descriptions("mode") or ([DEFAULT_MODE] if self.has("on") else [])
         return ([STATE_OFF] if self.has("on") else []) + modes
 
     @property
     def current_operation(self) -> str | None:
         if self.has("on") and self.pv("on") is False:
             return STATE_OFF
-        v = self.pv("mode")
-        if v is not None:
-            return self.describe("mode", v)
+        desc = self.pv_describe("mode")
+        if desc is not None:
+            return desc
         return DEFAULT_MODE if self.pv("on") else None
 
     @property
     def native_target_temperature(self) -> float | None:
-        v = self.pv("target_temperature")
-        return None if v is None else float(v)
+        return self.pv_float("target_temperature")
 
     @property
     def native_current_temperature(self) -> float | None:
-        v = self.pv("current_temperature")
-        return None if v is None else float(v)
+        return self.pv_float("current_temperature")
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         if ATTR_TEMPERATURE in kwargs:
