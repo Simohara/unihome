@@ -22,6 +22,7 @@ from unihome.core.types import (
     PropKey,
     PropValue,
     TransportKind,
+    is_write_ok,
 )
 from unihome.net.backoff import capped_doubling
 from unihome.transports.base import NotSupported, Transport, TransportError
@@ -319,6 +320,15 @@ class MiioLanTransport(Transport):
                 peers[:] = [d for d in peers if d is not dev]
                 if not peers:
                     self._by_addr.pop(dev.addr, None)
+                    for pk in [pk for pk in self._pending if pk[0] == dev.addr]:
+                        fut = self._pending.pop(pk)
+                        if not fut.done():
+                            fut.set_exception(NotSupported(f"miio: device {did} removed"))
+            hfut = self._hello_wait.pop((dev.addr, did), None)
+            if hfut is not None and not hfut.done():
+                hfut.set_exception(NotSupported(f"miio: device {did} removed"))
+            for uk in [uk for uk in self._seen_uplink if uk[0] == did]:
+                del self._seen_uplink[uk]
             if dev.ka_task is not None:
                 dev.ka_task.cancel()
                 dev.ka_task = None
@@ -727,8 +737,8 @@ class MiioLanTransport(Transport):
                     self._pending[key] = fut
                     try:
                         t0 = loop.time()
-                        sent = True
                         self._send(pkt, dev.addr)
+                        sent = True
                         msg = await asyncio.wait_for(fut, timeout)
                     finally:
                         self._pending.pop(key, None)
@@ -891,17 +901,32 @@ class MiioLanTransport(Transport):
     def _match(self, dev: _Dev, chunk: list[PropKey], result: Any,
                *, with_value: bool) -> dict[PropKey, PropValue]:
         idx: dict[tuple[int, int], dict] = {}
-        for item in result if isinstance(result, list) else ():
-            if isinstance(item, dict) and "siid" in item and "piid" in item:
-                idx[(int(item["siid"]), int(item["piid"]))] = item
+        fallback_code: int | None = None
+        if isinstance(result, dict):
+            code = result.get("code")
+            if isinstance(code, int) and not isinstance(code, bool) and code != 0:
+                fallback_code = code
+        elif isinstance(result, list):
+            for item in result:
+                if not isinstance(item, dict):
+                    continue
+                if "siid" in item and "piid" in item:
+                    idx[(int(item["siid"]), int(item["piid"]))] = item
+                elif fallback_code is None:
+                    code = item.get("code")
+                    if isinstance(code, int) and not isinstance(code, bool) and code != 0:
+                        fallback_code = code
         out = {}
         for k in chunk:
             item = idx.get((k.siid, k.piid))
             if item is None:
-                out[k] = PropValue(key=k, value=None, code=CODE_MISSING, source=self.kind)
+                code = fallback_code if fallback_code is not None else CODE_MISSING
+                out[k] = PropValue(key=k, value=None, code=code, source=self.kind)
             else:
+                raw_code = item.get("code", 0)
+                code = 0 if raw_code is None else int(raw_code)
                 out[k] = PropValue(key=k, value=item.get("value") if with_value else None,
-                                   code=int(item.get("code", 0)), source=self.kind)
+                                   code=code, source=self.kind)
         return out
 
     async def _get_legacy(self, dev: _Dev, keys: list[PropKey]) -> dict[PropKey, PropValue]:
@@ -980,7 +1005,8 @@ class MiioLanTransport(Transport):
                 got = self._match(dev, [v.key for v in chunk], result, with_value=False)
                 for v in chunk:
                     pv = got[v.key]
-                    res.append(PropValue(key=v.key, value=v.value, code=pv.code,
+                    res.append(PropValue(key=v.key, value=v.value,
+                                         code=0 if is_write_ok(pv.code) else pv.code,
                                          source=self.kind))
             return res
 
@@ -1018,9 +1044,7 @@ class MiioLanTransport(Transport):
             raise NotSupported(f"miio {call.did}: unsupported roborock action {call.siid}.{call.aiid}")
         method, params = plan
         result = await self._request(dev, method, params, retry=False)
-        if isinstance(result, dict):
-            return result
-        return {"code": 0, "out": result if isinstance(result, list) else []}
+        return _normalize_action_result(call.did, result)
 
     async def call_action(self, call: ActionCall) -> dict:
         dev = self._devs_for([call.did])[call.did]
@@ -1035,5 +1059,24 @@ class MiioLanTransport(Transport):
                 return await self._call_roborock_action(dev, call)
             raise
         if isinstance(result, dict):
-            return result
-        return {"code": 0, "out": result if isinstance(result, list) else []}
+            code = result.get("code")
+            if code in METHOD_NOT_FOUND and dev.is_roborock and dev.legacy is None:
+                dev.legacy = True
+                return await self._call_roborock_action(dev, call)
+        return _normalize_action_result(call.did, result)
+
+
+_ACTION_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001})
+
+
+def _normalize_action_result(did: str, result: Any) -> dict:
+    if isinstance(result, dict):
+        code = result.get("code")
+        if isinstance(code, int) and not isinstance(code, bool):
+            if is_write_ok(code):
+                return {**result, "code": 0} if code != 0 else result
+            if code in _ACTION_UNSUPPORTED_CODES:
+                raise NotSupported(f"miio {did}: action unsupported ({code})")
+            raise MiioError(code, str(result.get("message", "")))
+        return result
+    return {"code": 0, "out": result if isinstance(result, list) else []}

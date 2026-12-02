@@ -36,14 +36,37 @@ class PathStats:
     outcomes: deque = field(default_factory=lambda: deque(maxlen=32))
     last_fail: float | None = None   # ts of the newest failed outcome (fast "no recent failure")
     last_ok: float | None = None     # ts of the newest successful outcome
+    outcomes_window: int = 32
     # sorted copy of lat_ms, rebuilt on the first read after a new sample (perf H2)
     _sorted: list | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        self.window = max(0, int(self.window))
+        self.outcomes_window = max(1, int(self.outcomes_window))
         self.lat_ms = deque(maxlen=self.window)
+        self.outcomes = deque(maxlen=self.outcomes_window)
 
     def add_latency(self, ms: float) -> None:
-        self.lat_ms.append(ms)
+        if not math.isfinite(ms):
+            return
+        self.lat_ms.append(0.0 if ms < 0.0 else ms)
+        self._sorted = None
+
+    def clear(self) -> None:
+        """Reset all counters and bounded sample/outcome windows."""
+        self.ok = 0
+        self.error = 0
+        self.timeout = 0
+        self.unsupported = 0
+        self.skipped_open = 0
+        self.hedged = 0
+        self.hedge_wins = 0
+        self.cancelled = 0
+        self.explored = 0
+        self.lat_ms.clear()
+        self.outcomes.clear()
+        self.last_fail = None
+        self.last_ok = None
         self._sorted = None
 
     def _pct(self, q: float) -> float | None:

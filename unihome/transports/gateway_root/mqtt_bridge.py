@@ -257,8 +257,20 @@ class MqttBridge:
 
     def _emit_prop(self, pv: PropValue) -> None:
         tup = (pv.key.did, pv.key.siid, pv.key.piid)
-        self.cache[tup] = pv
-        self.cache_ts[tup] = self.clock()
+        if pv.code == 0:
+            now = self.clock()
+            self.cache[tup] = pv
+            self.cache_ts[tup] = now
+            if len(self.cache) > 65536:
+                ttl = self.config.cache_ttl
+                stale = [k for k, ts in self.cache_ts.items() if (now - ts) >= ttl]
+                for k in stale:
+                    self.cache.pop(k, None)
+                    self.cache_ts.pop(k, None)
+                if len(self.cache) > 65536:
+                    for k, _ in sorted(self.cache_ts.items(), key=lambda kv: kv[1])[:32768]:
+                        self.cache.pop(k, None)
+                        self.cache_ts.pop(k, None)
         self._touch(pv.key.did)
         self.bus.publish(PROP, pv)
 
@@ -352,7 +364,10 @@ class GatewayRootTransport(Transport):
         self._require_connected()
         pending = [k for k in keys if not self.bridge.fresh((k.did, k.siid, k.piid))]
         if pending:
+            t0 = time.monotonic()
             collected = await self._request_and_collect(pending, self.config.get_timeout)
+            if collected:
+                self._record_rtt((time.monotonic() - t0) * 1000.0, clock=None)
         else:
             collected = {}
         out: list[PropValue] = []
@@ -376,11 +391,12 @@ class GatewayRootTransport(Transport):
             by_did.setdefault(v.key.did, []).append(v)
         want = {(v.key.did, v.key.siid, v.key.piid): v for v in values}
         # G2: listen before publishing so an echo during publish() is not lost
+        t0 = time.monotonic()
         collector, unsub = self._start_collect(set(want), self.config.set_timeout)
         try:
             for did, vs in by_did.items():
                 if self._is_gateway_miio(did):
-                    self._miio_req_id += 1
+                    self._miio_req_id = (self._miio_req_id + 1) % 2_000_000_000 or 1
                     await self.bridge.publish(
                         self.config.miio_send_topic,
                         mgl03_conv.encode_miio_set(did, vs, req_id=self._miio_req_id),
@@ -388,11 +404,13 @@ class GatewayRootTransport(Transport):
                 else:
                     await self.bridge.publish(
                         self.config.zigbee_send_topic, zigbee_conv.encode_set(did, vs))
-        except BaseException:
+            echoes = await collector
+        finally:
             unsub()
-            collector.cancel()
-            raise
-        echoes = await collector
+            if not collector.done():
+                collector.cancel()
+        if echoes:
+            self._record_rtt((time.monotonic() - t0) * 1000.0, clock=None)
         out: list[PropValue] = []
         for v in values:
             tup = (v.key.did, v.key.siid, v.key.piid)
@@ -443,7 +461,7 @@ class GatewayRootTransport(Transport):
         try:
             for did, ks in by_did.items():
                 if self._is_gateway_miio(did):
-                    self._miio_req_id += 1
+                    self._miio_req_id = (self._miio_req_id + 1) % 2_000_000_000 or 1
                     await self.bridge.publish(
                         self.config.miio_send_topic,
                         mgl03_conv.encode_miio_get(did, ks, req_id=self._miio_req_id),
@@ -451,11 +469,11 @@ class GatewayRootTransport(Transport):
                 else:
                     await self.bridge.publish(
                         self.config.zigbee_send_topic, zigbee_conv.encode_get(did, ks))
-        except BaseException:
+            return await collector
+        finally:
             unsub()
-            collector.cancel()
-            raise
-        return await collector
+            if not collector.done():
+                collector.cancel()
 
     def _start_collect(
         self, want: set[tuple[str, int, int]], timeout: float
