@@ -30,6 +30,8 @@ from .const import (
     SERVICE_GET_PROPERTY,
     SERVICE_GET_TOKEN,
     SERVICE_INTELLIGENT_SPEAKER,
+    SERVICE_MIGRATE_RESTORE,
+    SERVICE_MIGRATE_TAKEOVER,
     SERVICE_REFRESH_SPEC,
     SERVICE_RENEW_DEVICES,
     SERVICE_REQUEST_API,
@@ -63,6 +65,16 @@ SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("gateway"): str, vol.Optional("device"): str,
         vol.Optional("seconds", default=60): int, vol.Optional("dry_run", default=True): bool,
         vol.Optional("confirm"): str, vol.Optional("root_word"): str}),
+    SERVICE_MIGRATE_TAKEOVER: vol.Schema({
+        vol.Optional("sources"): [str],
+        vol.Optional("backup", default=True): bool,
+        vol.Optional("rename_entity_ids", default=True): bool,
+        vol.Optional("copy_metadata", default=True): bool,
+        vol.Optional("disable_source_entities", default=True): bool,
+        vol.Optional("disable_source_entries", default=False): bool,
+        vol.Optional("dry_run", default=True): bool,
+        vol.Optional("tag"): str}),
+    SERVICE_MIGRATE_RESTORE: vol.Schema({vol.Required("backup_id"): str}),
 }
 MAX_SPEAKER_TEXT = 500
 _RPC_SUFFIX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -377,6 +389,40 @@ async def _gateway_control(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     return _jsonable(res)
 
 
+async def _migrate_takeover(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    await _require_admin(hass, call)
+    from .migration import MigrationError, async_apply_migration, async_scan_migration
+
+    sources = call.data.get("sources")
+    try:
+        plan = await async_scan_migration(hass, sources=sources)
+        res = await async_apply_migration(
+            hass,
+            plan,
+            backup=bool(call.data.get("backup", True)),
+            disable_source_entries=bool(call.data.get("disable_source_entries", False)),
+            disable_source_entities=bool(call.data.get("disable_source_entities", True)),
+            rename_entity_ids=bool(call.data.get("rename_entity_ids", True)),
+            copy_metadata=bool(call.data.get("copy_metadata", True)),
+            dry_run=bool(call.data.get("dry_run", True)),
+            tag=call.data.get("tag"),
+        )
+    except MigrationError as e:
+        raise HomeAssistantError(str(e)) from e
+    return _jsonable(res)
+
+
+async def _migrate_restore(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    await _require_admin(hass, call)
+    from .migration import MigrationError, async_restore_backup
+
+    try:
+        res = await async_restore_backup(hass, str(call.data["backup_id"]))
+    except (FileNotFoundError, MigrationError) as e:
+        raise HomeAssistantError(str(e)) from e
+    return _jsonable(res)
+
+
 HANDLERS = {
     SERVICE_SET_PROPERTY: (_set_property, SupportsResponse.OPTIONAL),
     SERVICE_GET_PROPERTY: (_get_property, SupportsResponse.ONLY),
@@ -389,6 +435,8 @@ HANDLERS = {
     SERVICE_REFRESH_SPEC: (_refresh_spec, SupportsResponse.OPTIONAL),
     SERVICE_INTELLIGENT_SPEAKER: (_intelligent_speaker, SupportsResponse.OPTIONAL),
     SERVICE_GATEWAY_CONTROL: (_gateway_control, SupportsResponse.OPTIONAL),
+    SERVICE_MIGRATE_TAKEOVER: (_migrate_takeover, SupportsResponse.OPTIONAL),
+    SERVICE_MIGRATE_RESTORE: (_migrate_restore, SupportsResponse.OPTIONAL),
 }
 
 

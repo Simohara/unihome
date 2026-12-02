@@ -28,6 +28,9 @@ WS_COMMANDS = {
     "unihome/sgcc_status", "unihome/sgcc_save", "unihome/sgcc_sync",
     "unihome/haier_probe", "unihome/haier_save",
     "unihome/customizes_get", "unihome/customizes_search", "unihome/customizes_set",
+    "unihome/migration_scan", "unihome/migration_backups", "unihome/migration_backup",
+    "unihome/migration_apply", "unihome/migration_restore", "unihome/migration_export",
+    "unihome/migration_delete", "unihome/migration_import",
 }
 
 

@@ -258,6 +258,54 @@
           "description": "重新啟動（shell）時必填"
         }
       }
+    },
+    "migrate_takeover": {
+      "name": "切換助理：無感接管實體",
+      "description": "掃描支援的小米/Aqara 整合，將 entity_id、區域、標籤、別名與選項無感移交至 UniHome（預設僅預演）。",
+      "fields": {
+        "sources": {
+          "name": "來源整合",
+          "description": "可選的來源整合網域清單"
+        },
+        "backup": {
+          "name": "先建立備份",
+          "description": "切換前自動建立 SHA-256 驗證快照"
+        },
+        "rename_entity_ids": {
+          "name": "保留原 entity_id",
+          "description": "將 UniHome 實體重新命名為原 entity_id"
+        },
+        "copy_metadata": {
+          "name": "複製中繼資料",
+          "description": "複製自訂名稱、圖示、區域、別名、標籤與選項"
+        },
+        "disable_source_entities": {
+          "name": "停用原整合實體",
+          "description": "停用已移交的原整合實體"
+        },
+        "disable_source_entries": {
+          "name": "停用原整合項目",
+          "description": "停用來源整合設定項目以完成完全切換"
+        },
+        "dry_run": {
+          "name": "預演模式",
+          "description": "僅預覽不修改（預設）"
+        },
+        "tag": {
+          "name": "備份標籤",
+          "description": "可選的快照備註名稱"
+        }
+      }
+    },
+    "migrate_restore": {
+      "name": "切換助理：還原備份",
+      "description": "驗證 SHA-256 並將實體與設定項目無損還原至指定遷移快照。",
+      "fields": {
+        "backup_id": {
+          "name": "備份 ID",
+          "description": "遷移備份的唯一識別碼"
+        }
+      }
     }
   },
   "exceptions": {

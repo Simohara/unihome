@@ -198,3 +198,51 @@ gateway_control:
       required: false
       selector:
         text:
+
+migrate_takeover:
+  fields:
+    sources:
+      required: false
+      selector:
+        object:
+    backup:
+      required: false
+      default: true
+      selector:
+        boolean:
+    rename_entity_ids:
+      required: false
+      default: true
+      selector:
+        boolean:
+    copy_metadata:
+      required: false
+      default: true
+      selector:
+        boolean:
+    disable_source_entities:
+      required: false
+      default: true
+      selector:
+        boolean:
+    disable_source_entries:
+      required: false
+      default: false
+      selector:
+        boolean:
+    dry_run:
+      required: false
+      default: true
+      selector:
+        boolean:
+    tag:
+      required: false
+      selector:
+        text:
+
+migrate_restore:
+  fields:
+    backup_id:
+      required: true
+      selector:
+        text:

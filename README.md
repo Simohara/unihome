@@ -40,9 +40,30 @@
 | 4 | miio 局域网(UDP,批量读取) | 本地 |
 | 5 | 云端推送,然后云端请求 | 云端,作为最后的退路 |
 
-每张设备卡片显示当前走的路径和 p50 延迟,可以在详情里固定某一条路径。
+每张设备卡片采用单行紧凑布局，直接展示亮度滑条、快捷图标按钮、当前链路和 p50 延迟，可以在详情里固定某一条路径。
 
 ![总览 / overview](docs/ui/overview.png)
+
+### 无感切换助理与一键回滚
+
+已通过 `xiaomi_home`、`xiaomi_miot`、`xiaomi_miio`、`xiaomi_ble`、`aqara_gateway` 或 `xiaomi_gateway3` 部署了大量实体的用户，可使用内置 **切换助理（Migrate 标签页）** 或离线 CLI `unihome migrate` 一键无感接管：
+
+* **全量扫描匹配**：按 DID / BLE ID / MAC / MIoT 规格自动匹配设备与实体，区分同域精确移交、跨域提醒及 `automations.yaml` / `scripts.yaml` / `scenes.yaml` / Lovelace 看板引用影响，支持 Dry-Run 预演。
+* **零破坏保留**：原样接管原有 `entity_id`，并完整迁移区域、标签、别名、自定义名称、图标及选项，自动化和看板无需逐条重写。
+* **SHA-256 校验快照与一键无损回滚**：切换前自动保存注册表与配置条目快照；支持导出/导入/验证并一键回滚恢复原状。
+* **双模式运行**：侧边栏面板一键操作、HA 服务（`unihome.migrate_takeover` / `unihome.migrate_restore`），或停用 HA 时直接离线运行 `unihome migrate scan|backup|apply|restore`。
+
+![切换助理 / Migration assistant](docs/ui/migrate.png)
+
+### 多路并行选优、硬件快速直连与多生态聚合
+
+* **硬件中枢快速直连（<5ms）**：具备路由器 SSH 权限时，面板支持切换「局域网直连（内存转发，不写闪存）」与「SSH 隧道」绕过外部 mTLS（见「网关与中枢」页）。
+* **并行选优与防重稳态**：针对只读/不可达等 MIoT 错误码（`-4003`、`-4004`、`-32601`、`-4001`、`-10006` 等）与动作错误响应自动故障切换；并发相同 `set_props` 写入自动去重合并；本地推送延迟优异时智能跳过冗余探测，显著降低 CPU 与 socket 开销。
+* **多生态零开销中心 & 完整 HA 集成**：统一聚合 Thread/OTBR、Zigbee（ZHA / Z2M / deCONZ）、Aqara、Matter、HomeKit、BLE、ESPHome、大家电与国家电网 95598 用电统计；内置 15,185 款 MIoT 机型词典、安全脱敏诊断（`diagnostics`）与设备事件触发器（`device_trigger`）。
+
+![硬件中枢快速直连 / Hub fast-link](docs/ui/hubs.png)
+
+![多生态中心 / Ecosystems hub](docs/ui/ecosystems.png)
 
 ### 安全
 
@@ -110,9 +131,30 @@ Only the login needs the internet, and only during setup. Device control picks t
 | 4 | miio LAN (UDP, batched reads) | local |
 | 5 | cloud push, then cloud request | cloud, last resort |
 
-Each device card shows the path in use and its p50 latency. The details view can pin a device to one path.
+Each device card uses a compact single-row layout with inline brightness sliders, quick icon buttons, the active path and p50 latency. The details view can pin a device to one path.
 
 ![Overview](docs/ui/overview.png)
+
+### Seamless Migration & Rollback Assistant
+
+Already invested in `xiaomi_home`, `xiaomi_miot`, `xiaomi_miio`, `xiaomi_ble`, `aqara_gateway`, or `xiaomi_gateway3`? Use the built-in **Migrate tab** or offline CLI `unihome migrate` for seamless zero-hassle cutover:
+
+* **Full Registry & Automation Scan**: Automatically matches devices and entities by DID / BLE ID / MAC / MIoT spec, flags cross-domain changes, and audits `automations.yaml`, `scripts.yaml`, `scenes.yaml`, and Lovelace dashboard references with Dry-Run previews.
+* **Entity & Metadata Preservation**: Hands over original `entity_id`s alongside areas, labels, aliases, custom names, icons, and entity options so existing automations keep working untouched.
+* **SHA-256 Verified Backups & One-Click Rollback**: Snapshots registries and config entries before every apply, with export/import verification and lossless restore.
+* **Panel, HA Services & Offline CLI**: Run from the sidebar panel, HA services (`unihome.migrate_takeover` / `unihome.migrate_restore`), or standalone `unihome migrate scan|backup|apply|restore`.
+
+![Migration assistant](docs/ui/migrate.png)
+
+### Multi-Path Routing Optimization & Multi-Ecosystem Hub
+
+* **Hardware Central Hub Fast-Link (<5ms)**: Toggle between RAM-only LAN Direct and SSH Tunneling to bypass external mTLS overhead without writing to router flash.
+* **Parallel Path Selection & Stability**: Automatic transport failover on read-only/unreachable MIoT status codes (`-4003`, `-4004`, `-32601`, `-4001`, `-10006`, etc.) and action error responses, in-flight `set_props` write coalescing, push-path smart explore skipping, and per-device state cleanup on removal.
+* **Zero-Overhead Multi-Ecosystem Hub & HA Parity**: Aggregates Thread/OTBR, Zigbee (ZHA / Z2M / deCONZ), Aqara, Matter, HomeKit, BLE, ESPHome, appliances, and SGCC 95598 energy stats alongside 15,185 bundled MIoT models, redacted HA diagnostics, and device automation triggers.
+
+![Hub fast-link](docs/ui/hubs.png)
+
+![Ecosystems hub](docs/ui/ecosystems.png)
 
 Dark theme and phones are supported:
 

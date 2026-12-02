@@ -24,8 +24,10 @@ SHOTS = [
     ("devices.png", "1280,1100", "page=devices"),
     ("devices-dark-en.png", "1280,1100", "page=devices&theme=dark&lang=en"),
     ("mobile-dark.png", "390,844", "page=devices&theme=dark&narrow=1"),
+    ("ecosystems.png", "1280,1000", "page=ecosystems"),
+    ("migrate.png", "1280,1320", "page=migrate"),
     ("overview.png", "1280,1400", "page=advanced/paths&expand=100009"),
-    ("hubs.png", "1280,800", "page=advanced/hubs"),
+    ("hubs.png", "1280,1240", "page=advanced/hubs"),
     ("wizard-plan.png", "1280,900", "page=advanced/root&wizard=2"),
     ("wizard-run-en.png", "1280,900", "page=advanced/root&wizard=4&lang=en"),
     ("cloud-qr.png", "1280,700", "page=advanced/cloud&cloud=0&cloudflow=hold"),
@@ -40,13 +42,22 @@ def _browser() -> str:
         return sys.argv[1]
     found = sorted(glob.glob(os.path.expanduser(
         "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell")))
-    if not found:
-        sys.exit("no chrome-headless-shell found; pass its path")
-    return found[-1]
+    if found:
+        return found[-1]
+    for cand in (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
+    ):
+        if cand and Path(cand).exists():
+            return str(cand)
+    sys.exit("no chrome-headless-shell or Chrome found; pass its path")
 
 
 def main() -> None:
     exe = _browser()
+    extra = [] if "headless_shell" in Path(exe).name else ["--headless=new"]
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a, **k) -> None:
             pass
@@ -60,7 +71,7 @@ def main() -> None:
         for name, size, q in SHOTS:
             url = f"http://127.0.0.1:{port}/demo.html?shot=1&{q}"
             try:
-                subprocess.run([exe, "--no-sandbox", "--hide-scrollbars", f"--user-data-dir={ud}",
+                subprocess.run([exe, *extra, "--no-sandbox", "--hide-scrollbars", f"--user-data-dir={ud}",
                                 f"--window-size={size}", "--virtual-time-budget=4000",
                                 f"--screenshot={OUT / name}", url],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)

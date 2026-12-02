@@ -709,6 +709,9 @@ class UniHomeRuntime:
         self._refreshed.discard(did)
         self._refreshing.discard(did)
         self._refresh_failed_at.pop(did, None)
+        forget = getattr(getattr(self.stack, "router", None), "forget_device", None)
+        if callable(forget):
+            forget(did)
         dev_reg = dr.async_get(self.hass)
         dev = dev_reg.async_get_device(identifiers={(DOMAIN, did)})
         if dev is not None:

@@ -232,4 +232,26 @@ assert.doesNotMatch(devHtml, /class="ctl"/);
 assert.match(devHtml, /class="br"/);
 assert.match(devHtml, /class="icb"/);
 assert.doesNotMatch(devHtml, /undefined|NaN/);
+// migration-view module + _p_migrate route
+assert.equal(P.viewFromPath("/migrate"), "migrate");
+const Mig = await import(pathToFileURL(`${dir}/migration-view.js`));
+const migHtml = Mig.render({
+  data: {
+    plan: {
+      counts: { source_devices: 10, matched_devices: 10, matched_entities: 24, cross_domain: 1, references_total: 2, references_preserved: 2, references_warn: 0 },
+      by_source: { xiaomi_home: { devices: 10, matched_devices: 10, entities: 25, exact_matches: 24, cross_domain: 1, unmatched: 0 } },
+      matches: [{ source_entity_id: "light.a", target_entity_id: "light.b", source_platform: "xiaomi_home", match_reason: "prop:2.1" }],
+      cross_domain: [],
+      references: [],
+    },
+    backups: [{ backup_id: "mig-1", tag: "<b>x</b>", created_at: "2026-12-03", entity_count: 25, sha256: "abcdef123456", valid: true }],
+  },
+  busy: new Set(), esc: P.esc, icon: P.icon, lang: "zh", draft: null,
+});
+assert.match(migHtml, /xiaomi_home/);
+assert.doesNotMatch(migHtml, /<b>x<\/b>/);
+assert.doesNotMatch(migHtml, /undefined|NaN|\[object /);
+el._mods = { ...el._mods, migration: Mig };
+el._s.migration = { plan: { counts: {}, by_source: {} }, backups: [] };
+assert.match(el._p_migrate(), /xiaomi_home/);
 console.log("panel smoke ok");

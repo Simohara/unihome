@@ -5,6 +5,37 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.6] - 2026-12-03
+
+### Added
+
+* **Seamless Migration & Rollback Assistant ("切换助理")**: Scan existing `xiaomi_home`, `xiaomi_miot`,
+  `xiaomi_miio`, `xiaomi_ble`, `aqara_gateway`, and `xiaomi_gateway3` setups, match entities by
+  DID/BLE ID/MAC/MIoT spec, preview automation/script/scene/Lovelace impact (with Dry-Run),
+  preserve original `entity_id`s and metadata (areas, labels, aliases, names, icons, options),
+  and create SHA-256 verified backups with one-click lossless rollback. Exposed across the new
+  **Migrate** sidebar tab (`migration-view.js`), WebSocket APIs (`unihome/migration_*`), HA
+  services (`unihome.migrate_takeover`, `unihome.migrate_restore`), and standalone offline CLI
+  (`unihome migrate scan|backup|apply|restore|backups`).
+* **HA Feature Parity & Diagnostics**: Integrated `homeassistant.components.diagnostics.async_redact_data`
+  into `diagnostics.py` with expanded secret redaction and router/spec diagnostics; extended
+  `device_trigger.py` to support edge-triggered binary sensor & lock transitions alongside MIoT
+  events; added canonical spec normalization tooling and updated parity documentation (`docs/PARITY.md`,
+  `docs/VS_XIAOMI_HOME.md`).
+* **Compact Single-Row Device Tiles & Visual Refresh**: Compact `~66px` device cards with inline
+  brightness sliders and quick icon controls (`unihome-panel.js`), updated UI screenshots
+  (`docs/ui/*.png`), and extended `scripts/ui_shots.py` with Chrome `--headless=new` fallback.
+
+### Changed & Fixed
+
+* **Multi-Path Parallel Selection & Write Hardening**: Automatic transport failover on read-only/unreachable
+  MIoT error codes (`-4003`, `-4004`, `-32601`, `-4001`, `-10006`, `-704042011`, `-704083036`, `-704001`)
+  and `call_action` error responses across `router.py`, `mqtt_bridge.py`, and `miio_lan`; in-flight
+  identical `set_props` write deduplication/coalescing and optional confirmed-state no-op guard;
+  smart `_explore()` skipping when primary local push paths achieve low p50 latency (`<= 15ms`);
+  complete `forget_device(did)` memory/timer cleanup on device removal; and bounded latency window
+  metrics.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added

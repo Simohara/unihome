@@ -38,6 +38,14 @@ export const WS = {
   CUSTOMIZES_GET: "unihome/customizes_get",
   CUSTOMIZES_SEARCH: "unihome/customizes_search",
   CUSTOMIZES_SET: "unihome/customizes_set",
+  MIGRATION_SCAN: "unihome/migration_scan",
+  MIGRATION_BACKUPS: "unihome/migration_backups",
+  MIGRATION_BACKUP: "unihome/migration_backup",
+  MIGRATION_APPLY: "unihome/migration_apply",
+  MIGRATION_RESTORE: "unihome/migration_restore",
+  MIGRATION_EXPORT: "unihome/migration_export",
+  MIGRATION_DELETE: "unihome/migration_delete",
+  MIGRATION_IMPORT: "unihome/migration_import",
 };
 const FILTER_CATS = ["rooms", "connection", "models", "devices"];
 
@@ -135,14 +143,14 @@ export function sparkline(values, w = 120, h = 32) {
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline points="${pts.join(" ")}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1,${h} ${pts.join(" ")} ${w - 1},${h}" fill="currentColor" opacity=".12"/></svg>`;
 }
 
-const TOP = [["devices", "devices"], ["ecosystems", "hub"], ["energy", "flash"], ["advanced", "tune"]];
+const TOP = [["devices", "devices"], ["ecosystems", "hub"], ["energy", "flash"], ["migrate", "swap-horizontal"], ["advanced", "tune"]];
 const ADV = [
   ["paths", "lan-connect"], ["hubs", "server-network"], ["root", "router-wireless"],
   ["cloud", "cloud-outline"], ["import", "view-dashboard-outline"], ["customizes", "tune"],
   ["keys", "shield-key-outline"], ["logs", "text-box-outline"], ["settings", "cog-outline"],
 ];
 const ADV_KEYS = ADV.map(([p]) => p);
-const TOP_VIEWS = new Set(["devices", "ecosystems", "energy"]);
+const TOP_VIEWS = new Set(["devices", "ecosystems", "energy", "migrate"]);
 const LEGACY = { overview: "paths" };
 export function viewFromPath(path) {
   const parts = String(path || "").replace(/^\//, "").split("/");
@@ -524,6 +532,13 @@ class UniHomePanel extends HTMLElement {
       } else if (page === "customizes") {
         const [, res] = await Promise.all([this._lazyMod("customizes"), this._ws(WS.CUSTOMIZES_GET)]);
         this._s.customizes = res;
+      } else if (page === "migrate") {
+        const [, plan, backups] = await Promise.all([
+          this._lazyMod("migration"),
+          this._ws(WS.MIGRATION_SCAN),
+          this._ws(WS.MIGRATION_BACKUPS),
+        ]);
+        this._s.migration = { ...(this._s.migration || {}), plan, backups };
       } else if (page === "settings" || page === "keys" || page === "hubs") {
         const reqs = page === "hubs" ? [this._ws(WS.SETTINGS_GET), this._ws(WS.STATUS)] : [this._ws(WS.SETTINGS_GET)];
         const [r, st] = await Promise.all(reqs);
@@ -1241,36 +1256,36 @@ ${(h.aqara || []).length ? `<div class="card mt"><h2>${icon("router-wireless")}A
     const advOpen = s.csshAdv != null ? s.csshAdv : (c.mode !== "lan_direct" || !saved.enabled);
     const activePort = saved.mode === "lan_direct" ? (saved.lan_port || 18889) : (saved.port || 22);
     return `<article class="card mt">
-<h2>${icon("flash")}${esc(t.ssh_title || "硬件中枢快速直连")}<span class="sp"></span>
-${saved.enabled ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span>${esc(this._chLabel(saved.mode))}</span>` : `<span class="pill"><span class="dot" aria-hidden="true"></span>${esc(t.state_disabled || "已停用")}</span>`}
+<h2>${icon("flash")}${esc(t.ssh_title)}<span class="sp"></span>
+${saved.enabled ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span>${esc(this._chLabel(saved.mode))}</span>` : `<span class="pill"><span class="dot" aria-hidden="true"></span>${esc(t.state_disabled)}</span>`}
 ${saved.host ? `<span class="pill"><code>${esc(saved.host)}:${esc(activePort)}</code></span>` : ""}</h2>
-<p class="muted" style="margin:0 0 14px;font-size:13px">${esc(t.ssh_hint || "路由器具备 SSH 权限时，直连中枢内部回环通道以绕过外部 mTLS，压缩延迟（不写路由器闪存）。")}</p>
-<fieldset class="mode-fs"><legend>${esc(t.ssh_mode || "连接模式")}</legend>
+<p class="muted" style="margin:0 0 14px;font-size:13px">${esc(t.ssh_hint)}</p>
+<fieldset class="mode-fs"><legend>${esc(t.ssh_mode)}</legend>
 <div class="mode-grid">
-<label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="lan_direct" ${c.mode === "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_lan_direct || "局域网直连")}<span class="pill pri">${esc(t.ssh_rec || "推荐")}</span></b><small>${esc(t.ssh_mode_direct || "秒连 <5ms · 内存转发")}</small></div></label>
-<label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="ssh_tunnel" ${c.mode !== "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_ssh_tunnel || "SSH 隧道")}</b><small>${esc(t.ssh_mode_tunnel || "SSH 加密隧道 · 零路由器配置")}</small></div></label>
+<label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="lan_direct" ${c.mode === "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_lan_direct)}<span class="pill pri">${esc(t.ssh_rec)}</span></b><small>${esc(t.ssh_mode_direct)}</small></div></label>
+<label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="ssh_tunnel" ${c.mode !== "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_ssh_tunnel)}</b><small>${esc(t.ssh_mode_tunnel)}</small></div></label>
 </div></fieldset>
-<fieldset class="fg-fs"><legend>${esc(t.ssh_target || "连接目标")}</legend>
+<fieldset class="fg-fs"><legend>${esc(t.ssh_target)}</legend>
 <div class="form-grid">
-<label class="field span2"><span>${esc(t.hub_host || "地址")}</span><input data-bind="cssh.host" data-enter="cssh_probe" value="${esc(c.host)}" placeholder="10.0.0.1" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="decimal"></label>
-<label class="field"><span>${esc(t.ssh_lan_port || "直连端口")}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.lan_port" value="${esc(c.lan_port ?? 18889)}" placeholder="18889"></label>
-<label class="field"><span>${esc(t.ssh_port || "SSH 端口")}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.port" value="${esc(c.port ?? 22)}" placeholder="22"></label>
+<label class="field span2"><span>${esc(t.hub_host)}</span><input data-bind="cssh.host" data-enter="cssh_probe" value="${esc(c.host)}" placeholder="10.0.0.1" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="decimal"></label>
+<label class="field"><span>${esc(t.ssh_lan_port)}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.lan_port" value="${esc(c.lan_port ?? 18889)}" placeholder="18889"></label>
+<label class="field"><span>${esc(t.ssh_port)}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.port" value="${esc(c.port ?? 22)}" placeholder="22"></label>
 </div></fieldset>
 <details class="sub-card" data-bind="cssh.adv" ${advOpen ? "open" : ""}>
-<summary>${icon("shield-key-outline", 16)}<span>${esc(t.ssh_adv || "SSH 凭据与高级选项")}</span>${c.has_password ? `<span class="pill ok">${esc(t.ssh_pwd_saved || "已保存密码")}</span>` : ""}<span class="sp"></span>${icon("chevron-down", 18, "chev")}</summary>
+<summary>${icon("shield-key-outline", 16)}<span>${esc(t.ssh_adv)}</span>${c.has_password ? `<span class="pill ok">${esc(t.ssh_pwd_saved)}</span>` : ""}<span class="sp"></span>${icon("chevron-down", 18, "chev")}</summary>
 <div class="sub-card-body">
 <div class="form-grid">
-<label class="field"><span>${esc(t.ssh_user || "用户名")}</span><input data-bind="cssh.user" value="${esc(c.user)}" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
-<label class="field"><span>${esc(t.ssh_pass || "密码（留空则保留已存）")}</span><div class="pwd-wrap"><input type="${s.csshShowPwd ? "text" : "password"}" data-bind="cssh.password" value="${esc(c.password)}" placeholder="${c.has_password ? "***" : ""}" autocomplete="new-password"><button type="button" class="btn sm pwd-btn" data-a="cssh_pwd_vis" aria-pressed="${!!s.csshShowPwd}">${esc(s.csshShowPwd ? (t.hide || "隐藏") : (t.show || "显示"))}</button></div></label>
-<label class="field span2"><span>${esc(t.ssh_key || "私钥路径（可选）")}</span><input data-bind="cssh.key_path" value="${esc(c.key_path)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+<label class="field"><span>${esc(t.ssh_user)}</span><input data-bind="cssh.user" value="${esc(c.user)}" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+<label class="field"><span>${esc(t.ssh_pass)}</span><div class="pwd-wrap"><input type="${s.csshShowPwd ? "text" : "password"}" data-bind="cssh.password" value="${esc(c.password)}" placeholder="${c.has_password ? "***" : ""}" autocomplete="new-password"><button type="button" class="btn sm pwd-btn" data-a="cssh_pwd_vis" aria-pressed="${!!s.csshShowPwd}">${esc(s.csshShowPwd ? t.hide : t.show)}</button></div></label>
+<label class="field span2"><span>${esc(t.ssh_key)}</span><input data-bind="cssh.key_path" value="${esc(c.key_path)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
 </div>
-<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-bind="cssh.plaintext" ${c.plaintext !== false ? "checked" : ""}><span>${esc(t.ssh_plaintext || "优先回环明文（更低延迟，免证书）")}</span></label>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-bind="cssh.plaintext" ${c.plaintext !== false ? "checked" : ""}><span>${esc(t.ssh_plaintext)}</span></label>
 </div></details>
-${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:0 0 12px">${icon(pr.reachable ? "check" : "alert-circle-outline")}<div>${pr.reachable ? `<b>${esc(t.ssh_probe_ok || "已连通")}</b>${pr.model ? ` · <code>${esc(pr.model)}</code>` : ""}${pr.local_mips_port ? ` · MIPS <code>:${esc(pr.local_mips_port)}</code>` : ""}${pr.has_socat ? " · socat ✓" : ""} · ${esc(this._chLabel(pr.recommended_mode))}` : esc(pr.error || t.error || "Error")}</div></div>` : ""}
+${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:0 0 12px">${icon(pr.reachable ? "check" : "alert-circle-outline")}<div>${pr.reachable ? `<b>${esc(t.ssh_probe_ok)}</b>${pr.model ? ` · <code>${esc(pr.model)}</code>` : ""}${pr.local_mips_port ? ` · MIPS <code>:${esc(pr.local_mips_port)}</code>` : ""}${pr.has_socat ? " · socat ✓" : ""} · ${esc(this._chLabel(pr.recommended_mode))}` : esc(pr.error || t.error)}</div></div>` : ""}
 <div class="card-foot">
-<button type="button" class="btn sm" data-a="cssh_probe" ${busy || !hostOk ? "disabled" : ""}>${spin || icon("magnify", 16)}${esc(t.ssh_probe || "只读探测")}</button>
-<button type="button" class="btn pri sm" data-a="cssh_save" ${busy || !hostOk ? "disabled" : ""}>${spin || icon("flash", 16)}${esc(t.ssh_enable || "保存并启用")}</button>
-${saved.enabled || saved.host ? `<button type="button" class="btn sm danger-ghost" data-a="cssh_clear" ${busy ? "disabled" : ""}>${esc(t.ssh_clear || "清除")}</button>` : ""}
+<button type="button" class="btn sm" data-a="cssh_probe" ${busy || !hostOk ? "disabled" : ""}>${spin || icon("magnify", 16)}${esc(t.ssh_probe)}</button>
+<button type="button" class="btn pri sm" data-a="cssh_save" ${busy || !hostOk ? "disabled" : ""}>${spin || icon("flash", 16)}${esc(t.ssh_enable)}</button>
+${saved.enabled || saved.host ? `<button type="button" class="btn sm danger-ghost" data-a="cssh_clear" ${busy ? "disabled" : ""}>${esc(t.ssh_clear)}</button>` : ""}
 </div></article>`;
   }
 
@@ -1375,6 +1390,16 @@ ${(c.methods || []).includes("oauth") ? `<button class="btn" data-a="cloud_start
     return m.render({
       data: s.customizes, busy: this._busy, esc, icon,
       draft: s.lazyDraft && s.lazyDraft.customizes,
+      lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
+    });
+  }
+
+  _p_migrate() {
+    const s = this._s, m = this._mods && this._mods.migration;
+    if (!m || !s.migration) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
+    return m.render({
+      data: s.migration, busy: this._busy, esc, icon,
+      draft: s.lazyDraft && s.lazyDraft.migration,
       lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
     });
   }

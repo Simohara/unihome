@@ -258,6 +258,54 @@
           "description": "再起動（シェル）時に必要"
         }
       }
+    },
+    "migrate_takeover": {
+      "name": "移行アシスタント：エンティティ引き継ぎ",
+      "description": "対応する Xiaomi/Aqara 統合をスキャンし、entity_id とメタデータを UniHome へ安全に引き継ぎます（既定はドライラン）。",
+      "fields": {
+        "sources": {
+          "name": "Sources",
+          "description": "Optional source domain list"
+        },
+        "backup": {
+          "name": "Create backup",
+          "description": "Create SHA-256 backup before applying"
+        },
+        "rename_entity_ids": {
+          "name": "Preserve entity IDs",
+          "description": "Rename UniHome entities to original entity_ids"
+        },
+        "copy_metadata": {
+          "name": "Copy metadata",
+          "description": "Copy areas, labels, aliases, names, icons, and options"
+        },
+        "disable_source_entities": {
+          "name": "Disable source entities",
+          "description": "Disable migrated source entities"
+        },
+        "disable_source_entries": {
+          "name": "Disable source config entries",
+          "description": "Disable source integration config entries"
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Preview only (default)"
+        },
+        "tag": {
+          "name": "Backup tag",
+          "description": "Optional label for the backup snapshot"
+        }
+      }
+    },
+    "migrate_restore": {
+      "name": "移行バックアップを復元",
+      "description": "SHA-256 を検証し、移行スナップショットを損失なく復元します。",
+      "fields": {
+        "backup_id": {
+          "name": "Backup ID",
+          "description": "Identifier of the stored migration snapshot"
+        }
+      }
     }
   },
   "exceptions": {
