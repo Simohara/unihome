@@ -480,7 +480,7 @@ class SpecLoader:
         return await asyncio.shield(fut)
 
     async def urn_for_model(self, model: str) -> str:
-        from unihome.core.customizes.catalog import bundled_model_urn
+        from unihome.core.customizes.catalog import bundled_model_urn, load_market_index
 
         urn = self._model_urn.get(model)
         if urn:
@@ -495,7 +495,11 @@ class SpecLoader:
             urn = self._model_urn.get(model)
             if urn:
                 return urn
-        urn = bundled_model_urn(model)
+        urn = (
+            bundled_model_urn(model)
+            if load_market_index.cache_info().currsize
+            else await asyncio.to_thread(bundled_model_urn, model)
+        )
         if urn:
             self._model_urn[model] = urn
             return urn

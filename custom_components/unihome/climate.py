@@ -32,8 +32,11 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         o = self.desc_opts
-        self._attr_temperature_unit = (
-            UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS)
+        unit = UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS
+        if hasattr(ClimateEntity, "_attr_native_temperature_unit") or hasattr(ClimateEntity, "native_temperature_unit"):
+            self._attr_native_temperature_unit = unit
+        else:
+            self._attr_temperature_unit = unit
         tr = o.get("temp_range")
         if tr:
             self._attr_min_temp, self._attr_max_temp = float(tr[0]), float(tr[1])
@@ -74,12 +77,12 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
         return next((m for m in self._attr_hvac_modes if m != HVACMode.OFF), None)
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         v = self.pv("target_temperature")
         return None if v is None else float(v)
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         v = self.pv("current_temperature")
         return None if v is None else float(v)
 
@@ -129,6 +132,11 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
 
     async def async_turn_off(self) -> None:
         await self.async_set_roles({"on": False})
+
+
+if not hasattr(ClimateEntity, "native_current_temperature"):
+    UniHomeClimate.target_temperature = UniHomeClimate.native_target_temperature  # type: ignore[assignment]
+    UniHomeClimate.current_temperature = UniHomeClimate.native_current_temperature  # type: ignore[assignment]
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:

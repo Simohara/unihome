@@ -380,6 +380,10 @@ class Stack:
         if kind is TransportKind.MIIO_LAN:
             devs: dict[str, DeviceInfo] = {}
             if p.tokens is not None:
+                from unihome.core.customizes import miio2miot
+
+                if miio2miot._data.cache_info().currsize == 0:
+                    await asyncio.to_thread(miio2miot._data)
                 for d in _miio_lan_candidates(p.tokens.devices() or ()):
                     devs[d.did] = d
             for raw in o["miio_devices"]:
@@ -536,6 +540,10 @@ class Stack:
         # running miio LAN transports learn new tokens / ips in place
         tokens = self.providers.tokens
         if tokens is not None:
+            from unihome.core.customizes import miio2miot
+
+            if miio2miot._data.cache_info().currsize == 0:
+                await asyncio.to_thread(miio2miot._data)
             fresh = _miio_lan_candidates(tokens.devices() or ())
             for t in self.transports:
                 add = getattr(t, "add_device", None)

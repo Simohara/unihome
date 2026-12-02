@@ -266,6 +266,17 @@ class EntityManager:
         return self.rt.apply_display(did, descs)
 
     async def _raw_descriptions(self, did: str) -> list[Any]:
+        if getattr(self.rt.hub, "overrides", None) is None:
+            from unihome.core.customizes.store import _shipped
+
+            if _shipped.cache_info().currsize == 0:
+                exec_job = getattr(self.rt.hass, "async_add_executor_job", None)
+                if callable(exec_job):
+                    await exec_job(_shipped)
+                else:
+                    import asyncio
+
+                    await asyncio.to_thread(_shipped)
         if self.rt.option("hide_non_standard", True):
             descs = list(await self.rt.hub.entities(did))
         else:

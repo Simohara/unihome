@@ -23,4 +23,22 @@ class ClimateEntityFeature(IntFlag):
 
 
 class ClimateEntity(Entity):
-    pass
+    _attr_native_temperature_unit = None
+    native_current_temperature = None
+    native_target_temperature = None
+
+    @property
+    def native_temperature_unit(self):
+        return getattr(self, "_attr_native_temperature_unit", getattr(self, "_attr_temperature_unit", None))
+
+    @property
+    def temperature_unit(self):
+        return self.native_temperature_unit
+
+    @property
+    def current_temperature(self):
+        return self.native_current_temperature
+
+    @property
+    def target_temperature(self):
+        return self.native_target_temperature

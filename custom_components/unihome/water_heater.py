@@ -16,8 +16,11 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         o = self.desc_opts
-        self._attr_temperature_unit = (
-            UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS)
+        unit = UnitOfTemperature.FAHRENHEIT if desc.unit == "°F" else UnitOfTemperature.CELSIUS
+        if hasattr(WaterHeaterEntity, "_attr_native_temperature_unit") or hasattr(WaterHeaterEntity, "native_temperature_unit"):
+            self._attr_native_temperature_unit = unit
+        else:
+            self._attr_temperature_unit = unit
         tr = o.get("temp_range")
         if tr:
             self._attr_min_temp, self._attr_max_temp = float(tr[0]), float(tr[1])
@@ -45,12 +48,12 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
         return DEFAULT_MODE if self.pv("on") else None
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         v = self.pv("target_temperature")
         return None if v is None else float(v)
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         v = self.pv("current_temperature")
         return None if v is None else float(v)
 
@@ -72,6 +75,11 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.async_set_roles({"on": False})
+
+
+if not hasattr(WaterHeaterEntity, "native_current_temperature"):
+    UniHomeWaterHeater.target_temperature = UniHomeWaterHeater.native_target_temperature  # type: ignore[assignment]
+    UniHomeWaterHeater.current_temperature = UniHomeWaterHeater.native_current_temperature  # type: ignore[assignment]
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:

@@ -729,9 +729,9 @@ class CentralMipsTransport(Transport):
             return PropValue(key=k, value=v.value, code=_set_code(res, k.did), source=self.kind)
 
         out = list(await asyncio.gather(*(one(v) for v in values)))
-        if out and all(o.code == -4004 for o in out):
+        if out and all(o.code in (-4003, -4004) for o in out):
             raise NotSupported("central_mips: device not bound to hub")
-        if out and all(o.code in (CODE_TIMEOUT, P.CODE_HUB_TIMEOUT) for o in out):
+        if out and all(o.code in (CODE_TIMEOUT, P.CODE_HUB_TIMEOUT, -704042011, -704083036) for o in out):
             raise TransportError("set_props failed: hub could not reach device")
         return out
 

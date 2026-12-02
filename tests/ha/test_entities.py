@@ -96,7 +96,7 @@ async def test_rooms_become_areas_and_children_link_to_parent(hass, harness):
     child = light_info(did="901", parent_did="900", protocol="zigbee", extra={"room": "Bedroom"})
     harness.add(TransportKind.XIAOMIHUB, [gw, child])
     harness.probe_open.add(("127.0.0.1", 1883))
-    await harness.setup()
+    entry = await harness.setup()
     reg = dr.async_get(hass)
     d_gw = reg.async_get_device({(DOMAIN, "900")})
     d_child = reg.async_get_device({(DOMAIN, "901")})
@@ -104,6 +104,8 @@ async def test_rooms_become_areas_and_children_link_to_parent(hass, harness):
     assert areas[d_gw.area_id].name == "Hall"
     assert areas[d_child.area_id].name == "Bedroom"
     assert d_child.via_device_id == d_gw.id
+    cinfo = entry.runtime_data.device_info(child)
+    assert "via_device" not in cinfo and cinfo["via_device_id"] == d_gw.id
 
 
 async def test_user_area_choice_is_kept(hass, harness):

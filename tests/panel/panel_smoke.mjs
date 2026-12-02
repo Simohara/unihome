@@ -212,4 +212,24 @@ await el._act("cssh_save", { dataset: {} });
 const saveMsg = sentMsgs.find((m) => m.type === "unihome/central_ssh_save");
 assert.ok(saveMsg, "cssh_save sends unihome/central_ssh_save");
 assert.equal(saveMsg.lan_port, 19001);
+// cssh_probe: sends lan_port and must NOT mutate selected mode
+el._s.cssh.mode = "lan_direct";
+el._hass = { ...hass, connection: { ...hass.connection, sendMessagePromise: async (m) => { sentMsgs.push(m); return { reachable: true, recommended_mode: "ssh_tunnel" }; } } };
+sentMsgs.length = 0;
+await el._act("cssh_probe", { dataset: {} });
+const probeMsg = sentMsgs.find((m) => m.type === "unihome/central_ssh_probe");
+assert.ok(probeMsg && probeMsg.lan_port === 19001, "cssh_probe sends lan_port");
+assert.equal(el._s.cssh.mode, "lan_direct", "cssh_probe must not overwrite selected mode");
+// single-row compact device cards: inline slider + icon action buttons, zero .ctl row
+el._hass = hass;
+el._s.devices.push({
+  did: "3", name: "Vac", model: "roborock.vacuum.s5", room: "R", protocol: "wifi", online: true, path: "miio_lan", kind: "miio_lan",
+  entities: [{ key: "vac", platform: "vacuum", name: "V", primary: true, entity_id: "vacuum.v" }],
+});
+hass.states["vacuum.v"] = { state: "docked", attributes: { battery_level: 90 } };
+const devHtml = el._p_devices();
+assert.doesNotMatch(devHtml, /class="ctl"/);
+assert.match(devHtml, /class="br"/);
+assert.match(devHtml, /class="icb"/);
+assert.doesNotMatch(devHtml, /undefined|NaN/);
 console.log("panel smoke ok");

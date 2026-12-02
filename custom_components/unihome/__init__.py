@@ -118,6 +118,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_CENTRAL_CLIENT_ID: acc_cid})
         options[CONF_CENTRAL_CLIENT_ID] = acc_cid
     spec_loader = data.get(INJECT_SPEC_LOADER) or await _spec_loader(hass)
+    from . import runtime as rt_mod
+
+    if rt_mod._INTEGRATION_VERSION is None:
+        exec_job = getattr(hass, "async_add_executor_job", None)
+        if callable(exec_job):
+            await exec_job(rt_mod.integration_version)
     try:
         providers = sa.make_providers(account=account, options=options, spec_loader=spec_loader,
                                       config_dir=getattr(getattr(hass, "config", None), "config_dir", None),

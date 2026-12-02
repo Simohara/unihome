@@ -106,6 +106,13 @@ def test_parse_probe_output_tls_only_no_socat():
     assert p.recommended_mode == "ssh_tunnel"
 
 
+def test_parse_probe_output_rd08_no_socat_with_lan_direct_open():
+    out = "MODEL=RD08\nPORTS=127.0.0.1:8884,0.0.0.0:18889,\nSOCAT=0\nPYTHON3=0\nCENTRAL=1\n"
+    p = parse_probe_output("10.0.0.2", out, lan_port=18889, lan_direct_open=True)
+    assert p.lan_direct_open is True
+    assert p.recommended_mode == "lan_direct"
+
+
 async def test_probe_central_ssh_password_uses_ephemeral_askpass_not_argv():
     seen: dict = {}
 
@@ -146,6 +153,13 @@ async def test_probe_central_ssh_handles_nonzero_exit_and_timeout():
 
     res2 = await probe_central_ssh({"host": "10.0.0.2"}, runner=timeout_runner)
     assert not res2.reachable and "timeout" in res2.error.lower()
+
+    async def direct_open(_host, _port, _timeout):
+        return True
+
+    res3 = await probe_central_ssh({"host": "10.0.0.2", "lan_port": 18889}, runner=fail_runner, direct_probe_fn=direct_open)
+    assert res3.reachable is True and res3.lan_direct_open is True and res3.recommended_mode == "lan_direct"
+    assert res3.local_mips_port == 18889
 
 
 async def test_bridge_ssh_tunnel_and_lan_direct_lifecycle():

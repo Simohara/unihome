@@ -220,11 +220,11 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--uh-pri,#03a9f4);
 .meta-line{color:var(--uh-sec);font-size:12px;margin:-4px 0 10px;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .kv-rows{display:grid;margin:4px 0 6px}.kv-rows .kv{grid-template-columns:minmax(0,1fr) auto;padding:6px 0;border-top:1px solid color-mix(in oklab,var(--uh-div) 75%,transparent);align-items:center}.kv-rows .kv:first-child{border-top:0}.kv-rows .kv span:nth-child(even){font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
 .stat-foot{color:var(--uh-sec);font-size:11px;margin-top:10px;padding-top:8px;border-top:1px solid var(--uh-div);word-break:break-word}
-.dev{padding:14px 16px;min-height:76px;content-visibility:auto;contain-intrinsic-size:auto 82px;display:flex;flex-direction:column;justify-content:center;gap:10px;transition:border-color .16s ease,box-shadow .18s ease,background .16s ease,transform .18s ease}
+.dev{padding:11px 14px;min-height:66px;content-visibility:auto;contain-intrinsic-size:auto 68px;display:flex;flex-direction:column;justify-content:center;transition:border-color .16s ease,box-shadow .18s ease,background .16s ease,transform .18s ease}
 @supports not (content-visibility:auto){.dev{contain:layout style paint}}
 .dev:hover{border-color:color-mix(in oklab,var(--uh-pri) 40%,var(--uh-div));box-shadow:var(--uh-elev)}.dev.lit{background:color-mix(in oklab,var(--state-active-color,var(--uh-pri)) 7%,var(--uh-card));border-color:color-mix(in oklab,var(--state-active-color,var(--uh-pri)) 30%,var(--uh-div))}.dev.off{opacity:.6;background:color-mix(in oklab,var(--uh-s2) 55%,var(--uh-card))}
-.dev .top{display:flex;align-items:center;gap:12px;min-inline-size:0}
-.dev .di{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--uh-sec) 12%,transparent);color:var(--uh-sec);flex:none;transition:background .18s,color .18s,box-shadow .18s}
+.dev .top{display:flex;align-items:center;gap:11px;min-inline-size:0}
+.dev .di{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--uh-sec) 12%,transparent);color:var(--uh-sec);flex:none;transition:background .18s,color .18s,box-shadow .18s}
 .dev .di.hk-light{color:var(--uh-hkl,#f59e0b);background:color-mix(in oklab,var(--uh-hkl,#f59e0b) 13%,transparent)}
 .dev .di.hk-clim{color:var(--uh-hkc,#06b6d4);background:color-mix(in oklab,var(--uh-hkc,#06b6d4) 13%,transparent)}
 .dev .di.hk-sec{color:var(--uh-hks,#10b981);background:color-mix(in oklab,var(--uh-hks,#10b981) 13%,transparent)}
@@ -240,14 +240,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--uh-pri,#03a9f4);
 .dev .badge{font-size:11px;font-weight:500;padding:1px 6px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;align-self:center}
 .dev .badge.local{background:transparent;color:var(--uh-sec);padding:0 2px}.dev .badge.local::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--uh-ok);flex:none}
 .dev .speclnk{opacity:0;font-size:11px;border-bottom:0;transition:opacity .15s}.dev:hover .speclnk,.dev:focus-within .speclnk{opacity:.75}
-.dev .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:9px;border-top:1px solid color-mix(in oklab,var(--uh-div) 75%,transparent)}.dev .ctl input[type=range]{flex:1;min-width:100px;padding:0;border:0;accent-color:var(--uh-pri);background:none}
+.dev .br{flex:1;min-width:52px;max-width:120px;min-height:0;height:14px;margin:0;padding:0;border:0;background:none;accent-color:var(--uh-hkl,var(--uh-pri));cursor:pointer}
+.icbs{display:inline-flex;gap:4px;flex:none;align-items:center}
+.icb{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid var(--uh-div);background:var(--uh-s2);color:var(--primary-text-color);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s,border-color .15s}
+.icb:hover:not([disabled]){background:var(--uh-soft);color:var(--uh-pri);border-color:color-mix(in oklab,var(--uh-pri) 40%,var(--uh-div))}.icb[disabled]{opacity:.4;cursor:not-allowed}
 .dev .x{border-top:1px solid var(--uh-div);padding-top:10px;font-size:13px;display:grid;gap:6px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13px}.kv span:nth-child(odd){color:var(--uh-sec)}
 details.egrp{border:1px solid var(--uh-div);border-radius:12px;padding:8px 12px;background:var(--uh-s2)}
 details.egrp summary{cursor:pointer;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px}
-.tog{position:relative;width:44px;height:24px;border-radius:999px;border:1px solid transparent;background:color-mix(in oklab,var(--uh-sec) 35%,transparent);cursor:pointer;flex:none;transition:background .15s}
-.tog::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
-.tog.on{background:var(--uh-pri)}.tog.on::after{transform:translateX(20px)}.tog[disabled]{opacity:.4;cursor:not-allowed}
+.tog{position:relative;width:42px;height:23px;border-radius:999px;border:1px solid transparent;background:color-mix(in oklab,var(--uh-sec) 35%,transparent);cursor:pointer;flex:none;transition:background .15s}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.tog.on{background:var(--uh-pri)}.tog.on::after{transform:translateX(19px)}.tog[disabled]{opacity:.4;cursor:not-allowed}
 .empty{text-align:center;color:var(--uh-sec);padding:48px 16px}.empty .mdi{opacity:.4}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--uh-soft);color:var(--primary-text-color);font-size:13.5px;margin-bottom:16px}
 .banner .mdi{color:var(--uh-pri);margin-top:1px}
@@ -728,10 +731,9 @@ class UniHomePanel extends HTMLElement {
           c.lan_port = Number(c.lan_port || 18889);
           this._busy.add("cssh"); this._render();
           s.csshProbe = await this._ws(WS.CENTRAL_SSH_PROBE, {
-            host: c.host.trim(), port: Number(c.port) || 22, user: c.user || "root",
-            key_path: c.key_path || "", password: c.password || "",
+            host: c.host.trim(), port: Number(c.port) || 22, lan_port: c.lan_port,
+            user: c.user || "root", key_path: c.key_path || "", password: c.password || "",
           }).finally(() => this._busy.delete("cssh"));
-          if (s.csshProbe && s.csshProbe.reachable && s.csshProbe.recommended_mode) c.mode = s.csshProbe.recommended_mode;
           return this._render();
         }
         case "cssh_save": {
@@ -1084,18 +1086,28 @@ ${dirty ? `<span class="dirty">● ${t.changed}</span><button class="btn" data-a
   _devCard(d) {
     const t = this.t, p = primaryEntity(d), type = deviceType(d), tone = this._hkTone(d, type);
     const st = p ? this._entState(p) : { state: "unknown", attributes: {} };
+    const a = st.attributes || {};
     const active = ["on", "open", "opening", "cleaning", "heat", "cool", "auto", "dry", "fan_only", "unlocked", "playing"].includes(st.state);
     const stateTxt = this._stateText(p, st, d.online);
     const rightCtl = d.online && p ? this._rightControl(p, st) : "";
-    const extraCtl = d.online && p ? this._extraControls(p, st) : "";
+    const br = d.online && p && p.platform === "light" && st.state === "on" && a.brightness != null
+      ? Math.round((a.brightness / 255) * 100) : null;
     const specHoverLink = d.spec_url && /^https:\/\/home\.miot-spec\.com\//.test(d.spec_url)
       ? `<a class="speclnk" href="${esc(d.spec_url)}" target="_blank" rel="noopener noreferrer" title="Spec · home.miot-spec.com">↗</a>`
       : "";
+    let subLabel = t["type_" + type] || type;
+    if (d.online && p) {
+      if (p.platform === "vacuum" && a.battery_level != null) subLabel += ` · ${a.battery_level}%`;
+      else if (p.platform === "cover" && a.current_position != null) subLabel += ` · ${a.current_position}%`;
+      else if (p.platform === "climate" && a.temperature != null) subLabel += ` · ${a.temperature}°`;
+    }
+    const subBody = br != null
+      ? `${this._badge(d)}<input class="br" type="range" min="1" max="100" value="${br}" data-ch="bright" data-eid="${esc(p.entity_id || "")}" aria-label="${esc(t.brightness)}" title="${esc(t.brightness)} ${br}%"><span class="num">${br}%</span>${specHoverLink}`
+      : `<span>${d.online ? esc(subLabel) : `<span class="err">${esc(t.offline)}</span>`}</span>${this._badge(d)}${specHoverLink}`;
     return `<article class="card dev ${tone} ${d.online ? (active ? "lit" : "") : "off"}">
-<div class="top"><div class="di ${tone} ${active && d.online ? "act" : ""}">${icon(deviceIcon(d, active && d.online), 21)}</div>
-<div class="t"><b title="${esc(d.name)}">${esc(d.name || d.did)}</b><div class="sub"><span>${d.online ? esc(t["type_" + type] || type) : `<span class="err">${esc(t.offline)}</span>`}</span>${this._badge(d)}${specHoverLink}</div></div>
+<div class="top"><div class="di ${tone} ${active && d.online ? "act" : ""}">${icon(deviceIcon(d, active && d.online), 20)}</div>
+<div class="t"><b title="${esc(d.name)}">${esc(d.name || d.did)}</b><div class="sub">${subBody}</div></div>
 ${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}</div>
-${extraCtl ? `<div class="ctl">${extraCtl}</div>` : ""}
 </article>`;
   }
 
@@ -1124,40 +1136,25 @@ ${this._badge(d)}</div>${open ? `<div class="pdet">${this._devDetail(d)}</div>` 
   _stateText(e, st, online = true) {
     if (!e || !online) return "";
     const a = st.attributes || {};
-    if (e.platform === "event" || e.platform === "button") return "";
     if (st.state === "unknown" || st.state === "unavailable") return "";
     if (e.platform === "sensor") return `${esc(st.state)}${a.unit_of_measurement || e.unit ? ` <small class="muted">${esc(a.unit_of_measurement || e.unit)}</small>` : ""}`;
     if (e.platform === "binary_sensor") return st.state === "on" ? `<span class="warn">${icon("alert-outline", 18)}</span>` : `<span class="muted">${icon("check", 18)}</span>`;
     if (e.platform === "climate" && a.current_temperature != null) return `${esc(a.current_temperature)}°`;
-    if (e.platform === "cover" && a.current_position != null) return `${esc(a.current_position)}%`;
-    if (e.platform === "vacuum" && a.battery_level != null) return `${icon("battery-60", 16)} ${esc(a.battery_level)}%`;
-    if (e.platform === "lock") return st.state === "locked" ? icon("lock", 20) : `<span class="warn">${icon("lock-open-variant", 20)}</span>`;
     return "";
   }
 
   _rightControl(e, st) {
     const t = this.t, eid = esc(e.entity_id || ""), dis = e.entity_id ? "" : "disabled";
-    if (!["light", "switch", "fan", "humidifier", "media_player", "climate"].includes(e.platform)) return "";
-    const on = st.state !== "off" && st.state !== "unavailable" && st.state !== "unknown";
-    return `<button class="tog ${on ? "on" : ""}" ${dis} aria-pressed="${on}" title="${on ? t.turn_off : t.turn_on}" data-a="svc" data-domain="${e.platform}" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${eid}"></button>`;
-  }
-
-  _extraControls(e, st) {
-    const t = this.t, eid = esc(e.entity_id || ""), dis = e.entity_id ? "" : "disabled";
-    const svc = (domain, s, label, ic, extra = "") => `<button class="btn sm" ${dis} data-a="svc" data-domain="${domain}" data-svc="${s}" data-eid="${eid}" ${extra}>${ic ? icon(ic, 16) : ""}${label}</button>`;
+    if (["light", "switch", "fan", "humidifier", "media_player", "climate"].includes(e.platform)) {
+      const on = st.state !== "off" && st.state !== "unavailable" && st.state !== "unknown";
+      return `<button class="tog ${on ? "on" : ""}" ${dis} aria-pressed="${on}" title="${on ? t.turn_off : t.turn_on}" data-a="svc" data-domain="${e.platform}" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${eid}"></button>`;
+    }
+    const ib = (domain, s, label, ic, extra = "") => `<button type="button" class="icb" ${dis} title="${esc(label)}" aria-label="${esc(label)}" data-a="svc" data-domain="${domain}" data-svc="${s}" data-eid="${eid}" ${extra}>${icon(ic, 15)}</button>`;
     switch (e.platform) {
-      case "light": {
-        const b = st.attributes && st.attributes.brightness != null ? Math.round((st.attributes.brightness / 255) * 100) : null;
-        return b != null && st.state === "on"
-          ? `${icon("brightness-6", 16, "muted")}<input type="range" min="1" max="100" value="${b}" data-ch="bright" data-eid="${eid}" title="${t.brightness}"><span class="num muted" style="font-size:12px">${b}%</span>`
-          : "";
-      }
-      case "climate":
-        return `${st.attributes && st.attributes.temperature != null ? `<span class="pill">${icon("thermometer", 14)}${esc(st.attributes.temperature)}°</span>` : ""}${st.state && st.state !== "off" ? `<span class="pill pri">${esc(st.state)}</span>` : ""}`;
-      case "cover": return svc("cover", "open_cover", t.open, "arrow-up") + svc("cover", "stop_cover", t.stop, "stop") + svc("cover", "close_cover", t.close_cover, "arrow-down");
-      case "vacuum": return svc("vacuum", "start", t.start, "play") + svc("vacuum", "pause", t.pause, "pause") + svc("vacuum", "return_to_base", t.dock, "home-import-outline");
-      case "lock": return st.state === "locked" ? svc("lock", "unlock", t.unlock, "lock-open-variant", 'data-confirm="confirm_unlock"') : svc("lock", "lock", t.lock, "lock");
-      case "button": return svc("button", "press", t.press, "gesture-tap-button");
+      case "cover": return `<div class="icbs">${ib("cover", "open_cover", t.open, "arrow-up")}${ib("cover", "stop_cover", t.stop, "stop")}${ib("cover", "close_cover", t.close_cover, "arrow-down")}</div>`;
+      case "vacuum": return `<div class="icbs">${ib("vacuum", "start", t.start, "play")}${ib("vacuum", "pause", t.pause, "pause")}${ib("vacuum", "return_to_base", t.dock, "home-import-outline")}</div>`;
+      case "lock": return st.state === "locked" ? ib("lock", "unlock", t.unlock, "lock-open-variant", 'data-confirm="confirm_unlock"') : ib("lock", "lock", t.lock, "lock");
+      case "button": return ib("button", "press", t.press, "gesture-tap-button");
       default: return "";
     }
   }

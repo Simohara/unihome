@@ -157,3 +157,26 @@ async def test_poll_once_bounded_concurrency(hass, harness, monkeypatch):
     n = await rt.async_poll_once()
     assert n == 10
     assert 1 < max_in_flight <= 4
+
+
+async def test_shipped_customizes_reload_uses_executor_after_trim(hass, harness, monkeypatch):
+    harness.add(TransportKind.XIAOMIHUB, [light_info()])
+    harness.probe_open.add(("127.0.0.1", 1883))
+    entry = await harness.setup()
+    rt = entry.runtime_data
+    rt.hub.overrides = None
+
+    rt._trim_memory()
+    await hass.async_block_till_done()
+    assert customizes_store._shipped.cache_info().currsize == 0
+
+    exec_targets: list[str] = []
+
+    async def spy_exec(target, *args):
+        exec_targets.append(getattr(target, "__name__", repr(target)))
+        return await asyncio.to_thread(target, *args)
+
+    monkeypatch.setattr(hass, "async_add_executor_job", spy_exec, raising=False)
+    await rt.manager._raw_descriptions("1001")
+    assert "_shipped" in exec_targets
+    assert customizes_store._shipped.cache_info().currsize == 1

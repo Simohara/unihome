@@ -36,9 +36,12 @@ def test_hvac_for(text, mode):
 
 def test_full_features_and_modes():
     ent, _ = ac(unit="°C", temp_range=(16, 30, 0.5))
+    assert "current_temperature" not in UniHomeClimate.__dict__
+    assert "target_temperature" not in UniHomeClimate.__dict__
     assert ent.supported_features == (F.TARGET_TEMPERATURE | F.FAN_MODE | F.SWING_MODE
                                       | F.TURN_ON | F.TURN_OFF)
     assert ent.temperature_unit == UnitOfTemperature.CELSIUS
+    assert ent.native_temperature_unit == UnitOfTemperature.CELSIUS
     assert (ent.min_temp, ent.max_temp, ent.target_temperature_step) == (16.0, 30.0, 0.5)
     # first match wins: "Heat" (5) does not replace "Warm" (2); "Sleep" maps to nothing
     assert ent._mode_map == {M.AUTO: 0, M.COOL: 1, M.HEAT: 2, M.DRY: 3, M.FAN_ONLY: 4}
@@ -65,7 +68,8 @@ def test_minimal_thermostat_reads_only():
     assert ent.target_temperature is None and ent.current_temperature is None
     assert ent.current_humidity is None
     rt.values[CUR] = 21
-    assert ent.current_temperature == 21.0
+    assert ent.native_current_temperature == 21.0 and ent.current_temperature == 21.0
+    assert ent.native_target_temperature is None
 
 
 def test_fan_level_role_without_list_has_no_fan_mode():

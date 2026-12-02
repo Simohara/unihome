@@ -92,7 +92,11 @@ async def test_media_player(hass, loaded):
 async def test_water_heater(hass, loaded):
     ents, t = loaded
     wh = ents["3002_water_heater_2"]
-    assert wh.current_operation == "Eco" and wh.target_temperature == 55 and wh.current_temperature == 41
+    assert "current_temperature" not in type(wh).__dict__
+    assert "target_temperature" not in type(wh).__dict__
+    assert wh.current_operation == "Eco"
+    assert wh.native_target_temperature == 55 and wh.target_temperature == 55
+    assert wh.native_current_temperature == 41 and wh.current_temperature == 41
     assert wh.operation_list == ["off", "Normal", "Eco"]
     assert (wh.min_temp, wh.max_temp) == (30.0, 75.0)
     await wh.async_set_temperature(temperature=60)

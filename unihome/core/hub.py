@@ -421,6 +421,11 @@ class Hub:
         if spec is None:
             return []
         info = self.device(did)
+        if self.overrides is None:
+            from unihome.core.customizes.store import _shipped
+
+            if _shipped.cache_info().currsize == 0:
+                await asyncio.to_thread(_shipped)
         return build_entities(spec, info.model if info else "", self.overrides)
 
     # -------------------------------------------------------------- control

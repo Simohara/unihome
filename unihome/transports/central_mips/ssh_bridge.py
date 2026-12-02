@@ -140,6 +140,7 @@ class CentralSshProbe:
     has_socat: bool = False
     has_python3: bool = False
     central_running: bool = False
+    lan_direct_open: bool = False
     recommended_mode: str = "ssh_tunnel"
     error: str = ""
 
@@ -154,12 +155,19 @@ class CentralSshProbe:
             "has_socat": self.has_socat,
             "has_python3": self.has_python3,
             "central_running": self.central_running,
+            "lan_direct_open": self.lan_direct_open,
             "recommended_mode": self.recommended_mode,
             "error": self.error,
         }
 
 
-def parse_probe_output(host: str, stdout: str) -> CentralSshProbe:
+def parse_probe_output(
+    host: str,
+    stdout: str,
+    *,
+    lan_port: int = 0,
+    lan_direct_open: bool = False,
+) -> CentralSshProbe:
     """Parse output of ``_PROBE_CMD`` into a structured probe result."""
     kv: dict[str, str] = {}
     for line in (stdout or "").splitlines():
@@ -185,7 +193,8 @@ def parse_probe_output(host: str, stdout: str) -> CentralSshProbe:
     has_socat = kv.get("SOCAT") == "1"
     has_python3 = kv.get("PYTHON3") == "1"
     central_running = kv.get("CENTRAL") == "1"
-    rec_mode = "lan_direct" if (has_socat and plaintext) else "ssh_tunnel"
+    direct_ok = bool(lan_direct_open or (lan_port > 0 and lan_port in found_ports))
+    rec_mode = "lan_direct" if (direct_ok or (has_socat and plaintext)) else "ssh_tunnel"
     return CentralSshProbe(
         reachable=True,
         host=host,
@@ -196,6 +205,7 @@ def parse_probe_output(host: str, stdout: str) -> CentralSshProbe:
         has_socat=has_socat,
         has_python3=has_python3,
         central_running=central_running,
+        lan_direct_open=direct_ok,
         recommended_mode=rec_mode,
     )
 
@@ -274,9 +284,16 @@ async def probe_central_ssh(
     config: CentralSshConfig | Mapping[str, Any],
     *,
     runner: CmdRunner = _default_runner,
+    direct_probe_fn: Callable[[str, int, float], Awaitable[bool]] | None = None,
 ) -> CentralSshProbe:
     """Read-only SSH inspection of a hardware central hub router."""
     cfg = (config if isinstance(config, CentralSshConfig) else CentralSshConfig.from_dict(config)).validated()
+    probe_fn = direct_probe_fn if direct_probe_fn is not None else (_probe_tcp_open if runner is _default_runner else None)
+    lan_open = (
+        await probe_fn(cfg.host, cfg.lan_port, min(0.6, cfg.connect_timeout))
+        if (probe_fn is not None and cfg.lan_port > 0)
+        else False
+    )
     argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", _PROBE_CMD]
     askpass_path: str | None = None
     env: dict[str, str] | None = None
@@ -285,17 +302,47 @@ async def probe_central_ssh(
             askpass_path, env = await asyncio.to_thread(_make_askpass, cfg.password)
         rc, out, err = await runner(argv, env, cfg.connect_timeout + 4.0)
     except TimeoutError:
+        if lan_open:
+            return CentralSshProbe(
+                reachable=True,
+                host=cfg.host,
+                local_mips_port=cfg.lan_port,
+                plaintext_available=True,
+                central_running=True,
+                lan_direct_open=True,
+                recommended_mode="lan_direct",
+            )
         return CentralSshProbe(reachable=False, host=cfg.host, error="SSH timeout")
     except OSError as exc:
+        if lan_open:
+            return CentralSshProbe(
+                reachable=True,
+                host=cfg.host,
+                local_mips_port=cfg.lan_port,
+                plaintext_available=True,
+                central_running=True,
+                lan_direct_open=True,
+                recommended_mode="lan_direct",
+            )
         return CentralSshProbe(reachable=False, host=cfg.host, error=f"SSH error: {type(exc).__name__}")
     finally:
         if askpass_path:
             with contextlib.suppress(OSError):
                 await asyncio.to_thread(os.unlink, askpass_path)
     if rc != 0:
+        if lan_open:
+            return CentralSshProbe(
+                reachable=True,
+                host=cfg.host,
+                local_mips_port=cfg.lan_port,
+                plaintext_available=True,
+                central_running=True,
+                lan_direct_open=True,
+                recommended_mode="lan_direct",
+            )
         msg = (err or out).strip().splitlines()[:1]
         return CentralSshProbe(reachable=False, host=cfg.host, error=(msg[0][:160] if msg else f"SSH exit {rc}"))
-    return parse_probe_output(cfg.host, out)
+    return parse_probe_output(cfg.host, out, lan_port=cfg.lan_port, lan_direct_open=lan_open)
 
 
 async def _wait_tcp_open(host: str, port: int, timeout: float, proc: Any = None) -> None:

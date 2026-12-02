@@ -1359,7 +1359,24 @@ class UniHomeRuntime:
 
     # ---------------------------------------------------------------- areas
 
-    def device_info(self, info: Any) -> dict[str, Any]:
+    def _parent_device_id(self, info: Any, _seen: set[str] | None = None) -> str | None:
+        p_did = getattr(info, "parent_did", None)
+        if not p_did or p_did == info.did or p_did in self.excluded or self.hub.device(p_did) is None:
+            return None
+        from homeassistant.helpers import device_registry as dr
+
+        dev_reg = dr.async_get(self.hass)
+        parent_entry = dev_reg.async_get_device(identifiers={(DOMAIN, p_did)})
+        if parent_entry is None:
+            seen = (_seen or set()) | {info.did}
+            if p_did not in seen:
+                parent = self.hub.device(p_did)
+                if parent is not None:
+                    parent_entry = self.async_register_device(parent, _seen=seen)
+        return getattr(parent_entry, "id", None)
+
+    def device_info(self, info: Any, _seen: set[str] | None = None) -> dict[str, Any]:
+        """Build the HA DeviceInfo dictionary for ``info``."""
         from homeassistant.helpers.device_registry import DeviceInfo
 
         kw: dict[str, Any] = {
@@ -1375,13 +1392,13 @@ class UniHomeRuntime:
         room = room_of(info)
         if room:
             kw["suggested_area"] = room
-        if (info.parent_did and info.parent_did not in self.excluded
-                and self.hub.device(info.parent_did) is not None):
-            kw["via_device"] = (DOMAIN, info.parent_did)
+        via_id = self._parent_device_id(info, _seen=_seen)
+        if via_id:
+            kw["via_device_id"] = via_id
         return DeviceInfo(**kw)
 
     @callback
-    def async_register_device(self, info: Any) -> Any:
+    def async_register_device(self, info: Any, _seen: set[str] | None = None) -> Any:
         """Create / update the HA device; the cloud room becomes its area if it has none."""
         from homeassistant.helpers import area_registry as ar
         from homeassistant.helpers import device_registry as dr
@@ -1390,8 +1407,9 @@ class UniHomeRuntime:
         dev_reg = dr.async_get(self.hass)
         if info.parent_did and info.parent_did != info.did and info.parent_did not in self.excluded:
             parent = self.hub.device(info.parent_did)
-            if parent is not None and dev_reg.async_get_device(identifiers={(DOMAIN, parent.did)}) is None:
-                self.async_register_device(parent)
+            seen = (_seen or set()) | {info.did}
+            if parent is not None and info.parent_did not in seen and dev_reg.async_get_device(identifiers={(DOMAIN, parent.did)}) is None:
+                self.async_register_device(parent, _seen=seen)
         existing = dev_reg.async_get_device(identifiers={(DOMAIN, info.did)})
         if existing is not None:
             # Never let a fast-connecting local transport's placeholder ("BLE 2038", "miot.ble.2038")
@@ -1409,7 +1427,7 @@ class UniHomeRuntime:
                 and is_placeholder_model(info.model)
             ):
                 info.model = existing.model
-        kw = dict(self.device_info(info))
+        kw = dict(self.device_info(info, _seen=_seen))
         kw.pop("suggested_area", None)
         dev = dev_reg.async_get_or_create(config_entry_id=self.entry.entry_id, **kw)
         room = room_of(info)

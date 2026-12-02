@@ -35,7 +35,8 @@ class DeviceRegistry:
         return None
 
     def async_get_or_create(self, *, identifiers: set, config_entry_id: str | None = None,
-                            via_device: tuple | None = None, **kw: Any) -> DeviceEntry:
+                            via_device_id: str | None = None, via_device: tuple | None = None,
+                            **kw: Any) -> DeviceEntry:
         d = self.async_get_device(identifiers)
         if d is None:
             d = DeviceEntry(id=f"dev{len(self.devices) + 1}", identifiers=set(identifiers))
@@ -45,7 +46,9 @@ class DeviceRegistry:
         for k in ("name", "model", "manufacturer"):
             if kw.get(k) is not None:
                 setattr(d, k, kw[k])
-        if via_device is not None:
+        if via_device_id is not None:
+            d.via_device_id = via_device_id
+        elif via_device is not None:
             parent = self.async_get_device({via_device})
             d.via_device_id = parent.id if parent else None
         d.attrs.update(kw)

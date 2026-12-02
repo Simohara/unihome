@@ -20,8 +20,18 @@ that matches the tag as the GitHub release notes.
 ### Fixed
 
 * Local Mesh control failover across `LinkedXiaomiHubTransport` and `CentralMipsTransport`: reject
-  or fail over on read-only (`-4003` / `-4004`) and hub-timeout (`-10006`) write responses instead of
-  blackholing commands, ensuring automatic local fallback to the primary Xiaomi central hub or LAN.
+  or fail over on read-only (`-4003` / `-4004`, `-704042011`, `-704083036`) and hub-timeout (`-10006`)
+  write responses instead of blackholing commands, ensuring automatic local fallback to the primary
+  Xiaomi central hub or LAN.
+* Home Assistant 2026.11+ compatibility and zero event-loop blocking I/O (`#41`): migrated
+  `UniHomeClimate` and `UniHomeWaterHeater` to `native_current_temperature` /
+  `native_target_temperature` / `native_temperature_unit` (with `< 2026.11` fallback), migrated
+  child device registration from deprecated `via_device` to `via_device_id`, and ensured shipped
+  `miot_customizes.json`, `miot_models.json.gz`, `miio2miot.json`, and `manifest.json` reloads
+  always run off the event loop even after idle memory trimming.
+* Fixed read-only central SSH probe (`unihome/central_ssh_probe`) to detect active `lan_direct`
+  endpoints even when `socat` is absent on the router and preserve the user's selected connection
+  mode without overwriting it in the UI.
 * Enforced local-first latency routing invariants in `TransportRouter` and added long-offline
   exponential backoff caps and log rate-limiting in `CentralMipsTransport` and `GatewayRootTransport`.
 * Ensured Home Assistant stub `conftest.py` availability in `tests/platforms/` regardless of pytest
@@ -29,10 +39,10 @@ that matches the tag as the GitHub release notes.
 
 ### Changed
 
-* Redesigned the UniHome Devices grid into unified Apple Home / HomeKit equal-height tiles with
-  circular category-tinted iconography (`illuminance`, `moisture`, `presence`, ceiling/strip/floor
-  lighting, router, pump, cooker), right-aligned primary controls, smart room sorting, and 13-language
-  wireless switch/button translations.
+* Redesigned the UniHome Devices grid into uniform single-row compact HomeKit tiles (`~66px` height)
+  with circular category-tinted iconography (`illuminance`, `moisture`, `presence`, ceiling/strip/floor
+  lighting, router, pump, cooker), inline brightness sliders, compact circular action controls,
+  smart room sorting, and 13-language wireless switch/button translations.
 
 ## [0.1.4] - 2026-12-02
 
