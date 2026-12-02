@@ -6,16 +6,19 @@ a certificate.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Callable
+import math
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .const import CLOUD_REGIONS, DOMAIN, LOG_BUFFER, ROOT_CONFIRM_WORD
+from ._util import run_blocking as _run_blocking
+from ._util import stack_options as _stack_options
+from ._util import update_entry_options
+from .const import CLOUD_REGIONS, CONF_MODE, DOMAIN, LOG_BUFFER, MODE_CLOUD, ROOT_CONFIRM_WORD
 from .settings import SettingsError, apply_flat, flat_options, schema
 
 _LOG = logging.getLogger(__name__)
@@ -37,6 +40,76 @@ def _need_rt(hass: HomeAssistant, connection: Any, msg: dict) -> Any:
     return rt
 
 
+def _need_cloud_flow(hass: HomeAssistant, connection: Any, msg: dict) -> tuple[Any, str] | None:
+    rt = _need_rt(hass, connection, msg)
+    if rt is None:
+        return None
+    if rt.account is None:
+        connection.send_error(msg["id"], "not_supported", "cloud login is not available")
+        return None
+    flow_id = msg.get("flow_id")
+    if not isinstance(flow_id, str) or not 0 < len(flow_id) <= 128:
+        connection.send_error(msg["id"], "invalid_format", "flow_id is required")
+        return None
+    return rt, flow_id
+
+
+def _activate_cloud_after_login(hass: HomeAssistant, rt: Any) -> None:
+    """Push cloud status, promote entry to cloud mode with auto fallback, and reload."""
+    rt.panel_push("cloud", rt.cloud_payload())
+    rt.reload_scheduled = True
+
+    entry = rt.entry
+    cur_data = dict(getattr(entry, "data", None) or {})
+    new_data = {**cur_data, CONF_MODE: MODE_CLOUD}
+
+    cur_opts = dict(getattr(entry, "options", None) or {})
+    new_opts = dict(cur_opts)
+    if rt.pending_region:
+        new_opts["cloud_region"] = rt.pending_region
+    transports = cur_opts.get("transports")
+    if isinstance(transports, Mapping):
+        new_transports = dict(transports)
+        changed_t = False
+        for k in ("cloud_http", "cloud_mqtt"):
+            t_cfg = new_transports.get(k)
+            if isinstance(t_cfg, Mapping) and t_cfg.get("enabled") is False:
+                new_transports[k] = {**t_cfg, "enabled": None}
+                changed_t = True
+        if changed_t:
+            new_opts["transports"] = new_transports
+
+    data_changed = new_data != cur_data
+    opts_changed = new_opts != cur_opts
+    will_reload = opts_changed and (
+        _stack_options(new_opts) != _stack_options(getattr(rt, "applied_options", None))
+    )
+    if data_changed or opts_changed:
+        upd_kw: dict[str, Any] = {}
+        if data_changed:
+            upd_kw["data"] = new_data
+        if opts_changed:
+            upd_kw["options"] = new_opts
+        hass.config_entries.async_update_entry(entry, **upd_kw)
+    if not will_reload:
+        hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
+
+
+def _resolve_masked_secret(raw: Any, stored: Any, *, keep: bool = False) -> str:
+    from .redact import MASK
+
+    val = str(raw or "")
+    if val == MASK or (not val and keep):
+        return str(stored or "")
+    return val
+
+
+def _save_gateway_entry(hass: HomeAssistant, rt: Any, saved_host: str, row: dict[str, Any]) -> None:
+    gws = [g for g in rt.options.get("gateways") or [] if g.get("host") != saved_host]
+    gws.append(row)
+    update_entry_options(hass, rt.entry, gateways=gws)
+
+
 def _fail(connection: Any, msg: dict, e: Exception) -> None:
     from .wizard import WizardError
 
@@ -45,13 +118,6 @@ def _fail(connection: Any, msg: dict, e: Exception) -> None:
         return
     _LOG.warning("%s failed: %s", msg.get("type"), type(e).__name__)
     connection.send_error(msg["id"], "failed", f"failed: {type(e).__name__}")
-
-
-async def _run_blocking(hass: HomeAssistant, fn: Callable[..., Any], *args: Any) -> Any:
-    exec_job = getattr(hass, "async_add_executor_job", None)
-    if callable(exec_job):
-        return await exec_job(fn, *args)
-    return await asyncio.to_thread(fn, *args)
 
 
 # ------------------------------------------------------------------ read-only
@@ -122,7 +188,7 @@ async def ws_cloud_login_start(hass: HomeAssistant, connection: Any, msg: dict) 
     if rt.account is None:
         connection.send_error(msg["id"], "not_supported", "cloud login is not available")
         return
-    region = msg.get("region") or rt.options["cloud_region"]
+    region = msg.get("region") or rt.options.get("cloud_region", "cn")
     method = msg.get("method") or "qr"
     if region not in CLOUD_REGIONS or method not in ("qr", "oauth"):
         connection.send_error(msg["id"], "invalid_format", "unknown region or login method")
@@ -134,7 +200,7 @@ async def ws_cloud_login_start(hass: HomeAssistant, connection: Any, msg: dict) 
         connection.send_error(msg["id"], "failed", str(e) if type(e).__name__ == "LoginError" else
                               f"cloud login failed: {type(e).__name__}")
         return
-    rt.pending_region = region if region != rt.options["cloud_region"] else None
+    rt.pending_region = region if region != rt.options.get("cloud_region", "cn") else None
     connection.send_result(msg["id"], res)
 
 
@@ -145,16 +211,10 @@ async def ws_cloud_login_start(hass: HomeAssistant, connection: Any, msg: dict) 
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_cloud_login_poll(hass: HomeAssistant, connection: Any, msg: dict) -> None:
-    rt = _need_rt(hass, connection, msg)
-    if rt is None:
+    found = _need_cloud_flow(hass, connection, msg)
+    if found is None:
         return
-    if rt.account is None:
-        connection.send_error(msg["id"], "not_supported", "cloud login is not available")
-        return
-    flow_id = msg.get("flow_id")
-    if not isinstance(flow_id, str) or not 0 < len(flow_id) <= 128:
-        connection.send_error(msg["id"], "invalid_format", "flow_id is required")
-        return
+    rt, flow_id = found
     try:
         res = await rt.account.async_login_poll(flow_id)
     except Exception as e:
@@ -163,14 +223,7 @@ async def ws_cloud_login_poll(hass: HomeAssistant, connection: Any, msg: dict) -
         return
     connection.send_result(msg["id"], res)
     if res.get("state") == "done" and not rt.reload_scheduled:
-        rt.panel_push("cloud", rt.cloud_payload())
-        # new tokens / rooms / bindkeys / cert: rebuild the stack so every transport sees them
-        rt.reload_scheduled = True
-        if rt.pending_region:
-            hass.config_entries.async_update_entry(
-                rt.entry, options={**rt.entry.options, "cloud_region": rt.pending_region})
-        else:
-            hass.async_create_task(hass.config_entries.async_reload(rt.entry.entry_id))
+        _activate_cloud_after_login(hass, rt)
 
 
 @websocket_api.websocket_command({
@@ -183,17 +236,11 @@ async def ws_cloud_login_poll(hass: HomeAssistant, connection: Any, msg: dict) -
 @websocket_api.async_response
 async def ws_cloud_oauth_submit(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     """Finish an OAuth2 cloud login from a callback URL or authorization code."""
-    rt = _need_rt(hass, connection, msg)
-    if rt is None:
+    found = _need_cloud_flow(hass, connection, msg)
+    if found is None:
         return
-    if rt.account is None:
-        connection.send_error(msg["id"], "not_supported", "cloud login is not available")
-        return
-    flow_id = msg.get("flow_id")
+    rt, flow_id = found
     code_or_url = msg.get("code_or_url")
-    if not isinstance(flow_id, str) or not 0 < len(flow_id) <= 128:
-        connection.send_error(msg["id"], "invalid_format", "flow_id is required")
-        return
     if not isinstance(code_or_url, str) or not 0 < len(code_or_url.strip()) <= 2048:
         connection.send_error(msg["id"], "invalid_format", "code_or_url is required")
         return
@@ -209,13 +256,7 @@ async def ws_cloud_oauth_submit(hass: HomeAssistant, connection: Any, msg: dict)
         return
     connection.send_result(msg["id"], res)
     if res.get("state") == "done" and not rt.reload_scheduled:
-        rt.panel_push("cloud", rt.cloud_payload())
-        rt.reload_scheduled = True
-        if rt.pending_region:
-            hass.config_entries.async_update_entry(
-                rt.entry, options={**rt.entry.options, "cloud_region": rt.pending_region})
-        else:
-            hass.async_create_task(hass.config_entries.async_reload(rt.entry.entry_id))
+        _activate_cloud_after_login(hass, rt)
 
 
 # ------------------------------------------------------------------ rooted gateway wizard
@@ -258,9 +299,7 @@ async def ws_root_attach(hass: HomeAssistant, connection: Any, msg: dict) -> Non
         _fail(connection, msg, e)
         return
     saved_host = str(row["host"])
-    gws = [g for g in rt.options.get("gateways") or [] if g.get("host") != saved_host]
-    gws.append(row)
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "gateways": gws})
+    _save_gateway_entry(hass, rt, saved_host, row)
     connection.send_result(msg["id"], {"ok": True, "gateway": row})
 
 
@@ -313,9 +352,7 @@ async def ws_root_execute(hass: HomeAssistant, connection: Any, msg: dict) -> No
     connection.send_result(msg["id"], res)
     if res.get("ok"):
         saved_host = str(res.get("host") or host)
-        gws = [g for g in rt.options.get("gateways") or [] if g.get("host") != saved_host]
-        gws.append(gateway_entry(saved_host, res.get("plan") or {}))
-        hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "gateways": gws})
+        _save_gateway_entry(hass, rt, saved_host, gateway_entry(saved_host, res.get("plan") or {}))
 
 
 # ------------------------------------------------------------------ settings
@@ -383,7 +420,7 @@ def ws_path_set(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     if path:
         pins[did] = path
     # "pins" is a live key: the update listener applies it without rebuilding the stack
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "pins": pins})
+    update_entry_options(hass, rt.entry, pins=pins)
     rt.apply_pins()
     connection.send_result(msg["id"], {"did": did, "path": path or None})
 
@@ -446,7 +483,7 @@ def ws_filters_set(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     except flt.FilterError as e:
         connection.send_error(msg["id"], "invalid_filters", str(e))
         return
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "filters": f})
+    update_entry_options(hass, rt.entry, filters=f)
     connection.send_result(msg["id"], {"filters": f, "preview": flt.preview(rt.hub.devices.values(), f)})
 
 
@@ -512,7 +549,7 @@ def ws_display_set(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     if len(current) > disp.MAX_ENTRIES:
         connection.send_error(msg["id"], "invalid_display", "too many display options")
         return
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "display": current})
+    update_entry_options(hass, rt.entry, display=current)
     connection.send_result(msg["id"], {"did": did, "key": key,
                                        "display": disp.effective(kind_str(desc.platform), body)})
 
@@ -638,14 +675,8 @@ def ws_central_ssh_save(hass: HomeAssistant, connection: Any, msg: dict) -> None
         return
     from unihome.transports.central_mips.ssh_bridge import CentralSshConfig
 
-    from .redact import MASK
-
     stored = rt.option("central_ssh") or {}
-    raw_pwd = msg.get("password")
-    if raw_pwd == MASK or (not raw_pwd and msg.get("keep_password")):
-        pwd = str(stored.get("password") or "")
-    else:
-        pwd = str(raw_pwd or "")
+    pwd = _resolve_masked_secret(msg.get("password"), stored.get("password"), keep=bool(msg.get("keep_password")))
     try:
         cfg = CentralSshConfig(
             enabled=bool(msg.get("enabled", True)),
@@ -674,7 +705,7 @@ def ws_central_ssh_save(hass: HomeAssistant, connection: Any, msg: dict) -> None
         "lan_port": cfg.lan_port,
         "plaintext": cfg.plaintext,
     }
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_ssh": saved})
+    update_entry_options(hass, rt.entry, central_ssh=saved)
     connection.send_result(msg["id"], {"central_ssh": rt.central_ssh_payload({"central_ssh": saved})})
 
 
@@ -691,7 +722,7 @@ def ws_central_ssh_clear(hass: HomeAssistant, connection: Any, msg: dict) -> Non
     from .const import DEFAULT_OPTIONS
 
     blank = copy.deepcopy(DEFAULT_OPTIONS["central_ssh"])
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_ssh": blank})
+    update_entry_options(hass, rt.entry, central_ssh=blank)
     connection.send_result(msg["id"], {"ok": True, "central_ssh": rt.central_ssh_payload({"central_ssh": blank})})
 
 
@@ -725,7 +756,7 @@ def ws_central_host_save(hass: HomeAssistant, connection: Any, msg: dict) -> Non
     name = str(msg.get("name") or host).strip()[:80]
     hosts = [dict(h) for h in (rt.option("central_hosts") or []) if isinstance(h, dict) and h.get("host") != host]
     hosts.append({"host": host, "port": port, "name": name, "manual": True})
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_hosts": hosts})
+    update_entry_options(hass, rt.entry, central_hosts=hosts)
     connection.send_result(msg["id"], {"ok": True, "central_hosts": hosts})
 
 
@@ -903,12 +934,16 @@ async def ws_esphome_action(hass: HomeAssistant, connection: Any, msg: dict) -> 
             esp_opt["enabled"] = bool(msg["enabled"])
         esp_opt["yaml_dir"] = str(msg.get("yaml_dir") or "").strip()
         if "idle_ttl_s" in msg:
-            esp_opt["idle_ttl_s"] = max(10, min(3600, int(msg["idle_ttl_s"])))
+            raw_ttl = msg["idle_ttl_s"]
+            if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float)) or not math.isfinite(raw_ttl):
+                connection.send_error(msg["id"], "invalid_args", "idle_ttl_s must be a finite number")
+                return
+            esp_opt["idle_ttl_s"] = max(10, min(3600, int(raw_ttl)))
             rt.esphome._idle_ttl_s = float(esp_opt["idle_ttl_s"])
         if "persistent" in msg:
             esp_opt["persistent"] = bool(msg["persistent"])
             rt.esphome.persistent = bool(esp_opt["persistent"])
-        hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "esphome": esp_opt})
+        update_entry_options(hass, rt.entry, esphome=esp_opt)
         next_opts = {**rt.options, "esphome": esp_opt}
         if not bool(esp_opt.get("enabled", True)):
             await rt.esphome.async_close()
@@ -933,7 +968,11 @@ async def ws_esphome_action(hass: HomeAssistant, connection: Any, msg: dict) -> 
         return
 
     if action == "upgrade_core":
-        res = await upgrade_esphome_core()
+        try:
+            res = await upgrade_esphome_core()
+        except Exception as err:
+            _fail(connection, msg, err)
+            return
         await rt.esphome_bridge.async_refresh_versions(force=True)
         if not res.get("ok"):
             connection.send_error(msg["id"], "upgrade_failed", str(res.get("error") or "upgrade failed"))
@@ -1019,15 +1058,9 @@ async def ws_sgcc_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     rt = _need_rt(hass, connection, msg)
     if rt is None:
         return
-    from .redact import MASK
-
     stored = dict(rt.option("sgcc") or {})
     acct = str(msg.get("account") or "").strip() or str(stored.get("account") or "")
-    raw_pwd = str(msg.get("password") or "")
-    if raw_pwd == MASK or (not raw_pwd and msg.get("keep_password")):
-        pwd = str(stored.get("password") or "")
-    else:
-        pwd = raw_pwd
+    pwd = _resolve_masked_secret(msg.get("password"), stored.get("password"), keep=bool(msg.get("keep_password")))
     saved = {
         "enabled": bool(msg.get("enabled", False)),
         "account": acct,
@@ -1036,7 +1069,7 @@ async def ws_sgcc_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
         "daily_budget": max(1, min(5, int(msg.get("daily_budget", 2)))),
         "fresh_hours": max(1, min(48, int(msg.get("fresh_hours", 8)))),
     }
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "sgcc": saved})
+    update_entry_options(hass, rt.entry, sgcc=saved)
     rt.sgcc.start()
     connection.send_result(msg["id"], {"ok": True, "sgcc": await rt.sgcc.async_status_payload()})
 
@@ -1083,19 +1116,27 @@ async def ws_haier_probe(hass: HomeAssistant, connection: Any, msg: dict) -> Non
     if not host:
         connection.send_error(msg["id"], "invalid_args", "host is required")
         return
+    port = msg.get("port", 56800)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        connection.send_error(msg["id"], "invalid_args", "port must be 1..65535")
+        return
     raw_key = str(msg.get("key") or "")
     if raw_key == MASK or not raw_key:
         for d in (rt.option("haier") or {}).get("devices") or []:
             if isinstance(d, dict) and d.get("host") == host and d.get("key"):
                 raw_key = str(d["key"])
                 break
-    res = await probe_haier_lan(
-        host=host,
-        port=int(msg.get("port", 56800)),
-        mac=str(msg.get("mac") or "").strip(),
-        key=raw_key,
-        model=str(msg.get("model") or "LHPA200-1.0HU1").strip(),
-    )
+    try:
+        res = await probe_haier_lan(
+            host=host,
+            port=port,
+            mac=str(msg.get("mac") or "").strip(),
+            key=raw_key,
+            model=str(msg.get("model") or "LHPA200-1.0HU1").strip(),
+        )
+    except Exception as err:
+        _fail(connection, msg, err)
+        return
     connection.send_result(msg["id"], res)
 
 
@@ -1118,7 +1159,6 @@ def ws_haier_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     if rt is None:
         return
     from .ecosystems import redact_haier_devices
-    from .redact import MASK
 
     host = str(msg.get("host") or "").strip()
     if not host:
@@ -1127,11 +1167,11 @@ def ws_haier_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     cur = dict(rt.option("haier") or {})
     devs = [dict(d) for d in (cur.get("devices") or []) if isinstance(d, dict)]
     existing = next((d for d in devs if d.get("host") == host), None)
-    raw_key = str(msg.get("key") or "")
-    if (raw_key == MASK or (not raw_key and msg.get("keep_key"))) and existing is not None:
-        final_key = str(existing.get("key") or "")
-    else:
-        final_key = raw_key
+    final_key = (
+        _resolve_masked_secret(msg.get("key"), existing.get("key"), keep=bool(msg.get("keep_key")))
+        if existing is not None
+        else str(msg.get("key") or "")
+    )
     rec = {
         "host": host,
         "port": max(1, min(65535, int(msg.get("port", 56800)))),
@@ -1146,7 +1186,7 @@ def ws_haier_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     else:
         devs.append(rec)
     saved = {"enabled": bool(cur.get("enabled", False) or rec["enabled"]), "devices": devs}
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "haier": saved})
+    update_entry_options(hass, rt.entry, haier=saved)
     connection.send_result(msg["id"], {"ok": True, "haier_lan": redact_haier_devices(devs)})
 
 
@@ -1259,7 +1299,7 @@ async def ws_customizes_set(hass: HomeAssistant, connection: Any, msg: dict) -> 
             return
         if v:
             clean[key] = dict(v)
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "customizes": clean})
+    update_entry_options(hass, rt.entry, customizes=clean)
     rebuilt = await rt.async_apply_customizes(clean)
     connection.send_result(msg["id"], {"ok": True, "user": clean, "rebuilt": rebuilt})
 

@@ -1,7 +1,6 @@
 """UniHome: the whole local-first MIoT stack running inside Home Assistant."""
 from __future__ import annotations
 
-import inspect
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -15,11 +14,15 @@ from ._bootstrap import ensure_core_importable
 ensure_core_importable()
 
 from . import stack_adapter as sa  # noqa: E402
+from ._util import (  # noqa: E402
+    accepts_kw as _accepts_kw,
+    stack_options as _stack_options,
+    update_entry_options,
+)
 from .const import (  # noqa: E402
     CONF_CENTRAL_CLIENT_ID,
     CONF_MODE,
     DOMAIN,
-    LIVE_KEYS,
     MODE_CLOUD,
     MODE_LOCAL,
     PLATFORMS,
@@ -71,7 +74,7 @@ def ensure_client_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
         from unihome.transports.cloud.account import new_client_id
 
         cid = new_client_id()
-        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_CENTRAL_CLIENT_ID: cid})
+        update_entry_options(hass, entry, **{CONF_CENTRAL_CLIENT_ID: cid})
     return cid
 
 
@@ -93,14 +96,6 @@ async def _spec_loader(hass: HomeAssistant) -> Any:
         hass.config.path("unihome_spec_patches.json"))
 
 
-def _accepts_kw(fn: Any, name: str) -> bool:
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-
-
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.setdefault(DOMAIN, {})
     try:
@@ -119,12 +114,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         account.client_id = str(entry.options.get(CONF_CENTRAL_CLIENT_ID) or "")
     allow_import = options[CONF_MODE] != MODE_LOCAL
     transports_opt = options.get("transports") or {}
-    cloud_enabled = (
-        options[CONF_MODE] == MODE_CLOUD
-        or any(
-            isinstance(transports_opt.get(k), Mapping) and transports_opt[k].get("enabled") is True
-            for k in ("cloud_http", "cloud_mqtt")
-        )
+    cloud_enabled = not all(
+        isinstance(transports_opt.get(k), Mapping) and transports_opt[k].get("enabled") is False
+        for k in ("cloud_http", "cloud_mqtt")
     )
     load_kw: dict[str, Any] = {}
     if _accepts_kw(account.async_load, "auto_import"):
@@ -132,10 +124,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if _accepts_kw(account.async_load, "allow_session"):
         load_kw["allow_session"] = cloud_enabled
     await account.async_load(**load_kw)
+    if options[CONF_MODE] == MODE_LOCAL and getattr(account, "api", None) is not None:
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MODE: MODE_CLOUD})
+        options[CONF_MODE] = MODE_CLOUD
     # If auto-import brought the central hub's client_id (matching the imported cert CN), keep it
     acc_cid = str(getattr(account, "client_id", "") or "")
     if acc_cid and acc_cid != str(entry.options.get(CONF_CENTRAL_CLIENT_ID) or ""):
-        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_CENTRAL_CLIENT_ID: acc_cid})
+        update_entry_options(hass, entry, **{CONF_CENTRAL_CLIENT_ID: acc_cid})
         options[CONF_CENTRAL_CLIENT_ID] = acc_cid
     spec_loader = data.get(INJECT_SPEC_LOADER) or await _spec_loader(hass)
     from . import runtime as rt_mod
@@ -184,10 +179,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
-
-
-def _stack_options(options: Any) -> dict[str, Any]:
-    return {k: v for k, v in merged_options(dict(options or {})).items() if k not in LIVE_KEYS}
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:

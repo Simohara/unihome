@@ -1201,3 +1201,16 @@ console.log("hygiene_ok");
     )
     assert r.returncode == 0, r.stderr + r.stdout
     assert "hygiene_ok" in r.stdout
+
+
+def test_snapshot_handles_mapping_proxy_entity_options(hass):
+    from types import MappingProxyType
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.unihome.migration import _snapshot_hass_state
+
+    reg = er.async_get(hass)
+    ent = reg.async_get_or_create("sensor", "xiaomi_home", "uid_proxy_1")
+    ent.options = MappingProxyType({"sensor": MappingProxyType({"precision": 2})})
+    snap = _snapshot_hass_state(hass, sources=("xiaomi_home",))
+    got = snap["all_entities_by_id"][ent.entity_id]
+    assert got.options == {"sensor": {"precision": 2}}

@@ -17,7 +17,7 @@ from homeassistant.exceptions import Unauthorized
 import custom_components.unihome as integ
 from custom_components.unihome import stack_adapter as sa
 from custom_components.unihome.cloud import SNAPSHOT_KEY, TOKEN_KEY, CloudAccountManager
-from custom_components.unihome.const import DEFAULT_OPTIONS, LIVE_KEYS, MODE_LOCAL
+from custom_components.unihome.const import CONF_MODE, DEFAULT_OPTIONS, LIVE_KEYS, MODE_CLOUD, MODE_LOCAL
 from unihome.account_providers import AccountProviders, PinningCertProvider, fingerprint
 from unihome.core.bus import EventBus
 from unihome.core.customizes.store import set_user_customizes
@@ -433,7 +433,7 @@ async def test_legacy_mode_local_upgrade_quarantines_cloud_session_and_preserves
 
     hass.data[DOMAIN]["account_factory"] = acc_factory
 
-    # Legacy v0.1.3 MODE_LOCAL entry: options has NO explicit transports disables
+    # Legacy v0.1.3 MODE_LOCAL entry: options has NO explicit transports disables -> restores cloud fallback & promotes
     entry = ConfigEntry(
         DOMAIN,
         data={"mode": MODE_LOCAL},
@@ -444,27 +444,54 @@ async def test_legacy_mode_local_upgrade_quarantines_cloud_session_and_preserves
     assert await hass.config_entries.async_add(entry)
     rt = entry.runtime_data
 
-    # Cloud session is quarantined: zero restore calls, api=None, cloud()=None, zero cloud transports
-    assert restore_calls == []
-    assert rt.account.api is None
-    assert rt.account.cloud() is None
-    assert TransportKind.CLOUD_HTTP not in harness.transports
-    assert TransportKind.CLOUD_MQTT not in harness.transports
+    assert len(restore_calls) == 1
+    assert rt.account.api is not None
+    assert rt.account.cloud() is not None
+    assert entry.data[CONF_MODE] == MODE_CLOUD
+    assert hass.config_entries.reloads == 0
+    assert TransportKind.CLOUD_HTTP in harness.transports
+    assert TransportKind.CLOUD_MQTT in harness.transports
 
     # Local materials ARE preserved
     assert rt.account.tokens() == {"w1": FAKE_TOKEN}
     assert rt.account.bindkeys() == {"w1": "00112233445566778899aabbccddeeff"}
     assert rt.account.central_cert() is not None
 
-    # Later enabling cloud_http activates the cloud session cleanly on reload
+    await hass.config_entries.async_unload(entry.entry_id)
+    harness.transports.clear()
+    restore_calls.clear()
+
+    # Explicit local-only mode (both cloud_http and cloud_mqtt disabled) quarantines cloud session
+    entry2 = ConfigEntry(
+        DOMAIN,
+        data={"mode": MODE_LOCAL},
+        options={"poll_interval": 0, "transports": {"cloud_http": {"enabled": False}, "cloud_mqtt": {"enabled": False}}},
+        title="UniHome",
+        unique_id=f"{DOMAIN}_2",
+    )
+    assert await hass.config_entries.async_add(entry2)
+    rt2 = entry2.runtime_data
+
+    assert restore_calls == []
+    assert rt2.account.api is None
+    assert rt2.account.cloud() is None
+    assert entry2.data[CONF_MODE] == MODE_LOCAL
+    assert TransportKind.CLOUD_HTTP not in harness.transports
+    assert TransportKind.CLOUD_MQTT not in harness.transports
+    assert rt2.account.tokens() == {"w1": FAKE_TOKEN}
+    assert rt2.account.bindkeys() == {"w1": "00112233445566778899aabbccddeeff"}
+    assert rt2.account.central_cert() is not None
+
+    # Later enabling cloud_http activates the cloud session cleanly on reload and promotes mode
     hass.config_entries.async_update_entry(
-        entry,
+        entry2,
         options={"poll_interval": 0, "transports": {"cloud_http": {"enabled": True}, "cloud_mqtt": {"enabled": False}}},
     )
     await hass.async_block_till_done()
     assert len(restore_calls) == 1
-    assert entry.runtime_data.account.api is not None
-    assert entry.runtime_data.account.cloud() is not None
+    assert entry2.data[CONF_MODE] == MODE_CLOUD
+    assert entry2.runtime_data.account.api is not None
+    assert entry2.runtime_data.account.cloud() is not None
     assert TransportKind.CLOUD_HTTP in harness.transports
 
 
@@ -599,18 +626,143 @@ async def test_pinning_provider_legacy_host_key_and_mijia_root_intact():
 
 
 def test_to_stack_options_mode_local_quarantines_cloud_unless_explicitly_enabled():
-    from custom_components.unihome.const import CONF_MODE
-
     opts_auto = sa.to_stack_options({CONF_MODE: MODE_LOCAL, "transports": {"cloud_http": {"enabled": None}}})
-    assert opts_auto["transports"]["cloud_http"]["enabled"] is False
-    assert opts_auto["transports"]["cloud_mqtt"]["enabled"] is False
+    assert opts_auto["transports"]["cloud_http"]["enabled"] is None
+    assert "cloud_mqtt" not in opts_auto["transports"]
 
     opts_explicit = sa.to_stack_options({
         CONF_MODE: MODE_LOCAL,
-        "transports": {"cloud_http": {"enabled": True}, "cloud_mqtt": {"enabled": None}},
+        "transports": {
+            "cloud_http": {"enabled": True},
+            "cloud_mqtt": {"enabled": False},
+        },
     })
     assert opts_explicit["transports"]["cloud_http"]["enabled"] is True
     assert opts_explicit["transports"]["cloud_mqtt"]["enabled"] is False
+
+
+@pytest.mark.parametrize("method", ["qr", "oauth"])
+async def test_panel_login_promotes_mode_local_disabled_cloud_to_cloud_auto_fallback(hass, harness, ws, method):
+    class _PanelLoginMgr:
+        methods = ("qr", "oauth")
+
+        def __init__(self, _region, store):
+            self._store = store
+            self._flows = {"flow-p0": SimpleNamespace(oauth_state="st-p0")}
+
+        async def start(self, m="qr"):
+            return SimpleNamespace(
+                flow_id="flow-p0",
+                method=m,
+                url="https://example.invalid/login",
+                qr_image_url="https://example.invalid/qr.png" if m == "qr" else "",
+                expires_in=300.0,
+            )
+
+        async def poll(self, fid):
+            await self._store.save({"kind": "oauth", "access_token": "tok-p0"})
+            return SimpleNamespace(flow_id=fid, method="qr", state="done", error="")
+
+        async def submit_oauth_code(self, fid, _code, _state):
+            await self._store.save({"kind": "oauth", "access_token": "tok-p0"})
+            return SimpleNamespace(flow_id=fid, method="oauth", state="done", error="")
+
+        def take_api(self, _fid):
+            return SimpleNamespace(style="oauth", close=lambda: None)
+
+        async def close(self):
+            pass
+
+    async def _fake_sync(_api, region, **_kw):
+        return AccountSnapshot(
+            region=region,
+            auth_style="oauth",
+            user_id="12345",
+            devices=[light_info(token=FAKE_TOKEN)],
+            homes=[],
+            miio_tokens={"1001": FAKE_TOKEN},
+            ble_bindkeys={},
+        )
+
+    harness.account_kw = {
+        "login_factory": _PanelLoginMgr,
+        "sync": _fake_sync,
+        "restore": lambda _r, _ts, _t: SimpleNamespace(style="oauth", close=lambda: None),
+    }
+    harness.add(TransportKind.CLOUD_HTTP, [light_info()])
+    harness.add(TransportKind.CLOUD_MQTT, [light_info()])
+
+    entry = await harness.setup(
+        mode=MODE_LOCAL,
+        options={"transports": {"cloud_http": {"enabled": False}, "cloud_mqtt": {"enabled": False}}},
+    )
+    assert entry.data[CONF_MODE] == MODE_LOCAL
+    assert TransportKind.CLOUD_HTTP not in harness.transports
+    assert TransportKind.CLOUD_MQTT not in harness.transports
+
+    _, _, start = await ws("unihome/cloud_login_start", method=method, region="cn")
+    assert start["flow_id"] == "flow-p0"
+
+    if method == "qr":
+        _, _, done = await ws("unihome/cloud_login_poll", flow_id="flow-p0")
+    else:
+        _, _, done = await ws(
+            "unihome/cloud_oauth_submit",
+            flow_id="flow-p0",
+            code_or_url="http://homeassistant.local:8123/?code=CODE1&state=st-p0",
+        )
+    assert done["state"] == "done"
+    await hass.async_block_till_done()
+
+    assert entry.data[CONF_MODE] == MODE_CLOUD
+    assert entry.options["transports"]["cloud_http"]["enabled"] is None
+    assert entry.options["transports"]["cloud_mqtt"]["enabled"] is None
+    assert hass.config_entries.reloads == 1
+    assert TransportKind.CLOUD_HTTP in harness.transports
+    assert TransportKind.CLOUD_MQTT in harness.transports
+
+
+async def test_panel_login_promotes_mode_local_without_transport_overrides_and_reloads(hass, harness, ws):
+    class _QrMgr:
+        methods = ("qr",)
+
+        def __init__(self, _region, store):
+            self._store = store
+
+        async def start(self, m="qr"):
+            return SimpleNamespace(flow_id="flow-qr2", method=m, url="https://example.invalid", qr_image_url="", expires_in=60.0)
+
+        async def poll(self, fid):
+            await self._store.save({"kind": "oauth", "access_token": "tok-qr2"})
+            return SimpleNamespace(flow_id=fid, method="qr", state="done", error="")
+
+        def take_api(self, _fid):
+            return SimpleNamespace(style="oauth", close=lambda: None)
+
+        async def close(self):
+            pass
+
+    async def _fake_sync(_api, region, **_kw):
+        return AccountSnapshot(region=region, auth_style="oauth", user_id="12345", devices=[light_info()])
+
+    harness.account_kw = {
+        "login_factory": _QrMgr,
+        "sync": _fake_sync,
+        "restore": lambda _r, _ts, _t: SimpleNamespace(style="oauth", close=lambda: None),
+    }
+    harness.add(TransportKind.CLOUD_HTTP, [light_info()])
+    entry = await harness.setup(mode=MODE_LOCAL)
+    assert entry.data[CONF_MODE] == MODE_LOCAL
+    assert TransportKind.CLOUD_HTTP not in harness.transports
+
+    await ws("unihome/cloud_login_start", method="qr", region="cn")
+    _, _, done = await ws("unihome/cloud_login_poll", flow_id="flow-qr2")
+    assert done["state"] == "done"
+    await hass.async_block_till_done()
+
+    assert entry.data[CONF_MODE] == MODE_CLOUD
+    assert hass.config_entries.reloads == 1
+    assert TransportKind.CLOUD_HTTP in harness.transports
 
 
 async def test_cloud_account_quarantine_skips_dedupe_renewal_and_activates_on_qr_login():

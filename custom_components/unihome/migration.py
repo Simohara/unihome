@@ -6,8 +6,6 @@ Xiaomi / Aqara integrations.
 """
 from __future__ import annotations
 
-import asyncio
-import functools
 import inspect
 import json
 import logging
@@ -16,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ._bootstrap import ensure_core_importable
+from ._util import run_blocking as _run_blocking
 
 ensure_core_importable()
 
@@ -64,14 +63,13 @@ __all__ = [
 ]
 
 
-async def _run_blocking(hass: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
-    """Run blocking file/plan I/O on HA's executor with ``asyncio.to_thread`` fallback."""
-    call = functools.partial(fn, *args, **kwargs) if kwargs else fn
-    pos = () if kwargs else args
-    executor = getattr(hass, "async_add_executor_job", None)
-    if callable(executor):
-        return await executor(call, *pos)
-    return await asyncio.to_thread(call, *pos)
+def _plain_json(v: Any) -> Any:
+    """Convert nested Mapping/Sequence containers (e.g. MappingProxyType) to plain JSON-able types."""
+    if isinstance(v, Mapping):
+        return {str(k): _plain_json(val) for k, val in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain_json(item) for item in v]
+    return v
 
 
 def _config_dir_of(hass_or_dir: Any) -> Path:
@@ -269,7 +267,7 @@ def _snapshot_hass_state(
             aliases=sorted(str(x) for x in (getattr(ent, "aliases", None) or ())),
             disabled_by=_enum_str(getattr(ent, "disabled_by", None)),
             hidden_by=_enum_str(getattr(ent, "hidden_by", None)),
-            options=json.loads(json.dumps(getattr(ent, "options", None) or {})),
+            options=json.loads(json.dumps(_plain_json(getattr(ent, "options", None) or {}))),
             device_class=dc,
             original_device_class=orig_dc,
             entity_category=_enum_str(getattr(ent, "entity_category", None)),

@@ -78,6 +78,10 @@ async def test_zeroconf_adds_central_host_to_existing_entry(hass):
     assert entry.options["central_hosts"] == [{"host": "192.0.2.30", "port": 8883}]
     await make_flow(hass).async_step_zeroconf(Discovery("192.0.2.30", 8883))
     assert len(entry.options["central_hosts"]) == 1
+    # Manual entry with extra name/manual keys is also not duplicated by zeroconf
+    entry.options = {"central_hosts": [{"host": "192.0.2.31", "port": 18883, "name": "Hub31", "manual": True}]}
+    await make_flow(hass).async_step_zeroconf(Discovery("192.0.2.31", 18883))
+    assert len(entry.options["central_hosts"]) == 1
 
 
 async def test_zeroconf_new_install_shows_the_one_step_form(hass):

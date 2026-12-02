@@ -299,6 +299,7 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(new, dict):
         raise SettingsError("options must be an object")
     out = merged_options(stored)
+    orig_bindkeys = dict(out.get("ble_bindkeys") or {})
     for k, v in new.items():
         if k not in ACCEPTED_KEYS:
             raise SettingsError(f"unknown setting {k}")
@@ -342,7 +343,7 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
             else:
                 router[name] = val
         elif k == "ble_bindkeys":
-            out[k] = _bindkeys(v, merged_options(stored).get("ble_bindkeys") or {})
+            out[k] = _bindkeys(v, orig_bindkeys)
     # keep only known transport kinds
     out["transports"] = {kind: {"enabled": (out["transports"].get(kind) or {}).get("enabled")}
                          for kind in TRANSPORT_KINDS}
