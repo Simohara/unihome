@@ -1,17 +1,17 @@
-"""Clean-room credential import from an existing Home Assistant ``xiaomi_home`` storage folder.
+"""Independent storage discovery for an existing Home Assistant ``xiaomi_home`` installation.
 
 When UniHome is installed alongside (or replacing) an existing ``xiaomi_home`` integration in the
 same Home Assistant instance, this module detects the stored OAuth2 token bundle and mutual-TLS
-central-hub certificate under ``<config_dir>/.storage/xiaomi_home/`` so UniHome can take over
+central-hub certificate under ``<config_dir>/.storage/xiaomi_home/`` so UniHome can onboard
 without asking the user to scan a QR code or re-authenticate.
 
-Storage format facts verified on disk (read-only):
-* ``miot_config/<uid>_<region>.dict``: UTF-8 JSON followed by a raw 32-byte SHA-256 digest of
+On-disk storage format (read-only):
+* ``miot_config/<uid>_<region>.dict``: UTF-8 JSON followed by a trailing 32-byte SHA-256 digest of
   the JSON bytes, holding ``{"auth_info": {"access_token", "refresh_token", "device_id",
   "expires_ts", ...}}``.
 * ``cert/<uid>_<region>.cert`` and ``cert/<uid>_<region>.key``: PEM client certificate and key
   for the Xiaomi central hub (CN ``mips.<uid>.<sha1(virtual_did)>.2``).
-* ``cert/mihome_ca.cert``: Mijia Root CA verified by :data:`MIJIA_ROOT_DER_SHA256`.
+* ``cert/mihome_ca.cert``: Mijia Root CA verified via :func:`unihome.account_providers.mijia_root_from`.
 
 Secrets are never logged and are excluded from ``repr``.
 """
@@ -230,7 +230,7 @@ def discover_xiaomi_home_storage(
         if ca_raw:
             root = mijia_root_from(ca_raw)
             if root:
-                central_ca_pem = root.decode("ascii")
+                central_ca_pem = root.decode("ascii", "ignore")
 
         return ImportedXiaomiHome(
             region=region,

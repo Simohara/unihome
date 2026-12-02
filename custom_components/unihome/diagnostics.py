@@ -1,34 +1,63 @@
-"""Diagnostics download (entry and device) with secret redaction and router per-path stats.
+"""Home Assistant integration and device diagnostics with secret redaction.
 
-Redaction: every key in :data:`SECRET_KEYS`, and every key that looks secret
-(:data:`_SECRET_RE`) whose value is text, becomes ``**REDACTED**``. MAC
-addresses are dropped, IP addresses keep only their network part, and free text is scrubbed
-for token-like strings. The result is meant to be pasted into a public issue.
+Uses :func:`homeassistant.components.diagnostics.async_redact_data` for key-based
+redaction (with an offline fallback for stubbed test environments), masks IPv4/IPv6
+addresses to their network prefix, strips MAC addresses, and scrubs inline tokens
+from free text and recent log lines.
 """
 from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 
 from . import stack_adapter as sa
 from .redact import REDACTED, scrub
 
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.helpers.device_registry import DeviceEntry
+
+try:  # pragma: no cover - real HA
+    from homeassistant.components.diagnostics import (
+        async_redact_data as _ha_async_redact_data,
+    )
+except ImportError:  # offline stubs
+    _ha_async_redact_data = None
+
 SECRET_KEYS = frozenset({
     "token", "password", "bindkey", "bindkeys", "ble_bindkeys", "beaconkey", "key", "secret",
     "access_token", "refresh_token", "service_token", "servicetoken", "ssecurity",
     "passtoken", "cookie", "cookies", "cert", "certificate", "client_cert", "private_key",
     "ca", "ca_pem", "cert_pem", "key_pem", "psk", "mac", "user_id", "userid", "session", "api",
-    "stok", "oauth", "oauth_state",
+    "stok", "oauth", "oauth_state", "key_path", "ssh_key", "passphrase", "client_secret",
+    "authorization", "lan_password", "pincode", "passcode",
 })
+TO_REDACT: frozenset[str] = SECRET_KEYS
+
 _SECRET_RE = re.compile(
-    r"(?i)(token|secret|passw|bindkey|beaconkey|cookie|ssecurity|_pem$|private|(?:^|_)certs?\b)"
+    r"(?i)(token|secret|passw|passphrase|bindkey|beaconkey|cookie|ssecurity|_pem$|private|(?:^|_)certs?\b)"
 )
 _IP_KEYS = frozenset({"ip", "host", "localip", "local_ip"})
 _IP_LIST_KEYS = frozenset({"hosts", "ips"})
 _MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}\b")
+
+
+def async_redact_data(
+    data: Mapping[Any, Any],
+    to_redact: Iterable[Any] = TO_REDACT,
+) -> dict[Any, Any]:
+    """Redact ``to_redact`` keys via HA's diagnostics helper (or offline fallback)."""
+    if _ha_async_redact_data is not None:
+        return dict(_ha_async_redact_data(data, to_redact))
+    redact_set = {str(k).lower() for k in to_redact}
+    return {
+        k: (REDACTED if str(k).lower() in redact_set else v)
+        for k, v in data.items()
+    }
 
 
 def _mask_ip(v: str) -> str:
@@ -52,17 +81,20 @@ def _has_nonempty(v: Any) -> bool:
 
 
 def _secret_key(k: str, v: Any) -> bool:
-    if v in (None, "", {}, [], ()):
+    if not _has_nonempty(v):
         return False
     lk = k.lower()
     if lk in SECRET_KEYS:
+        return True
+    # Protect string account identifiers (e.g. sgcc.account) while keeping status["account"] summary dicts.
+    if lk == "account" and isinstance(v, str):
         return True
     # Redact secret-named text/bytes and non-empty collections (e.g. passwords/tokens dicts),
     # while keeping numeric/bool counters and flags (e.g. with_token: 3, central_cert: True).
     if isinstance(v, (str, bytes)):
         return bool(_SECRET_RE.search(lk))
     if isinstance(v, (dict, list, tuple)):
-        return bool(_SECRET_RE.search(lk)) and _has_nonempty(v)
+        return bool(_SECRET_RE.search(lk))
     return False
 
 
@@ -77,19 +109,27 @@ def _mask_dict_key(k: Any) -> Any:
 
 
 def redact(obj: Any) -> Any:
-    if isinstance(obj, dict):
-        out = {}
+    if isinstance(obj, Mapping):
+        out: dict[Any, Any] = {}
+        to_redact_bucket: dict[Any, Any] = {}
+        to_redact_keys: set[Any] = set()
         for k, v in obj.items():
             ks = str(k)
             out_k = _mask_dict_key(k)
             if _secret_key(ks, v):
-                out[out_k] = REDACTED
+                if ks.lower() in TO_REDACT:
+                    to_redact_bucket[out_k] = v
+                    to_redact_keys.add(out_k)
+                else:
+                    out[out_k] = REDACTED
             elif ks.lower() in _IP_KEYS and isinstance(v, str):
                 out[out_k] = _mask_ip(v)
             elif ks.lower() in _IP_LIST_KEYS and isinstance(v, (list, tuple)):
                 out[out_k] = [_mask_ip(x) if isinstance(x, str) else redact(x) for x in v]
             else:
                 out[out_k] = redact(v)
+        if to_redact_bucket:
+            out.update(async_redact_data(to_redact_bucket, to_redact_keys))
         return out
     if isinstance(obj, (list, tuple)):
         return [redact(v) for v in obj]
@@ -112,17 +152,51 @@ def _customizes(spec: Any, model: str) -> dict[str, Any] | None:
         return {"error": type(e).__name__}
 
 
+def _spec_patch_summary(rt: Any) -> dict[str, Any] | None:
+    hub = getattr(rt, "hub", None)
+    loader = getattr(hub, "specs", None) or getattr(hub, "spec_loader", None)
+    patches = getattr(loader, "patches", None)
+    if patches is None:
+        return None
+    fn = getattr(patches, "summary", None)
+    if callable(fn):
+        return dict(fn())
+    entries = getattr(patches, "patches", {}) or {}
+    return {
+        "entries": len(entries),
+        "aliases": sum(1 for v in entries.values() if isinstance(v, str)),
+        "errors": list(getattr(patches, "errors", ()) or ())[:20],
+    }
+
+
 def _device_row(rt: Any, did: str, *, detail: bool = False) -> dict[str, Any]:
+    from .runtime import sw_version
+
     info = rt.hub.device(did)
+    last_seen_map = getattr(rt, "last_seen", None) or {}
+    pins_map = getattr(rt, "pins", None) or {}
+    excluded_set = getattr(rt, "excluded", None) or ()
     row: dict[str, Any] = {
-        "did": did, "model": info.model, "name": info.name, "urn": info.urn,
-        "protocol": info.protocol, "online": info.online, "parent_did": info.parent_did,
-        "ip": info.ip, "mac": info.mac, "token": info.token, "extra": dict(info.extra or {}),
+        "did": did,
+        "model": info.model,
+        "name": info.name,
+        "urn": info.urn,
+        "protocol": info.protocol,
+        "online": info.online,
+        "parent_did": info.parent_did,
+        "ip": info.ip,
+        "mac": info.mac,
+        "token": info.token,
+        "sw_version": sw_version(info),
+        "extra": dict(info.extra or {}),
         "sources": sorted(sa.kind_str(s) for s in rt.hub.sources(did)),
         "has_spec": rt.hub.spec_for(did) is not None,
         # Reason a device's MIoT spec failed to resolve (for model-support diagnostics).
         "spec_error": (getattr(rt.hub, "spec_errors", None) or {}).get(did),
         "entities": rt.manager.by_device.get(did, 0),
+        "excluded": did in excluded_set,
+        "pinned": pins_map.get(did),
+        "last_seen": last_seen_map.get(did),
         "route": rt.route(did),
         "path_metrics": rt.path_metrics(did),
     }
@@ -131,13 +205,29 @@ def _device_row(rt: Any, did: str, *, detail: bool = False) -> dict[str, Any]:
         row["entity_list"] = [{("entity_key" if k == "key" else k): v for k, v in e.items()}
                               for e in rt.manager.entity_rows(did)]
         row["customizes"] = _customizes(rt.hub.spec_for(did), info.model)
+        explain_fn = getattr(rt, "explain", None)
+        if callable(explain_fn):
+            row["explain"] = explain_fn(did)
     return row
 
 
-async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+) -> dict[str, Any]:
+    """Return redacted diagnostics for a UniHome config entry."""
+    from .const import DOMAIN
+    from .runtime import integration_version
+
     rt = getattr(entry, "runtime_data", None)
     out: dict[str, Any] = {
-        "entry": {"data": dict(entry.data), "options": dict(entry.options)},
+        "integration": {"domain": DOMAIN, "version": integration_version()},
+        "entry": {
+            "entry_id": getattr(entry, "entry_id", None),
+            "title": getattr(entry, "title", None),
+            "data": dict(entry.data),
+            "options": dict(entry.options),
+        },
     }
     if rt is not None:
         out["status"] = rt.status()
@@ -148,12 +238,33 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Any) ->
                 out["stack"] = snap()
             except Exception as e:
                 out["stack"] = {"error": type(e).__name__}
+        out["routing"] = {
+            "pins": dict(getattr(rt, "pins", {}) or {}),
+            "pending_pins": dict(getattr(rt, "pending_pins", {}) or {}),
+            "excluded_count": len(getattr(rt, "excluded", ()) or ()),
+            "filters": dict(getattr(rt, "filters", {}) or {}),
+        }
+        patch_summary = _spec_patch_summary(rt)
+        if patch_summary is not None:
+            out["spec_patches"] = patch_summary
+        sgcc = getattr(rt, "sgcc", None)
+        if sgcc is not None:
+            out["sgcc"] = {
+                "last_sync_at": getattr(sgcc, "last_sync_at", 0.0),
+                "last_error": getattr(sgcc, "last_error", ""),
+                "cooldown_until": getattr(sgcc, "cooldown_until", 0.0),
+            }
         out["devices"] = [_device_row(rt, d) for d in rt.hub.devices]
         out["recent_logs"] = list(rt.logs.records)[-50:]
     return redact(out)
 
 
-async def async_get_device_diagnostics(hass: HomeAssistant, entry: Any, device: Any) -> dict[str, Any]:
+async def async_get_device_diagnostics(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device: DeviceEntry,
+) -> dict[str, Any]:
+    """Return redacted diagnostics for one UniHome device."""
     rt = getattr(entry, "runtime_data", None)
     if rt is None:
         return {}

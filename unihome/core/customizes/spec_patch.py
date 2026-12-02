@@ -210,6 +210,16 @@ class SpecPatches:
     def has(self, urn: str) -> bool:
         return bool(self.entries_for(urn))
 
+    def summary(self) -> dict[str, Any]:
+        """Return compact counts and validation errors for diagnostics."""
+        aliases = sum(1 for v in self.patches.values() if isinstance(v, str))
+        return {
+            "entries": len(self.patches),
+            "rules": len(self.patches) - aliases,
+            "aliases": aliases,
+            "errors": list(self.errors[:20]),
+        }
+
     def apply(self, doc: Mapping[str, Any]) -> dict[str, Any]:
         """A patched copy of one spec instance document (the input is not changed)."""
         if not isinstance(doc, Mapping):
@@ -410,6 +420,57 @@ def apply_transform(t: Mapping[str, Any] | None, value: Any) -> Any:
         return v
     except (TypeError, ValueError, ZeroDivisionError, OverflowError):
         return value
+
+
+def _modify_sort_key(key: str) -> tuple[int, int, str]:
+    m = _MODIFY_KEY.match(key)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), key)
+    return (0, 0, key)
+
+
+def normalize_document(
+    doc: Mapping[str, Any],
+    *,
+    source: str | None = None,
+) -> dict[str, Any]:
+    """Validate and return a canonically ordered copy of a spec patch document."""
+    errs = validate(doc)
+    if errs:
+        raise SpecPatchError("; ".join(errs[:5]))
+    patches_in = doc["patches"]
+    normalized_patches: dict[str, Any] = {}
+    for urn in sorted(patches_in):
+        entry = patches_in[urn]
+        if isinstance(entry, str):
+            normalized_patches[urn] = entry
+            continue
+        norm_entry: dict[str, Any] = {}
+        if "note" in entry:
+            norm_entry["note"] = entry["note"]
+        if entry.get("drop"):
+            norm_entry["drop"] = list(dict.fromkeys(entry["drop"]))
+        if entry.get("add"):
+            norm_entry["add"] = sorted(
+                (copy.deepcopy(dict(s)) for s in entry["add"]),
+                key=_iid_key,
+            )
+        if entry.get("modify"):
+            mod_in = entry["modify"]
+            norm_entry["modify"] = {
+                k: copy.deepcopy(dict(mod_in[k]))
+                for k in sorted(mod_in, key=_modify_sort_key)
+            }
+        normalized_patches[urn] = norm_entry
+    out: dict[str, Any] = {
+        "format": FORMAT_TAG,
+        "version": VERSION,
+    }
+    chosen_source = source if source is not None else doc.get("source")
+    if isinstance(chosen_source, str) and chosen_source.strip():
+        out["source"] = chosen_source.strip()
+    out["patches"] = normalized_patches
+    return out
 
 
 # ------------------------------------------------------------------ loading
