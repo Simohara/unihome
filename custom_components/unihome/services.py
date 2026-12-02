@@ -122,6 +122,7 @@ async def _set_property(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     rt = get_runtime(hass)
     did = _device(rt, call.data)
     siid, piid = _int(call.data, "siid"), _int(call.data, "piid")
+    await _authorize_device_call(hass, rt, call, did, mode="control", siid=siid, piid=piid)
     await rt.async_set(did, {(siid, piid): call.data.get("value")})
     return {"did": did, "siid": siid, "piid": piid, "code": 0}
 
@@ -130,6 +131,7 @@ async def _get_property(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     rt = get_runtime(hass)
     did = _device(rt, call.data)
     siid, piid = _int(call.data, "siid"), _int(call.data, "piid")
+    await _authorize_device_call(hass, rt, call, did, mode="read", siid=siid, piid=piid)
     try:
         pv = (await rt.hub.get_props([sa.prop_key(did, siid, piid)]))[0]
     except Exception as e:
@@ -145,6 +147,7 @@ async def _call_action(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]
     params = call.data.get("params") or []
     if not isinstance(params, (list, tuple)):
         raise HomeAssistantError("params must be a list")
+    await _authorize_device_call(hass, rt, call, did, mode="control", siid=siid, aiid=aiid)
     res = await rt.async_action(did, siid, aiid, tuple(params))
     return {"did": did, "siid": siid, "aiid": aiid, "result": _jsonable(res)}
 
@@ -155,6 +158,100 @@ async def _require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
         user = await hass.auth.async_get_user(user_id)
         if user is None or not user.is_admin:
             raise Unauthorized()
+
+
+def _matching_entity_ids(
+    hass: HomeAssistant,
+    rt: Any,
+    did: str,
+    *,
+    siid: int | None = None,
+    piid: int | None = None,
+    aiid: int | None = None,
+) -> list[str]:
+    mgr = getattr(rt, "manager", None)
+    if mgr is None:
+        return []
+    descs = list((getattr(mgr, "descs", None) or {}).get(did, ()) or ())
+    if not descs:
+        return []
+    if siid is not None and piid is not None:
+        matched = [
+            d for d in descs
+            if any(
+                (int(r.siid), int(r.piid)) == (siid, piid)
+                for r in (getattr(d, "props", None) or {}).values()
+            )
+        ]
+    elif siid is not None and aiid is not None:
+        matched = [
+            d for d in descs
+            if any(
+                (int(r.siid), int(r.aiid)) == (siid, aiid)
+                for r in (getattr(d, "actions", None) or {}).values()
+            )
+        ]
+    else:
+        media = [d for d in descs if sa.kind_str(getattr(d, "platform", "")) == "media_player"]
+        matched = media if media else [d for d in descs if bool(getattr(d, "primary", False))]
+
+    objects = getattr(mgr, "objects", None) or {}
+    reg = None
+    eids: list[str] = []
+    seen: set[str] = set()
+    for desc in matched:
+        uid = f"{did}_{desc.key}"
+        ent = objects.get(uid)
+        eid = getattr(ent, "entity_id", None) if ent is not None else None
+        if not eid:
+            if reg is None:
+                try:
+                    from homeassistant.helpers import entity_registry as er
+
+                    reg = er.async_get(hass)
+                except Exception:
+                    reg = False
+            if reg:
+                platform = sa.kind_str(getattr(desc, "platform", ""))
+                if (getattr(desc, "options", None) or {}).get("binary_text") and platform == "binary_sensor":
+                    platform = "sensor"
+                eid = reg.async_get_entity_id(platform, DOMAIN, uid)
+        if isinstance(eid, str) and eid and eid not in seen:
+            seen.add(eid)
+            eids.append(eid)
+    return eids
+
+
+async def _authorize_device_call(
+    hass: HomeAssistant,
+    rt: Any,
+    call: ServiceCall,
+    did: str,
+    *,
+    mode: str = "control",
+    siid: int | None = None,
+    piid: int | None = None,
+    aiid: int | None = None,
+) -> None:
+    """Enforce HA user entity permissions on device-targeted service calls."""
+    user_id = getattr(call.context, "user_id", None)
+    if user_id is None:
+        return
+    user = await hass.auth.async_get_user(user_id)
+    if user is None:
+        raise Unauthorized()
+    if user.is_admin:
+        return
+    perms = getattr(user, "permissions", None)
+    check_entity = getattr(perms, "check_entity", None)
+    if not callable(check_entity):
+        raise Unauthorized()
+    eids = _matching_entity_ids(hass, rt, did, siid=siid, piid=piid, aiid=aiid)
+    if not eids:
+        raise Unauthorized("admin required for raw device call")
+    perm = "read" if mode == "read" else "control"
+    if not any(bool(check_entity(eid, perm)) for eid in eids):
+        raise Unauthorized()
 
 
 def mask_secret(v: str) -> str:
@@ -325,6 +422,7 @@ async def _intelligent_speaker(hass: HomeAssistant, call: ServiceCall) -> dict[s
         raise HomeAssistantError("mode must be play, execute or wake_up")
     if mode != "wake_up" and (not text or len(text) > MAX_SPEAKER_TEXT):
         raise HomeAssistantError(f"text must be 1..{MAX_SPEAKER_TEXT} characters")
+    await _authorize_device_call(hass, rt, call, did, mode="control")
     await rt.hub.ensure_spec(did)
     siid, aiid, params = speaker_call(rt.hub.spec_for(did), text, mode, call.data.get("silent") is True)
     res = await rt.async_action(did, siid, aiid, tuple(params))

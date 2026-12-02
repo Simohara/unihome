@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 import aiohttp
 
 from unihome.cli import migrate_cmd
+from unihome.core.types import is_write_ok
 from unihome.daemon.config import ConfigError, default_path, load_config
 
 DEFAULT_URL = "http://127.0.0.1:8099"
@@ -140,8 +141,14 @@ async def run_client(args: argparse.Namespace) -> int:
                            "value": parse_value(args.value)}]}
         data = await _call(args, "POST", "/api/props", body=body)
         code = data["props"][0]["code"]
-        _print(args, data, "ok" if code == 0 else f"failed (MIoT code {code})")
-        return EXIT_OK if code == 0 else EXIT_API
+        if code == 0:
+            msg = "ok"
+        elif code == 1:
+            msg = "accepted (MIoT code 1)"
+        else:
+            msg = f"failed (MIoT code {code})"
+        _print(args, data, msg)
+        return EXIT_OK if is_write_ok(code) else EXIT_API
     elif args.cmd == "action":
         body = {"did": args.did, "siid": args.siid, "aiid": args.aiid,
                 "params": [parse_value(x) for x in args.params]}

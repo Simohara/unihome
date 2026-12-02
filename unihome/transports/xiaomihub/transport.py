@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import secrets
 import ssl
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +40,41 @@ from .hubhttp import HubHttp
 from .mqtt import AuthError, MqttClient, MqttError
 
 _LOG = logging.getLogger(__name__)
+WRITE_ACCEPTED = 1
+
+
+@dataclass(slots=True)
+class _PendingWrite:
+    fut: asyncio.Future
+    expected_value: Any
+    sent_at: float
+    step: float | None = None
+    tol: float | None = None
+
+
+def _values_match(
+    reported: Any,
+    expected: Any,
+    *,
+    step: float | None = None,
+    tol: float | None = None,
+) -> bool:
+    """Compare reported state against expected write value with strict bool vs int separation."""
+    if isinstance(reported, bool) or isinstance(expected, bool):
+        return type(reported) is type(expected) and reported == expected
+    if isinstance(reported, (int, float)) and isinstance(expected, (int, float)):
+        rep_f = float(reported)
+        exp_f = float(expected)
+        if not (math.isfinite(rep_f) and math.isfinite(exp_f)):
+            return False
+        if tol is not None:
+            return abs(rep_f - exp_f) <= max(0.0, float(tol))
+        if step is not None and step > 0:
+            return abs(rep_f - exp_f) <= (abs(float(step)) * 0.5 + 1e-6)
+        if isinstance(reported, int) and isinstance(expected, int):
+            return reported == expected
+        return math.isclose(rep_f, exp_f, rel_tol=1e-9, abs_tol=1e-9)
+    return type(reported) is type(expected) and reported == expected
 
 
 @dataclass(slots=True)
@@ -57,9 +93,16 @@ class _Node:
 class XiaomiHubTransport(Transport):
     kind = TransportKind.XIAOMIHUB
 
-    def __init__(self, bus: EventBus, config: XhubConfig | None = None) -> None:
+    def __init__(
+        self,
+        bus: EventBus,
+        config: XhubConfig | None = None,
+        *,
+        spec_lookup: Callable[[str, int, int], Any] | None = None,
+    ) -> None:
         super().__init__(bus)
         self.cfg = config or XhubConfig()
+        self._spec_lookup = spec_lookup
         self._topics = P.Topics(self.cfg.topic_prefix, self.cfg.discovery_prefix)
         self._nodes: dict[str, _Node] = {}
         self._did_by_nid: dict[str, str] = {}
@@ -78,7 +121,7 @@ class XiaomiHubTransport(Transport):
         self._stopping = False
         self._first_sweep = asyncio.Event()
         self._devices_handle: asyncio.TimerHandle | None = None
-        self._inflight: dict[tuple[str, int, int], tuple[float, list[asyncio.Future]]] = {}
+        self._inflight: dict[tuple[str, int, int], list[_PendingWrite]] = {}
         self._unsub: Any = None
         self._evidence: asyncio.Event | None = None
         self._probe_buf: list[tuple[str, bytes, bool]] | None = None
@@ -263,10 +306,10 @@ class XiaomiHubTransport(Transport):
         self._connected_at = None
         for node in self._nodes.values():
             self._set_online(node, False)
-        for _, futs in self._inflight.values():
-            for f in futs:
-                if not f.done():
-                    f.cancel()
+        for waiters in self._inflight.values():
+            for w in waiters:
+                if not w.fut.done():
+                    w.fut.cancel()
         self._inflight.clear()
         if self._state == "connected":
             self._state = "searching"
@@ -417,22 +460,34 @@ class XiaomiHubTransport(Transport):
         for siid, piid, val in upd.props:
             node.last[(siid, piid)] = (val, now)
             self.bus.publish(busmod.PROP, PropValue(PropKey(node.did, siid, piid), val, 0, now, self.kind))
-            self._resolve_inflight(nid, siid, piid, now)
+            self._resolve_inflight(nid, siid, piid, val, now)
         for siid, eiid in upd.events:
             self.bus.publish(busmod.EVENT, Event(node.did, siid, eiid, [], now, self.kind))
         self.health.last_ok = now
 
-    def _resolve_inflight(self, nid: str, siid: int, piid: int, now: float) -> None:
-        item = self._inflight.pop((nid, siid, piid), None)
-        if item is None:
+    def _resolve_inflight(self, nid: str, siid: int, piid: int, reported: Any, now: float) -> None:
+        ikey = (nid, siid, piid)
+        waiters = self._inflight.get(ikey)
+        if not waiters:
             return
-        t0, futs = item
-        rtt = (now - t0) * 1000
-        if rtt < 5000:
-            self._record_rtt(rtt, clock=None)
-        for f in futs:
-            if not f.done():
-                f.set_result(True)
+        remaining: list[_PendingWrite] = []
+        for w in waiters:
+            if w.fut.done():
+                continue
+            if now < w.sent_at:
+                remaining.append(w)
+                continue
+            if _values_match(reported, w.expected_value, step=w.step, tol=w.tol):
+                rtt = (now - w.sent_at) * 1000.0
+                if 0 <= rtt < 5000:
+                    self._record_rtt(rtt, clock=None)
+                w.fut.set_result(reported)
+            else:
+                remaining.append(w)
+        if remaining:
+            self._inflight[ikey] = remaining
+        else:
+            self._inflight.pop(ikey, None)
 
     def _set_online(self, node: _Node, online: bool) -> None:
         want = bool(online) and self._connected
@@ -508,38 +563,86 @@ class XiaomiHubTransport(Transport):
                 out.append(PropValue(k, hit[0], 0, hit[1], self.kind))
         return out
 
+    def _step_and_tol(self, did: str, siid: int, piid: int) -> tuple[float | None, float | None]:
+        if self._spec_lookup is None:
+            return None, None
+        spec = self._spec_lookup(did, siid, piid)
+        if spec is None:
+            return None, None
+        if isinstance(spec, (int, float)) and not isinstance(spec, bool):
+            return None, float(spec)
+        vr = getattr(spec, "value_range", None)
+        step = getattr(vr, "step", None) if vr is not None else getattr(spec, "step", None)
+        tol = getattr(spec, "tol", None)
+        return step, tol
+
+    def _remove_inflight(self, ikey: tuple[str, int, int], w: _PendingWrite) -> None:
+        waiters = self._inflight.get(ikey)
+        if not waiters:
+            return
+        kept = [item for item in waiters if item is not w and not item.fut.done()]
+        if kept:
+            self._inflight[ikey] = kept
+        else:
+            self._inflight.pop(ikey, None)
+
     async def set_props(self, values: Iterable[PropValue]) -> list[PropValue]:
         vals = list(values)
         client = self._require_connected()
         nodes = [self._node_for(v.key.did, need_mesh=True) for v in vals]
         out: list[PropValue] = []
-        waits: list[tuple[int, asyncio.Future]] = []
+        waits: list[tuple[int, tuple[str, int, int], _PendingWrite]] = []
         loop = asyncio.get_running_loop()
+        confirm = self.cfg.confirm_timeout_s > 0
         for v, node in zip(vals, nodes):
             k = v.key
+            real_did = self._real_did(node)
             try:
-                payload = P.build_set_command(nid=node.nid, did=self._real_did(node),
+                payload = P.build_set_command(nid=node.nid, did=real_did,
                                               siid=k.siid, piid=k.piid, value=v.value)
             except (ValueError, TypeError):
                 out.append(PropValue(k, v.value, P.ERR_INVALID, source=self.kind))
                 continue
+            if not confirm:
+                try:
+                    await client.publish(self._topics.set_topic(node.nid), payload)
+                except MqttError as exc:
+                    raise TransportError(str(exc)) from exc
+                out.append(PropValue(k, v.value, WRITE_ACCEPTED, source=self.kind))
+                continue
             fut: asyncio.Future = loop.create_future()
             ikey = (node.nid, k.siid, k.piid)
-            prev = self._inflight.get(ikey)
-            futs = [f for f in (prev[1] if prev else []) if not f.done()][-7:]
-            futs.append(fut)
-            self._inflight[ikey] = (time.monotonic(), futs)
+            step, tol = self._step_and_tol(real_did or k.did, k.siid, k.piid)
+            pw = _PendingWrite(
+                fut=fut,
+                expected_value=v.value,
+                sent_at=time.monotonic(),
+                step=step,
+                tol=tol,
+            )
+            prev = [w for w in self._inflight.get(ikey, ()) if not w.fut.done()][-7:]
+            prev.append(pw)
+            self._inflight[ikey] = prev
             try:
                 await client.publish(self._topics.set_topic(node.nid), payload)
             except MqttError as exc:
+                self._remove_inflight(ikey, pw)
+                if not fut.done():
+                    fut.cancel()
                 raise TransportError(str(exc)) from exc
-            out.append(PropValue(k, v.value, 0, source=self.kind))
-            waits.append((len(out) - 1, fut))
-        if self.cfg.confirm_timeout_s > 0 and waits:
-            done, _ = await asyncio.wait([f for _, f in waits], timeout=self.cfg.confirm_timeout_s)
-            for i, f in waits:
-                if f not in done or f.cancelled():
+            out.append(PropValue(k, v.value, WRITE_ACCEPTED, source=self.kind))
+            waits.append((len(out) - 1, ikey, pw))
+        if confirm and waits:
+            done, _ = await asyncio.wait([w.fut for _, _, w in waits], timeout=self.cfg.confirm_timeout_s)
+            for i, ikey, w in waits:
+                if w.fut in done and not w.fut.cancelled():
+                    out[i].code = 0
+                    out[i].value = w.fut.result()
+                else:
                     out[i].code = P.ERR_TIMEOUT
+                    self._remove_inflight(ikey, w)
+                    if not w.fut.done():
+                        w.fut.cancel()
         return out
 
     async def call_action(self, call: ActionCall) -> dict:

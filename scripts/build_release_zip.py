@@ -25,6 +25,13 @@ _SKIP_SUFFIXES = {".pyc", ".pyo"}
 _SKIP_NAMES = {".DS_Store"}
 _SKIP_CORE_NAMES = {".DS_Store", "README.md"}
 _FIXED_TIME = (2020, 1, 1, 0, 0, 0)  # same bytes for the same input
+_LEGAL_FILES: tuple[tuple[Path, str], ...] = (
+    (ROOT / "LICENSE", "LICENSE"),
+    (ROOT / "third_party" / "miot" / "LICENSE", "third_party/miot/LICENSE"),
+    (ROOT / "third_party" / "miot" / "NOTICE.md", "third_party/miot/NOTICE.md"),
+    (ROOT / "third_party" / "xg3" / "LICENSE.md", "third_party/xg3/LICENSE.md"),
+    (ROOT / "third_party" / "xg3" / "NOTICE.md", "third_party/xg3/NOTICE.md"),
+)
 
 
 def manifest_version() -> str:
@@ -57,15 +64,22 @@ def _collect(base: Path, prefix: str = "", *, skip_names: set[str] | None = None
     return out
 
 
+def _entries() -> list[tuple[Path, str]]:
+    entries = _collect(INTEGRATION) + _collect(CORE_PKG, "_lib/unihome", skip_names=_SKIP_CORE_NAMES)
+    for src, arcname in _LEGAL_FILES:
+        if not src.is_file():
+            raise FileNotFoundError(f"required legal file missing: {src}")
+        entries.append((src, arcname))
+    return entries
+
+
 def files() -> list[Path]:
-    return [p for p, _ in _collect(INTEGRATION)] + [
-        p for p, _ in _collect(CORE_PKG, "_lib/unihome", skip_names=_SKIP_CORE_NAMES)
-    ]
+    return [p for p, _ in _entries()]
 
 
 def build(tag: str, out: Path) -> Path:
     manifest = stamped_manifest(tag)
-    entries = _collect(INTEGRATION) + _collect(CORE_PKG, "_lib/unihome", skip_names=_SKIP_CORE_NAMES)
+    entries = _entries()
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p, name in entries:

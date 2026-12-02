@@ -30,6 +30,7 @@ from unihome.core.types import (
     PropKey,
     PropValue,
     TransportKind,
+    is_write_ok,
 )
 from unihome.net.jsonwire import dumps_compact
 
@@ -118,7 +119,9 @@ class MqttBridge:
         await self.mqtt.publish(self.status_topic, "online", qos=1, retain=True)
         self._last.clear()
         self._disc.clear()
-        await self.sync()
+        await self.sync(force_refresh=True)
+        if self._pending and (self._flusher is None or self._flusher.done()):
+            self._flusher = asyncio.get_running_loop().create_task(self._flush_states())
 
     async def stop(self) -> None:
         for u in self._unsubs:
@@ -186,7 +189,7 @@ class MqttBridge:
             out.append(spec)
         return out
 
-    async def sync(self) -> None:
+    async def sync(self, force_refresh: bool = False) -> None:
         async with self._sync_lock:
             try:
                 devices = await self.hub.list_devices()
@@ -209,7 +212,7 @@ class MqttBridge:
                 self._specs[did] = specs
                 self._index(did, specs)
                 await self._publish_device(did, dev, specs)
-                if new:
+                if new or force_refresh:
                     fresh.append(did)
             if self.cfg.initial_refresh and fresh:
                 task = asyncio.create_task(self._refresh(fresh))
@@ -432,9 +435,10 @@ class MqttBridge:
                                 self._last.pop(topic, None)
                             else:
                                 self._last[topic] = old
+                            self._pending.setdefault(topic, payload)
             if not ok:
-                # disconnected: this chunk is dropped like a failed single publish; later
-                # queued values stay and go out with the next push after reconnect
+                # disconnected: unsent topics are restored into _pending unless a newer
+                # value arrived while in flight; they go out on the next flush/reconnect
                 return
             self.metrics.inc("unihome_state_publishes_total", by=len(items))
             await asyncio.sleep(0)
@@ -472,7 +476,7 @@ class MqttBridge:
             _LOG.info("Home Assistant came online; republishing discovery")
             self._last.clear()
             self._disc.clear()
-            self._spawn(self.sync())
+            self._spawn(self.sync(force_refresh=True))
 
     _MAX_QUEUED = 32   # per device; older commands are dropped beyond this
 
@@ -541,8 +545,11 @@ class MqttBridge:
         res = await self.hub.set_props([PropValue(key, value)])
         if not res:
             raise RuntimeError("no result from hub")
-        if res[0].code != 0:
+        if not is_write_ok(res[0].code):
             raise RuntimeError(f"set failed, MIoT code {res[0].code}")
+        if res[0].code != 0:
+            # code == 1 (WRITE_ACCEPTED): queued asynchronously; let device push confirm
+            return
         # echo immediately; a later push from the device overwrites it
         base = self._t(did, spec.object_id)
         if route.role == "main":

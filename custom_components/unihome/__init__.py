@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,7 +15,16 @@ from ._bootstrap import ensure_core_importable
 ensure_core_importable()
 
 from . import stack_adapter as sa  # noqa: E402
-from .const import CONF_CENTRAL_CLIENT_ID, CONF_MODE, DOMAIN, LIVE_KEYS, MODE_LOCAL, PLATFORMS, merged_options  # noqa: E402
+from .const import (  # noqa: E402
+    CONF_CENTRAL_CLIENT_ID,
+    CONF_MODE,
+    DOMAIN,
+    LIVE_KEYS,
+    MODE_CLOUD,
+    MODE_LOCAL,
+    PLATFORMS,
+    merged_options,
+)
 from .runtime import UniHomeRuntime  # noqa: E402
 
 _LOG = logging.getLogger(__name__)
@@ -108,10 +118,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not getattr(account, "client_id", True):
         account.client_id = str(entry.options.get(CONF_CENTRAL_CLIENT_ID) or "")
     allow_import = options[CONF_MODE] != MODE_LOCAL
+    transports_opt = options.get("transports") or {}
+    cloud_enabled = (
+        options[CONF_MODE] == MODE_CLOUD
+        or any(
+            isinstance(transports_opt.get(k), Mapping) and transports_opt[k].get("enabled") is True
+            for k in ("cloud_http", "cloud_mqtt")
+        )
+    )
+    load_kw: dict[str, Any] = {}
     if _accepts_kw(account.async_load, "auto_import"):
-        await account.async_load(auto_import=allow_import)
-    else:
-        await account.async_load()
+        load_kw["auto_import"] = allow_import
+    if _accepts_kw(account.async_load, "allow_session"):
+        load_kw["allow_session"] = cloud_enabled
+    await account.async_load(**load_kw)
     # If auto-import brought the central hub's client_id (matching the imported cert CN), keep it
     acc_cid = str(getattr(account, "client_id", "") or "")
     if acc_cid and acc_cid != str(entry.options.get(CONF_CENTRAL_CLIENT_ID) or ""):
@@ -127,7 +147,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         providers = sa.make_providers(account=account, options=options, spec_loader=spec_loader,
                                       config_dir=getattr(getattr(hass, "config", None), "config_dir", None),
-                                      probe=data.get(INJECT_PROBE), hass=hass)
+                                      probe=data.get(INJECT_PROBE), hass=hass, entry=entry)
         stack = await sa.build(factory, options, bus, providers, data.get(INJECT_STACK_PARTS))
     except sa.StackUnavailable as e:
         raise ConfigEntryNotReady(str(e)) from e
@@ -183,15 +203,16 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not ok:
+        return False
     rt: UniHomeRuntime | None = getattr(entry, "runtime_data", None)
     if rt is not None:
         await rt.async_stop()
         entry.runtime_data = None
-    if ok:
-        from .panel import async_unregister_panel
+    from .panel import async_unregister_panel
 
-        async_unregister_panel(hass)
-    return ok
+    async_unregister_panel(hass)
+    return True
 
 
 async def async_remove_config_entry_device(
@@ -200,6 +221,10 @@ async def async_remove_config_entry_device(
     """Allow removing stale UniHome devices that are no longer active."""
     rt: UniHomeRuntime | None = getattr(entry, "runtime_data", None)
     if rt is None:
+        state = getattr(entry, "state", None)
+        state_val = getattr(state, "value", state)
+        if str(state_val or "").lower() in ("setup_in_progress", "setup_retry"):
+            return False
         return True
     active_esphome: set[str] = set()
     for nid in rt.esphome.node_ids():
@@ -208,7 +233,10 @@ async def async_remove_config_entry_device(
         mac = str(snap.get("mac") or "").strip().upper()
         if mac:
             active_esphome.add(mac)
-    active_dids = set(getattr(rt.stack, "devices", {}) or ())
+    active_dids: set[str] = set(getattr(rt.stack, "devices", None) or ())
+    hub = getattr(rt, "hub", None) or getattr(rt.stack, "hub", None)
+    if hub is not None:
+        active_dids.update(getattr(hub, "devices", None) or ())
     for item in getattr(device_entry, "identifiers", ()) or ():
         if not isinstance(item, (tuple, list)) or len(item) < 2:
             continue

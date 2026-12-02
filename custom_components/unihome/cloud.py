@@ -317,6 +317,7 @@ class CloudAccountManager:
         self._manual_bindkeys = manual_bindkeys or (lambda: {})
         self.data: dict[str, Any] = {}
         self.api: Any = None
+        self._allow_session: bool = True
         self._logins: dict[str, tuple[Any, str]] = {}    # flow id -> (manager, region)
         self._done: dict[str, dict[str, Any]] = {}
         # set by the runtime: called once per failure streak when the session is rejected
@@ -327,8 +328,14 @@ class CloudAccountManager:
 
     # ---------------------------------------------------------------- persistence
 
-    async def async_load(self, *, auto_import: bool = True) -> None:
+    async def async_load(self, *, auto_import: bool = True, allow_session: bool = True) -> None:
+        self._allow_session = bool(allow_session)
         self.data = dict(await self._snap_store.async_load() or {})
+        if not allow_session:
+            self.api = None
+            if self.data and self.hass is not None:
+                await self._dedupe_active_xiaomi_home_identity()
+            return
         tok = await self.token_store.load()
         if self.data and self.api is None and self._restore is not None and tok:
             try:
@@ -342,6 +349,8 @@ class CloudAccountManager:
 
     async def _dedupe_active_xiaomi_home_identity(self) -> None:
         """Rotate client_id & cert if they collide with an active ``xiaomi_home`` integration."""
+        if not self._allow_session:
+            return
         active_ids = _active_xiaomi_home_client_ids(self.hass)
         if not active_ids:
             return
@@ -583,6 +592,8 @@ class CloudAccountManager:
 
     def start_cert_renewal(self) -> None:
         """Renew the central cert < 3 days before expiry, or when the hub refuses it."""
+        if not self._allow_session:
+            return
         from unihome.transports.central_mips.renew import CertRenewer
 
         if self._renewer is None:
@@ -741,6 +752,7 @@ class CloudAccountManager:
             _LOG.warning("cloud account sync failed: %s", type(exc).__name__)
             return {"flow_id": flow_id, "method": method, "state": "error",
                     "error": f"account sync failed: {type(exc).__name__}"}
+        self._allow_session = True
         self.data = snapshot_to_dict(snap)
         old, self.api = self.api, api
         await self._snap_store.async_save(self.data)
@@ -806,6 +818,7 @@ class CloudAccountManager:
         merged = snapshot_to_dict(snap)
         if isinstance(merged.get("central"), dict) and not merged["central"].get("ca_pem") and old_central.get("ca_pem"):
             merged["central"]["ca_pem"] = old_central["ca_pem"]
+        self._allow_session = True
         self.data = merged
         old, self.api = self.api, api
         await self._snap_store.async_save(self.data)

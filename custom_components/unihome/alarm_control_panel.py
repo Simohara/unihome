@@ -1,13 +1,32 @@
 """Alarm control panel: gateway arming mode (disarmed / home / away / night)."""
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any
 
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
     AlarmControlPanelEntityFeature,
-    AlarmControlPanelState,
 )
+
+try:
+    from homeassistant.components.alarm_control_panel import AlarmControlPanelState
+
+    _HAS_ALARM_CONTROL_PANEL_STATE = True
+except ImportError:
+    _HAS_ALARM_CONTROL_PANEL_STATE = False
+
+    class AlarmControlPanelState(StrEnum):  # type: ignore[no-redef]
+        DISARMED = "disarmed"
+        ARMED_HOME = "armed_home"
+        ARMED_AWAY = "armed_away"
+        ARMED_NIGHT = "armed_night"
+        TRIGGERED = "triggered"
+        ARMING = "arming"
+        DISARMING = "disarming"
+        PENDING = "pending"
+        ARMED_VACATION = "armed_vacation"
+        ARMED_CUSTOM_BYPASS = "armed_custom_bypass"
 
 from .entity import UniHomeEntity, async_setup_platform_entities
 
@@ -35,6 +54,13 @@ class UniHomeAlarm(UniHomeEntity, AlarmControlPanelEntity):
         v = self.pv("mode")
         st = self._states.get(v)
         return AlarmControlPanelState(st) if st else None
+
+    if not _HAS_ALARM_CONTROL_PANEL_STATE or not hasattr(AlarmControlPanelEntity, "alarm_state"):
+
+        @property
+        def state(self) -> str | None:
+            st = self.alarm_state
+            return st.value if st is not None else None
 
     async def _arm(self, state: str, extra: dict[str, Any] | None = None) -> None:
         for v, st in self._states.items():

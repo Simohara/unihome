@@ -23,7 +23,7 @@ import tempfile
 import time
 
 from unihome.core.bus import EventBus
-from unihome.core.types import PropKey, PropValue
+from unihome.core.types import PropKey, PropValue, is_write_ok
 from unihome.transports.xiaomihub import XhubConfig
 from unihome.transports.xiaomihub.link import LinkConfig, LinkedXiaomiHubTransport
 
@@ -45,7 +45,7 @@ async def _measure(t: LinkedXiaomiHubTransport, n: int, did: str) -> list[float]
         t0 = time.perf_counter()
         [r] = await t.set_props([PropValue(PropKey(did, 2, 1), bool(i % 2))])
         dt = (time.perf_counter() - t0) * 1000
-        if r.code != 0:
+        if not is_write_ok(r.code):
             raise RuntimeError(f"set failed code={r.code}")
         if i >= 20:  # warm-up
             out.append(dt)

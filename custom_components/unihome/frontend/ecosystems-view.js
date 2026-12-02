@@ -59,7 +59,18 @@ const L = {
     haier_ok: "探测成功",
     no_appliances: "暂无已接入大家电（支持 Home Connect / SmartThings / Haier）。",
     cameras_title: "安防摄像（绿米 G2H / HomeKit / ONVIF）",
-    no_cameras: "暂无已接入摄像头（支持 Aqara / HomeKit / ONVIF）。",
+    no_cameras: "暂无已接入摄像头（支持 Aqara / HomeKit / ONVIF / Generic / Frigate / Reolink）。",
+    cam_open: "打开原生播放器",
+    cam_streams: "视频流 / 镜头",
+    cam_subdevices: "关联网关子设备",
+    media_play: "播放",
+    media_pause: "暂停",
+    hk_guide_title: "HomeKit / Aqara G2H · G2H Pro + go2rtc 接入指南",
+    hk_guide_steps: [
+      "点击上方「打开原生播放器」直接唤起 HA 原生相机详情，页面空闲时零后台拉流。",
+      "Aqara G2H / G2H Pro 无原生 RTSP/ONVIF 入口：请在 HA「设置 → 设备与服务」使用 HomeKit Device 配对，再在 go2rtc (>= 1.9.15) 中使用 hass:<entry_title> 作为源并输出 RTSP 给 Generic Camera（需开启 HA stream）。",
+      "若仍需保留苹果家庭 HKSV 录像与通知，可先独立验证 go2rtc HomeKit 透明代理（transparent proxy），再将代理桥接回苹果家庭与原有网关子设备。",
+    ],
     protos: {
       thread: { name: "Thread / OTBR", desc: "OpenThread 边界路由器与 Mesh 凭证协同（复用 HA Thread/OTBR 集成）。" },
       zigbee: { name: "Zigbee (ZHA / Z2M / deCONZ)", desc: "统一纳管 ZHA 协调器、Zigbee2MQTT 与 deCONZ 子设备。" },
@@ -151,7 +162,18 @@ const L = {
     haier_ok: "Reachable",
     no_appliances: "No appliances found yet (supports Home Connect / SmartThings / Haier).",
     cameras_title: "Cameras (Aqara G2H / HomeKit / ONVIF)",
-    no_cameras: "No cameras found yet (supports Aqara / HomeKit / ONVIF).",
+    no_cameras: "No cameras found yet (supports Aqara / HomeKit / ONVIF / Generic / Frigate / Reolink).",
+    cam_open: "Open Native Player",
+    cam_streams: "Streams / Lenses",
+    cam_subdevices: "Gateway Sub-devices",
+    media_play: "Play",
+    media_pause: "Pause",
+    hk_guide_title: "HomeKit / Aqara G2H & G2H Pro + go2rtc Guide",
+    hk_guide_steps: [
+      "Click 'Open Native Player' on any camera or lens to open HA's native more-info player with zero background stream until clicked.",
+      "Aqara G2H / G2H Pro have no native RTSP/ONVIF endpoint: pair via HA HomeKit Device, import into go2rtc (>= 1.9.15) with hass:<entry_title>, and point HA Generic Camera at the go2rtc RTSP output (with HA stream enabled).",
+      "To keep Apple Home HKSV recording & notifications alongside HA, test a go2rtc HomeKit transparent proxy and bridge the proxy back to Apple Home.",
+    ],
     protos: {
       thread: { name: "Thread / OTBR", desc: "OpenThread Border Router state and Mesh integration via HA Thread/OTBR." },
       zigbee: { name: "Zigbee (ZHA / Z2M / deCONZ)", desc: "Unified view & on-demand check for ZHA, Zigbee2MQTT, and deCONZ." },
@@ -213,12 +235,27 @@ function fmtUptime(sec) {
   return `${Math.round(s)}s`;
 }
 
+function renderEntityControl(e, s, esc, icon) {
+  if (!e || !e.entity_id) return "";
+  if (e.domain === "light" || e.domain === "switch") {
+    const isOn = e.state === "on";
+    return `<button type="button" class="btn sm ${isOn ? "pri" : ""}" data-a="lazy" data-mod="ecosystems" data-fn="ent_toggle" data-domain="${esc(e.domain)}" data-eid="${esc(e.entity_id)}" data-on="${isOn ? "1" : "0"}">${icon(isOn ? "toggle-switch" : "toggle-switch-off-outline", 14)}${esc(isOn ? s.turn_off : s.turn_on)}</button>`;
+  }
+  if (e.domain === "media_player") {
+    const isPlaying = e.state === "playing";
+    const svc = isPlaying ? "media_pause" : "media_play";
+    return `<button type="button" class="btn sm ${isPlaying ? "pri" : ""}" data-a="lazy" data-mod="ecosystems" data-fn="ent_media" data-eid="${esc(e.entity_id)}" data-svc="${esc(svc)}">${icon(isPlaying ? "pause" : "play", 14)}${esc(isPlaying ? s.media_pause : s.media_play)}</button>`;
+  }
+  return "";
+}
+
 function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
   if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(emptyMsg)}</p>`;
   return `<div class="grid gd">${items.map((d) => {
-    const ents = (d.entities || []).slice(0, 6).map((e) =>
-      `<div class="kv"><span>${esc(e.name || "–")}</span><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`
-    ).join("");
+    const ents = (d.entities || []).slice(0, 6).map((e) => {
+      const ctl = renderEntityControl(e, s, esc, icon);
+      return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
+    }).join("");
     const meta = [
       d.manufacturer ? esc(d.manufacturer) : "",
       d.model ? `<code>${esc(d.model)}</code>` : "",
@@ -228,6 +265,44 @@ function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
       <h2>${icon(iconName, 20)}<span>${esc(d.name || "–")}</span><span class="sp"></span><span class="pill pri">${esc(d.brand || d.domain || "–")}</span></h2>
       ${meta ? `<div class="meta-line">${meta}</div>` : ""}
       ${ents ? `<div class="kv-rows">${ents}</div>` : ""}
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function renderCameraCards(items, s, { esc, icon }) {
+  if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(s.no_cameras)}</p>`;
+  return `<div class="grid gd">${items.map((d) => {
+    const streams = Array.isArray(d.streams) && d.streams.length
+      ? d.streams
+      : (d.entity_id ? [{ entity_id: d.entity_id, name: d.name || d.entity_id, state: d.state ?? "–", domain: "camera" }] : (d.entities || []).filter((e) => e && e.domain === "camera"));
+    const primaryEid = d.entity_id || (streams[0] && streams[0].entity_id) || "";
+    const streamRows = streams.map((st) => `
+      <div class="kv">
+        <span>${esc(st.name || st.entity_id || "–")} ${st.entity_id ? `<code>${esc(st.entity_id)}</code>` : ""}</span>
+        <span class="acts" style="justify-content:flex-end;gap:6px">
+          <span class="num muted">${esc(st.state ?? "–")}</span>
+          ${st.entity_id ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="open_entity" data-eid="${esc(st.entity_id)}">${icon("play", 14)}${esc(s.cam_open)}</button>` : ""}
+        </span>
+      </div>`).join("");
+    const otherEnts = (d.entities || []).filter((e) => e && e.domain !== "camera").slice(0, 4).map((e) => {
+      const ctl = renderEntityControl(e, s, esc, icon);
+      return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
+    }).join("");
+    const subs = Array.isArray(d.subdevices) ? d.subdevices : [];
+    const subCard = subs.length ? `<details class="sub-card" style="margin:6px 0 0"><summary><span>${esc(s.cam_subdevices)} (${subs.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div class="kv-rows">${subs.map((c) => `<div class="kv"><span>${esc(c.name || c.id || "–")}${c.model ? ` <code>${esc(c.model)}</code>` : ""}</span><span class="num muted">${esc(c.entity_count ?? 0)} ${esc(s.entities)}</span></div>`).join("")}</div></div></details>` : "";
+    const meta = [
+      d.manufacturer ? esc(d.manufacturer) : "",
+      d.model ? `<code>${esc(d.model)}</code>` : "",
+      d.domain ? `<code>${esc(d.domain)}</code>` : "",
+      d.entity_count ? `<span class="num">${esc(d.entity_count)} ${esc(s.entities)}</span>` : "",
+    ].filter(Boolean).join(" · ");
+    return `<article class="card">
+      <h2>${icon("camera-outline", 20)}<span>${esc(d.name || "–")}</span><span class="sp"></span><span class="pill pri">${esc(d.brand || d.domain || "–")}</span></h2>
+      ${meta ? `<div class="meta-line">${meta}</div>` : ""}
+      ${streamRows ? `<div class="kv-rows">${streamRows}</div>` : ""}
+      ${otherEnts ? `<div class="kv-rows">${otherEnts}</div>` : ""}
+      ${subCard}
+      ${primaryEid ? `<div class="card-foot"><button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="open_entity" data-eid="${esc(primaryEid)}">${icon("camera-outline", 14)}${esc(s.cam_open)}</button></div>` : ""}
     </article>`;
   }).join("")}</div>`;
 }
@@ -476,10 +551,16 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
   </fieldset>
 </article>` : "";
 
+  const hkGuide = `<details class="sub-card" style="margin-top:12px">
+    <summary>${icon("information-outline", 16)}<span>${esc(s.hk_guide_title)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary>
+    <div class="sub-card-body"><ul style="margin:0;padding-inline-start:18px;font-size:12.5px;display:grid;gap:6px">${(s.hk_guide_steps || []).map((step) => `<li>${esc(step)}</li>`).join("")}</ul></div>
+  </details>`;
+
   const camCard = show("cameras") ? `
 <article class="card mt">
   <h2>${icon("camera-outline", 20)}<span>${esc(s.cameras_title)}</span><span class="sp"></span><span class="pill pri num">${(data.cameras || []).length}</span></h2>
-  ${renderHaCards(data.cameras || [], s.no_cameras, "camera-outline", s, { esc, icon })}
+  ${renderCameraCards(data.cameras || [], s, { esc, icon })}
+  ${hkGuide}
 </article>${!Object.keys(protos).length && (data.ble || []).length ? `
 <article class="card mt">
   <h2>${icon("bluetooth", 20)}<span>${esc(s.ble_title)}</span><span class="sp"></span><span class="pill pri num">${data.ble.length}</span></h2>
@@ -539,12 +620,48 @@ function collectProtoConfig(pid, panel) {
   }
 }
 
+function _updateEntityState(s, eid, nextState) {
+  for (const list of [s.eco && s.eco.appliances, s.eco && s.eco.ble, s.eco && s.eco.cameras]) {
+    for (const item of list || []) {
+      for (const ent of item.entities || []) {
+        if (ent && ent.entity_id === eid) ent.state = nextState;
+      }
+    }
+  }
+}
+
 export async function handleAction({ fn, el, ds, panel, WS }) {
   const s = panel._s;
   const d = (s.lazyDraft && s.lazyDraft.ecosystems) || {};
   if (fn === "eco_tab") {
     s.ecoTab = (ds && ds.tab) || "";
     return panel._render();
+  }
+  if (fn === "open_entity") {
+    const entityId = (ds && ds.eid) || (el && el.dataset && el.dataset.eid) || "";
+    if (!entityId) return;
+    panel.dispatchEvent(new CustomEvent("hass-more-info", {
+      bubbles: true,
+      composed: true,
+      detail: { entityId },
+    }));
+    return;
+  }
+  if (fn === "ent_toggle" || fn === "ent_media") {
+    const eid = (ds && ds.eid) || (el && el.dataset && el.dataset.eid) || "";
+    if (!eid || !panel._hass || typeof panel._hass.callService !== "function") return;
+    if (fn === "ent_toggle") {
+      const dom = (ds && ds.domain) || (el && el.dataset && el.dataset.domain) || (eid.includes(".") ? eid.split(".", 1)[0] : "");
+      if (!dom) return;
+      const isOn = ((ds && ds.on) || (el && el.dataset && el.dataset.on)) === "1";
+      await panel._hass.callService(dom, isOn ? "turn_off" : "turn_on", { entity_id: eid });
+      _updateEntityState(s, eid, isOn ? "off" : "on");
+    } else {
+      const svc = (ds && ds.svc) || (el && el.dataset && el.dataset.svc) || "media_play_pause";
+      await panel._hass.callService("media_player", svc, { entity_id: eid });
+      _updateEntityState(s, eid, svc === "media_pause" ? "paused" : "playing");
+    }
+    return panel._render && panel._render();
   }
   if (fn === "proto_toggle" || fn === "proto_save" || fn === "proto_probe") {
     const pid = (ds && ds.proto) || (el && el.dataset && el.dataset.proto) || "";

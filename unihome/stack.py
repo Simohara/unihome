@@ -478,11 +478,11 @@ class Stack:
         else:
             instances = [base]
         factory = self.parts.factories.get(kind, default_factory)
-        providers = self._central_providers(base) if kind is TransportKind.CENTRAL_MIPS else self.providers
         built: list[Any] = []
         errors: list[str] = []
         unavailable: FactoryUnavailable | None = None
         for topts in instances:
+            providers = self._central_providers(topts) if kind is TransportKind.CENTRAL_MIPS else self.providers
             prio = topts.pop("priority", None) if kind is TransportKind.GATEWAY_ROOT else None
             ctx = BuildContext(kind, self.bus, topts, providers, devices)
             try:
@@ -521,11 +521,19 @@ class Stack:
         user_persist = self.providers.persist
 
         def persist(key: str, value: Any) -> Any:
-            central["pins"] = dict(value)
-            return user_persist(key, value) if user_persist is not None else None
+            if isinstance(value, Mapping):
+                if central.get("pins") is not value:
+                    pins.clear()
+                    pins.update(value)
+                central["pins"] = pins
+            return user_persist(key, dict(pins)) if user_persist is not None else None
 
-        cert = PinningCertProvider(self.providers.cert, hubs=topts.get("hubs") or (
-            [{"host": topts["host"], "port": topts.get("port")}] if topts.get("host") else []),
+        hubs = topts.get("hubs") or (
+            [{"name": topts.get("name"), "host": topts["host"], "port": topts.get("port")}]
+            if topts.get("host")
+            else []
+        )
+        cert = PinningCertProvider(self.providers.cert, hubs=hubs,
             ca_pem=ca, pins=pins, persist=persist, fetch=self.providers.tls_fetch,
             root_paths=central.get("root_ca_paths") or getattr(self.providers, "root_ca_paths", ()) or ())
         return dataclasses.replace(self.providers, cert=cert)

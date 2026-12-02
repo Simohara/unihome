@@ -140,6 +140,16 @@ class CentralMipsTransport(Transport):
         self._consec_fails: int = 0
         self.idle_hub: bool = False
         self.endpoint: tuple[str, int] | None = None
+        if self._host:
+            self.health.instance_id = f"{self._host}:{self._port or 18883}"
+        elif cfg.ssh and cfg.ssh.get("host"):
+            self.health.instance_id = f"ssh:{cfg.ssh['host']}"
+        elif cfg.group_id:
+            self.health.instance_id = str(cfg.group_id)
+        elif self.client_id:
+            self.health.instance_id = self.client_id
+        else:
+            self.health.instance_id = f"central_mips:{id(self):x}"
 
     @property
     def state(self) -> str:
@@ -466,6 +476,7 @@ class CentralMipsTransport(Transport):
         self._lost = asyncio.Event()
         self._subscribed.clear()
         self.endpoint = (host, port)
+        self.health.instance_id = f"{host}:{port}"
         try:
             await client.subscribe([(f, P.QOS) for f in P.base_filters(self.client_id, local_bus=self._local_bus)])
             self._initial_setup = True
@@ -523,7 +534,7 @@ class CentralMipsTransport(Transport):
             offline = {}
             for did, dev in self._devices.items():
                 if dev.online is not False:
-                    self.bus.publish(B.AVAILABILITY, (did, False, self.kind))
+                    self.bus.publish(B.AVAILABILITY, B.AvailEvent(did, False, self.kind, origin=self))
                 # Remember the device as offline (copy: the original was shared
                 # on the bus) so the next list_devices() re-announces it online.
                 offline[did] = replace(dev, online=False)
@@ -548,6 +559,7 @@ class CentralMipsTransport(Transport):
         rid = self._req_id
         self._req_id = (self._req_id + 1) % P.U32_MAX
         t0 = time.monotonic()
+        sent = False
         try:
             async with self._inflight:
                 fut = asyncio.get_running_loop().create_future()
@@ -558,16 +570,21 @@ class CentralMipsTransport(Transport):
                         P.encode_request(rid, self.client_id, payload),
                         qos=P.QOS,
                     )
+                    sent = True
                     result = await asyncio.wait_for(fut, timeout or self.request_timeout)
                 finally:
                     self._pending.pop(rid, None)
         except TimeoutError as exc:
             if count_error:
                 self._note_error(f"{method} timeout")
+            if sent:
+                raise AmbiguousTransportError(f"{method} timed out") from exc
             raise TransportError(f"{method} timed out") from exc
         except MqttError as exc:
             if count_error:
                 self._note_error(str(exc))
+            if sent or "ack timeout" in str(exc).lower() or isinstance(exc.__cause__, TimeoutError):
+                raise AmbiguousTransportError(str(exc)) from exc
             raise TransportError(str(exc)) from exc
         # Only seed RTT when ping hasn't populated it yet; ongoing link RTT comes from MQTT PING.
         self._record_rtt((time.monotonic() - t0) * 1000.0, alpha=1.0, preserve_existing=True)
@@ -639,10 +656,10 @@ class CentralMipsTransport(Transport):
         for d in devs:
             prev = old.get(d.did)
             if d.online is not None and (prev is None or prev.online != d.online):
-                self.bus.publish(B.AVAILABILITY, (d.did, d.online, self.kind))
+                self.bus.publish(B.AVAILABILITY, B.AvailEvent(d.did, d.online, self.kind, origin=self))
         for did in old.keys() - self._devices.keys():
-            self.bus.publish(B.AVAILABILITY, (did, False, self.kind))
-        self.bus.publish(B.DEVICES, (self.kind, list(devs)))
+            self.bus.publish(B.AVAILABILITY, B.AvailEvent(did, False, self.kind, origin=self))
+        self.bus.publish(B.DEVICES, B.DevicesEvent(self.kind, list(devs), origin=self))
 
     async def _sync_subscriptions(self) -> None:
         client = self._mqtt

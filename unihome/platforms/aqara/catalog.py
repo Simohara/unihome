@@ -31,7 +31,7 @@ HUBS: tuple[DeviceModel, ...] = (
         family="G3", protocol="zigbee", transports=("rooted", "cloud"),
         converter="lumi_zigbee", aliases=("lumi.camera.gwpagl01",),
         notes="gwpagl01 is the global variant. Rootable; internal mosquitto.",
-        extra={"root": "telnet", "mqtt": True},
+        extra={"root": "telnet", "mqtt": True, "camera": True, "homekit": True},
     ),
     DeviceModel(
         model="lumi.gateway.acn01", name="Aqara Hub M1S", vendor=VENDOR, role="hub",
@@ -54,8 +54,16 @@ HUBS: tuple[DeviceModel, ...] = (
     DeviceModel(
         model="lumi.camera.gwag03", name="Aqara Camera Hub G2H", vendor=VENDOR, role="hub",
         family="G2H", protocol="zigbee", transports=("cloud",),
-        converter="lumi_zigbee", aliases=("lumi.camera.gwagl01", "lumi.camera.agl001"),
-        notes="Model ids unconfirmed (G2H / G2H Pro). Root unknown.",
+        converter="lumi_zigbee", aliases=("lumi.camera.gwagl01",),
+        notes="HomeKit / HKSV camera hub with Zigbee 3.0; no native RTSP/ONVIF; pair via HomeKit Device + go2rtc >= 1.9.15.",
+        extra={"camera": True, "homekit": True, "hksv": True, "go2rtc_min": "1.9.15"},
+    ),
+    DeviceModel(
+        model="lumi.camera.agl001", name="Aqara Camera Hub G2H Pro", vendor=VENDOR, role="hub",
+        family="G2H", protocol="zigbee", transports=("cloud",),
+        converter="lumi_zigbee", aliases=("lumi.camera.gwpagl02",),
+        notes="HomeKit / HKSV camera hub with Zigbee 3.0 & microSD/Samba NAS recording; no native RTSP/ONVIF; pair via HomeKit Device + go2rtc >= 1.9.15.",
+        extra={"camera": True, "homekit": True, "hksv": True, "nas_recording": True, "go2rtc_min": "1.9.15"},
     ),
     DeviceModel(
         model="lumi.gateway.aqhm01", name="Aqara Hub (HomeKit)", vendor=VENDOR, role="hub",

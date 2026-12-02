@@ -23,7 +23,7 @@ from typing import Any
 
 from aiohttp import web
 
-from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue
+from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, is_write_ok
 
 from .config import ConfigError, HttpConfig
 from .interfaces import HubLike, health_rows, optional
@@ -188,9 +188,10 @@ class HttpApi:
         t0 = time.monotonic()
         res = await self.hub.set_props(values)
         self.metrics.observe("unihome_command_seconds", time.monotonic() - t0)
-        ok = all(p.code == 0 for p in res)
+        ok = bool(res) and all(is_write_ok(p.code) for p in res)
+        accepted = any(p.code == 1 for p in res)
         self.metrics.inc("unihome_commands_total", {"result": "ok" if ok else "error"})
-        return web.json_response({"props": [prop_json(p) for p in res]})
+        return web.json_response({"ok": ok, "accepted": accepted, "props": [prop_json(p) for p in res]})
 
     async def action(self, request: web.Request) -> web.Response:
         body = await self._body(request)

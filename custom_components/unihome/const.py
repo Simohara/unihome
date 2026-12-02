@@ -105,6 +105,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "poll_only_if_no_local": False,
     "xiaomihub": {"host": "", "mqtt_port": 0},   # empty host / 0 port = auto
     "central_hosts": [],                        # filled by HA zeroconf discovery (browse only)
+    "central_pins": {},                         # TOFU leaf-cert pins {hub_key: {ca_pem, sha256, ...}}
     "central_ssh": {                            # optional SSH fast-link to hardware central hub
         "enabled": False,
         "host": "",
@@ -152,7 +153,9 @@ DEFAULT_OPTIONS: dict[str, Any] = {
 
 # changing only these keys does not rebuild the stack (applied live)
 CONF_CENTRAL_CLIENT_ID = "central_client_id"   # persistent hub client id (P0-9)
-LIVE_KEYS = frozenset({"pins", "filters", "display", "esphome", "sgcc", "customizes", "ecosystems", CONF_CENTRAL_CLIENT_ID})
+LIVE_KEYS = frozenset({
+    "pins", "central_pins", "filters", "display", "esphome", "sgcc", "customizes", "ecosystems", CONF_CENTRAL_CLIENT_ID
+})
 SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password", "central_ssh_password", "sgcc_password", "haier_key")
 
 LOG_BUFFER = 500

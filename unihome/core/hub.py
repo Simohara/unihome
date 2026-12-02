@@ -117,7 +117,7 @@ class DeviceRecord:
     info: DeviceInfo
     sources: set[TransportKind] = field(default_factory=set)
     field_rank: dict[str, int] = field(default_factory=dict)
-    availability: dict[TransportKind | None, bool] = field(default_factory=dict)
+    availability: dict[Any, bool] = field(default_factory=dict)
     last_seen: float = field(default_factory=time.monotonic)
 
 
@@ -197,11 +197,13 @@ class Hub:
     def children(self, parent_did: str) -> list[DeviceInfo]:
         return [r.info for r in self._devices.values() if r.info.parent_did == parent_did]
 
-    def merge_devices(self, source: TransportKind | None, infos: Iterable[DeviceInfo]) -> None:
+    def merge_devices(
+        self, source: TransportKind | None, infos: Iterable[DeviceInfo], *, origin: Any = None
+    ) -> None:
         for info in infos:
             if not info.did:
                 continue
-            is_new, changed = self._merge_one(source, info)
+            is_new, changed = self._merge_one(source, info, origin=origin)
             if changed:
                 for cb in tuple(self._device_listeners):
                     try:
@@ -209,7 +211,9 @@ class Hub:
                     except Exception:
                         _LOG.exception("device listener failed")
 
-    def _merge_one(self, source: TransportKind | None, new: DeviceInfo) -> tuple[bool, bool]:
+    def _merge_one(
+        self, source: TransportKind | None, new: DeviceInfo, *, origin: Any = None
+    ) -> tuple[bool, bool]:
         rank = _rank(source)
         rec = self._devices.get(new.did)
         if rec is None:
@@ -264,11 +268,19 @@ class Hub:
                     info.extra[k] = v
                     changed = True
         if new.online is not None:
-            changed |= self._set_avail(rec, source, new.online)
+            changed |= self._set_avail(rec, source, new.online, origin=origin)
         return is_new, changed
 
-    def _set_avail(self, rec: DeviceRecord, source: TransportKind | None, online: bool) -> bool:
-        rec.availability[source] = online
+    def _set_avail(
+        self,
+        rec: DeviceRecord,
+        source: TransportKind | None,
+        online: bool,
+        *,
+        origin: Any = None,
+    ) -> bool:
+        key: Any = (source, id(origin)) if origin is not None else source
+        rec.availability[key] = online
         merged = any(rec.availability.values())
         if rec.info.online != merged:
             rec.info.online = merged
@@ -278,15 +290,17 @@ class Hub:
     # ------------------------------------------------------------ bus input
 
     def _on_devices(self, payload: Any) -> None:
+        origin = getattr(payload, "origin", None)
         source, infos = payload
-        self.merge_devices(source, infos)
+        self.merge_devices(source, infos, origin=origin)
 
     def _on_avail(self, payload: Any) -> None:
+        origin = getattr(payload, "origin", None)
         did, online, source = payload
         rec = self._devices.get(did)
         if rec is None:
             return
-        if self._set_avail(rec, source, bool(online)):
+        if self._set_avail(rec, source, bool(online), origin=origin):
             for cb in tuple(self._device_listeners):
                 try:
                     cb(rec.info, False)
@@ -482,12 +496,19 @@ class Hub:
             out.append(PropValue(key=PropKey(did, siid, piid), value=v))
         if not out:
             return []
+        t0 = time.monotonic()
         res = await self.router.set_props(out)
         sent = {pv.key: pv for pv in out}
         for r in res:
-            if is_write_ok(r.code) and r.key in sent:
-                # optimistic: the device accepted the write (0=done, 1=async accepted)
-                self._store(PropValue(key=r.key, value=sent[r.key].value, source=r.source))
+            if r.key not in sent:
+                continue
+            if r.code == 0:
+                val = r.value if r.value is not None else sent[r.key].value
+                self._store(PropValue(key=r.key, value=val, source=r.source))
+            elif r.code == 1:
+                cur = self._state.get(r.key)
+                if cur is None or cur.ts < t0:
+                    self._store(PropValue(key=r.key, value=sent[r.key].value, source=r.source))
         return res
 
     async def set(self, did: str, siid: int, piid: int, value: Any, *, clamp: bool = False) -> None:

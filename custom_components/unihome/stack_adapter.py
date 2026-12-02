@@ -59,12 +59,17 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
     from unihome.stack import DEFAULT_XIAOMIHUB_HOST, DEFAULT_XIAOMIHUB_PORT
 
     from .aqara import platform_options
+    from .const import CONF_MODE, MODE_LOCAL
     from .settings import router_overrides
 
     transports: dict[str, Any] = {}
     for kind, body in (options.get("transports") or {}).items():
         enabled = body.get("enabled") if isinstance(body, Mapping) else None
         transports[kind] = {"enabled": enabled if isinstance(enabled, bool) else None}
+    if options.get(CONF_MODE) == MODE_LOCAL:
+        for k in ("cloud_http", "cloud_mqtt"):
+            if transports.get(k, {}).get("enabled") is not True:
+                transports[k] = {**transports.get(k, {}), "enabled": False}
     # P1-4: miio LAN push subscription, subscriber id = the persistent install id
     lan = transports.setdefault("miio_lan", {"enabled": None})
     lan["options"] = {"subscribe": bool(options.get("lan_subscribe", True))}
@@ -78,11 +83,18 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
             cm["options"].setdefault("client_id", str(options["central_client_id"]))
     xh = options.get("xiaomihub") or {}
     gateways = [dict(g) for g in options.get("gateways") or () if isinstance(g, Mapping) and g.get("host")]
+    raw_pins = options.get("central_pins")
+    central_pins = (
+        {str(k): dict(v) for k, v in raw_pins.items() if isinstance(v, Mapping)}
+        if isinstance(raw_pins, Mapping)
+        else {}
+    )
     return {
         "transports": transports,
         "xiaomihub": {"host": str(xh.get("host") or DEFAULT_XIAOMIHUB_HOST),
                       "port": int(xh.get("mqtt_port") or DEFAULT_XIAOMIHUB_PORT)},
         "gateways": gateways,
+        "central": {"pins": central_pins},
         "ble": {"enabled": True, "local_radio": bool(options.get("ble_local_radio"))},
         "router": router_overrides(dict(options)),
         "platforms": platform_options(options),
@@ -247,7 +259,7 @@ async def async_reload_spec_patches(loader: Any) -> int | None:
 
 def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any,
                    overrides: Any = None, probe: Any = None, config_dir: str | None = None,
-                   hass: Any = None) -> Any:
+                   hass: Any = None, entry: Any = None) -> Any:
     from unihome.account_providers import ha_xiaomi_home_ca_paths
 
     from .aqara import lan_password
@@ -257,6 +269,23 @@ def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any
         bindkeys = account.key_provider() if account is not None else None
     except ImportError:
         bindkeys = None
+
+    def _persist(key: str, value: Any) -> None:
+        if key != "central_pins" or hass is None or entry is None:
+            return
+        pins_copy = (
+            {str(k): dict(v) for k, v in value.items() if isinstance(v, Mapping)}
+            if isinstance(value, Mapping)
+            else {}
+        )
+        rt = getattr(entry, "runtime_data", None)
+        if rt is not None and isinstance(getattr(rt, "applied_options", None), dict):
+            rt.applied_options["central_pins"] = dict(pins_copy)
+        cfg = getattr(hass, "config_entries", None)
+        upd = getattr(cfg, "async_update_entry", None) if cfg is not None else None
+        if callable(upd):
+            upd(entry, options={**dict(getattr(entry, "options", None) or {}), "central_pins": pins_copy})
+
     return Providers(
         tokens=account,
         cert=account,
@@ -265,6 +294,7 @@ def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any
         probe=probe,
         spec_loader=spec_loader,
         overrides=overrides,
+        persist=_persist if (hass is not None and entry is not None) else None,
         root_ca_paths=tuple(ha_xiaomi_home_ca_paths(config_dir)) if config_dir else (),
         aqara_lan_passwords=lan_password(options),
     )
