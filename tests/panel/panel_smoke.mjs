@@ -55,6 +55,7 @@ assert.match(P.icon("nope"), /<path d="M/);
 
 // render every page with a fake hass
 const sent = [];
+const sentMsgs = [];
 const devices = [
   { did: "1", name: "<b>x</b>", model: "yeelink.light.a", room: "R", protocol: "wifi", online: true, path: "xiaomihub", kind: "xiaomihub", p50_ms: 5, paths: [{ name: "xiaomihub", kind: "xiaomihub", p50_ms: 5 }], fallbacks: ["cloud_http"],
     entities: [{ key: "light_2", platform: "light", name: "L", primary: true, entity_id: "light.a" }, { key: "sensor_3", platform: "sensor", name: "T", entity_id: "sensor.t", unit: "°C" }] },
@@ -62,7 +63,7 @@ const devices = [
 ];
 const hass = {
   language: "en", states: { "light.a": { state: "on", attributes: { brightness: 128 } } },
-  connection: { sendMessagePromise: async (m) => { sent.push(m.type); return {}; }, subscribeMessage: async () => () => {} },
+  connection: { sendMessagePromise: async (m) => { sent.push(m.type); sentMsgs.push(m); return {}; }, subscribeMessage: async () => () => {} },
   callService: async () => {},
 };
 const el = new P.UniHomePanel();
@@ -134,7 +135,7 @@ assert.match(el._p_cloud(), /<img src="https:\/\/example.invalid\/qr.png"/);
 const Eco = await import(pathToFileURL(`${dir}/ecosystems-view.js`));
 const ecoHtml = Eco.renderEcosystems({
   data: {
-    esphome: { yaml_dir: "/srv/esp", idle_ttl_s: 120, nodes: [{ node_id: "n1", name: "n1", friendly_name: "<b>x</b>", host: "10.0.0.5", port: 6053, connected: true, metrics: { power: { name: "B1.功率", value: 12.3, unit: "W" } }, switches: [{ name: "A1.开关", state: true }] }] },
+    esphome: { yaml_dir: "/srv/esp", idle_ttl_s: 120, persistent: true, versions: { cli_version: "2026.10.1", api_version: "46.6.0" }, nodes: [{ node_id: "n1", name: "n1", friendly_name: "<b>x</b>", host: "10.0.0.5", port: 6053, connected: true, esphome_version: "2026.10.1", yaml_path: "/srv/esp/n1.yaml", metrics: { power: { name: "B1.功率", value: 12.3, unit: "W" } }, switches: [{ name: "A1.开关", state: true }] }] },
     appliances: [{ id: "a1", name: "<b>x</b>", brand: "Haier", manufacturer: "Haier", model: "M1", entity_count: 1, entities: [{ name: "Temp", state: "40", unit: "°C" }] }],
     haier_lan: [{ host: "10.0.0.8", port: 56800, mac: "001122334455", model: "LHPA200-1.0HU1", has_key: true }],
     cameras: [{ id: "c1", name: "Cam", brand: "ONVIF", manufacturer: "G2H", model: "G2H", entity_count: 1, entities: [] }],
@@ -144,7 +145,11 @@ const ecoHtml = Eco.renderEcosystems({
   haierProbe: { reachable: true, model: "LHPA200-1.0HU1" },
 });
 assert.match(ecoHtml, /1 \/ 1/);
+assert.match(ecoHtml, /esp_upgrade_core/);
+assert.match(ecoHtml, /esp_ota_update/);
+assert.match(ecoHtml, /esp\.persistent/);
 assert.doesNotMatch(ecoHtml, /<b>x<\/b>/);
+assert(!ecoHtml.includes("undefined"), "ecosystems-view must not render literal undefined");
 const Eng = await import(pathToFileURL(`${dir}/energy-view.js`));
 const engHtml = Eng.render({
   data: {
@@ -169,4 +174,27 @@ const cusHtml = Cus.render({
 });
 assert.match(cusHtml, /home\.miot-spec\.com\/spec\/a\.b\.c/);
 assert.doesNotMatch(cusHtml, /<b>x<\/b>/);
+for (const html of [ecoHtml, engHtml, cusHtml]) {
+  assert.doesNotMatch(html, /undefined|NaN|\[object /);
+  assert.match(html, /class="form-grid"/);
+}
+// _centralSshCard: mode-card, form-grid, lan_port, zero undefined across all langs
+el._s.cssh = null;
+el._s.status.hubs.central_ssh = { enabled: true, host: "10.0.0.2", port: 22, lan_port: 18889, user: "root", has_password: true, mode: "lan_direct", plaintext: true };
+for (const lang of Object.keys(STR)) {
+  el._s.langPref = lang;
+  const hubsHtml = el._p_hubs();
+  assert.match(hubsHtml, /class="mode-card"/);
+  assert.match(hubsHtml, /class="form-grid"/);
+  assert.match(hubsHtml, /data-bind="cssh\.lan_port"/);
+  assert.match(hubsHtml, /value="18889"/);
+  assert.doesNotMatch(hubsHtml, /undefined|NaN|\[object /);
+}
+el._onChange({ target: { dataset: { bind: "cssh.lan_port" }, value: "19001", type: "text" } });
+assert.equal(el._s.cssh.lan_port, 19001);
+sentMsgs.length = 0;
+await el._act("cssh_save", { dataset: {} });
+const saveMsg = sentMsgs.find((m) => m.type === "unihome/central_ssh_save");
+assert.ok(saveMsg, "cssh_save sends unihome/central_ssh_save");
+assert.equal(saveMsg.lan_port, 19001);
 console.log("panel smoke ok");

@@ -2,20 +2,23 @@
 
 const L = {
   zh: {
-    esp_title: "ESPHome 按需管理",
-    esp_hint: "平时零常驻连接；点击连接后实时拉取功耗/电压/内存，空闲自动断开以维持低内存。",
+    esp_title: "ESPHome 节点管理",
+    esp_hint: "保持长连接实时同步 280+ 实体（完全替代独立 ESPHome），支持在线 OTA 刷机与核心升级。",
     yaml_dir: "YAML 配置目录",
     yaml_ph: "例如配置文件夹下 esphome/config",
-    idle_ttl: "空闲断开(秒)",
+    idle_ttl: "休眠阈值(秒)",
+    persistent: "保持持续连接（开启后替代独立 ESPHome）",
+    ota_update: "OTA 升级",
+    upgrade_core: "升级 ESPHome 核心",
     save: "保存",
     refresh: "刷新",
-    connect: "按需连接",
+    connect: "连接",
     disconnect: "断开",
     connected: "已连接",
-    idle: "按需休眠",
+    idle: "未连接",
     turn_on: "打开电源",
     turn_off: "关闭电源",
-    no_esp: "未发现 ESPHome 节点，可在下方填写 YAML 目录或先在 HA 中接入 ESPHome。",
+    no_esp: "未发现 ESPHome 节点，可在下方填写 YAML 目录。",
     appliances_title: "大家电生态（博世 / 三星 / 海尔）",
     haier_lan_title: "海尔本地直连 (uHome TCP 56800)",
     haier_host: "设备 IP",
@@ -37,11 +40,14 @@ const L = {
     },
   },
   en: {
-    esp_title: "ESPHome On-Demand Manager",
-    esp_hint: "Zero idle sockets: connect only when inspecting or toggling; auto-disconnects after idle TTL.",
+    esp_title: "ESPHome Manager",
+    esp_hint: "Persistent ReconnectLogic sync (replaces standalone ESPHome) or idle sleep, plus OTA & core upgrades.",
     yaml_dir: "YAML directory",
     yaml_ph: "Path to esphome YAML configs",
     idle_ttl: "Idle TTL (s)",
+    persistent: "Keep persistent connections (replaces standalone ESPHome)",
+    ota_update: "OTA Update",
+    upgrade_core: "Upgrade Core",
     save: "Save",
     refresh: "Refresh",
     connect: "Connect",
@@ -50,7 +56,7 @@ const L = {
     idle: "Idle",
     turn_on: "Turn on",
     turn_off: "Turn off",
-    no_esp: "No ESPHome nodes found. Configure a YAML folder or add ESPHome entries in Home Assistant.",
+    no_esp: "No ESPHome nodes found. Configure a YAML folder below.",
     appliances_title: "Appliances (Bosch / Samsung / Haier)",
     haier_lan_title: "Haier Local LAN (uHome TCP 56800)",
     haier_host: "Device IP",
@@ -105,10 +111,13 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
   if (!data) {
     return `<div class="empty">${icon("refresh", 40, "spin")}<p>Loading…</p></div>`;
   }
-  const esp = data.esphome || { yaml_dir: "", idle_ttl_s: 120, nodes: [] };
+  const esp = data.esphome || { yaml_dir: "", idle_ttl_s: 120, persistent: true, versions: {}, nodes: [] };
   const nodes = esp.nodes || [];
+  const vers = esp.versions || {};
   const yamlDir = espDraft && espDraft.yaml_dir !== undefined ? espDraft.yaml_dir : (esp.yaml_dir || "");
   const idleTtl = espDraft && espDraft.idle_ttl_s !== undefined ? espDraft.idle_ttl_s : (esp.idle_ttl_s || 120);
+  const persistent = espDraft && espDraft.persistent !== undefined ? !!espDraft.persistent : (esp.persistent !== undefined ? !!esp.persistent : true);
+  const coreBusy = busy && busy.has("esp_core");
   const hd = draft || {};
   const savedHaier = (data.haier_lan && data.haier_lan[0]) || {};
   const hHost = hd.h_host !== undefined ? hd.h_host : (savedHaier.host || "");
@@ -133,53 +142,64 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
       : "";
     return `<article class="card">
       <h2>${icon("power-socket-eu", 20)}<span>${esc(n.friendly_name || n.name)}</span><span class="sp"></span>
-      <span class="pill ${n.connected ? "ok" : ""}">${n.connected ? s.connected : s.idle}</span></h2>
-      <div class="muted" style="font-size:12px;margin-bottom:8px"><code>${esc(n.host)}:${n.port}</code>${n.project ? ` · ${esc(n.project)}` : ""}</div>
+      ${n.esphome_version ? `<span class="pill">v${esc(n.esphome_version)}</span>` : ""}
+      <span class="pill ${n.connected ? "ok" : ""}"><span class="dot" aria-hidden="true"></span>${n.connected ? s.connected : s.idle}</span></h2>
+      <div class="muted" style="font-size:12px;margin-bottom:8px"><code>${esc(n.host)}:${n.port}</code>${n.project ? ` · ${esc(n.project)}` : ""}${n.ha_entity_count ? ` · ${n.ha_entity_count} ${esc(s.entities)}` : ""}</div>
       ${n.last_error ? `<div class="banner err" style="margin:6px 0">${icon("alert-circle-outline", 16)}<div>${esc(n.last_error)}</div></div>` : ""}
       ${ms || haFallback}
-      <div class="row" style="padding:8px 0 0;border:0;gap:8px;flex-wrap:wrap">
+      <div class="card-foot">
         ${n.connected
-          ? `<button class="btn sm" data-a="esp_disconnect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${s.disconnect}</button>`
-          : `<button class="btn sm pri" data-a="esp_connect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("lan-connect", 14)}${s.connect}</button>`}
+          ? `<button type="button" class="btn sm" data-a="esp_disconnect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${s.disconnect}</button>`
+          : `<button type="button" class="btn sm pri" data-a="esp_connect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("lan-connect", 14)}${s.connect}</button>`}
         ${sws}
+        ${n.yaml_path ? `<button type="button" class="btn sm" data-a="esp_ota_update" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${esc(s.ota_update)}</button>` : ""}
       </div>
     </article>`;
   }).join("")}</div>` : `<p class="muted">${esc(s.no_esp)}</p>`;
 
   const counts = data.counts || {};
   return `
-<article class="card" style="margin-bottom:16px">
-  <h2>${icon("power-socket-eu", 20)}${esc(s.esp_title)} <span class="pill pri">${counts.esphome_connected || 0} / ${counts.esphome || 0}</span><span class="sp"></span>
-    <button class="btn sm" data-a="esp_refresh">${icon("refresh", 15)}${esc(s.refresh)}</button>
+<article class="card mt" style="margin-top:0">
+  <h2>${icon("power-socket-eu", 20)}${esc(s.esp_title)} <span class="pill pri num">${counts.esphome_connected || 0} / ${counts.esphome || 0}</span>
+    ${vers.cli_version ? `<span class="pill">CLI ${esc(vers.cli_version)}</span>` : ""}
+    ${vers.api_version ? `<span class="pill">API ${esc(vers.api_version)}</span>` : ""}
+    <span class="sp"></span>
+    <button type="button" class="btn sm" data-a="esp_upgrade_core" ${coreBusy ? "disabled" : ""}>${coreBusy ? icon("refresh", 14, "spin") : ""}${esc(s.upgrade_core)}</button>
+    <button type="button" class="btn sm" data-a="esp_refresh">${icon("refresh", 15)}${esc(s.refresh)}</button>
   </h2>
   <p class="muted" style="margin:0 0 12px;font-size:13px">${esc(s.esp_hint)}</p>
-  <div class="toolbar" style="margin-bottom:12px">
-    <input data-bind="esp.yaml_dir" value="${esc(yamlDir)}" placeholder="${esc(s.yaml_ph)}" style="flex:1;min-width:220px" spellcheck="false" autocomplete="off">
-    <input type="number" data-bind="esp.idle_ttl_s" value="${esc(idleTtl)}" min="10" max="3600" style="width:110px" title="${esc(s.idle_ttl)}">
-    <button class="btn sm pri" data-a="esp_save">${esc(s.save)}</button>
+  <div class="form-grid" style="margin-bottom:12px">
+    <label class="field"><span>${esc(s.yaml_dir)}</span><input data-bind="esp.yaml_dir" value="${esc(yamlDir)}" placeholder="${esc(s.yaml_ph)}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none"></label>
+    <label class="field"><span>${esc(s.idle_ttl)}</span><input type="number" data-bind="esp.idle_ttl_s" value="${esc(idleTtl)}" min="10" max="3600" inputmode="numeric"></label>
+    <label class="field span2" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" class="sw" role="switch" data-bind="esp.persistent" ${persistent ? "checked" : ""}><span>${esc(s.persistent)}</span></label>
+  </div>
+  <div class="card-foot" style="margin-bottom:14px">
+    <button type="button" class="btn sm pri" data-a="esp_save">${esc(s.save)}</button>
   </div>
   ${nodeCards}
 </article>
-<article class="card" style="margin-bottom:16px">
-  <h2>${icon("home-automation", 20)}${esc(s.appliances_title)} <span class="pill pri">${(data.appliances || []).length}</span></h2>
+<article class="card mt">
+  <h2>${icon("home-automation", 20)}${esc(s.appliances_title)} <span class="pill pri num">${(data.appliances || []).length}</span></h2>
   ${renderHaCards(data.appliances || [], s.no_appliances, "home-automation", { esc, icon })}
-  <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--uh-div,rgba(127,127,127,.2))">
-    <div style="font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px">${icon("lan-connect", 16)}<span>${esc(s.haier_lan_title)}</span>
-      ${savedHaier.host ? `<span class="pill ok"><code>${esc(savedHaier.host)}:${savedHaier.port}</code>${savedHaier.has_key ? " · 🔐" : ""}</span>` : ""}</div>
-    <div class="toolbar" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
-      <input data-bind="lazy.ecosystems.h_host" value="${esc(hHost)}" placeholder="${esc(s.haier_host)}" style="width:140px" autocomplete="off">
-      <input type="number" data-bind="lazy.ecosystems.h_port" value="${esc(hPort)}" min="1" max="65535" style="width:90px" title="${esc(s.haier_port)}">
-      <input data-bind="lazy.ecosystems.h_model" value="${esc(hModel)}" placeholder="${esc(s.haier_model)}" style="width:150px" autocomplete="off">
-      <input data-bind="lazy.ecosystems.h_mac" value="${esc(hMac)}" placeholder="${esc(s.haier_mac)}" style="width:130px" autocomplete="off">
-      <input type="password" data-bind="lazy.ecosystems.h_key" value="${esc(hKey)}" placeholder="${esc(s.haier_key)}" style="width:150px" autocomplete="off">
-      <button class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="haier_probe" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_probe)}</button>
-      <button class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="haier_save" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_save)}</button>
+  <fieldset class="fg-fs" style="margin:16px 0 0;padding-top:14px;border-top:1px solid var(--uh-div)">
+    <legend style="display:flex;align-items:center;gap:8px;width:100%;font-size:14px;color:var(--primary-text-color)">${icon("lan-connect", 16)}<span>${esc(s.haier_lan_title)}</span><span class="sp"></span>
+      ${savedHaier.host ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span><code>${esc(savedHaier.host)}:${savedHaier.port}</code>${savedHaier.has_key ? " · 🔐" : ""}</span>` : ""}</legend>
+    <div class="form-grid" style="margin-bottom:10px">
+      <label class="field"><span>${esc(s.haier_host)}</span><input data-bind="lazy.ecosystems.h_host" value="${esc(hHost)}" placeholder="10.0.0.8" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="decimal"></label>
+      <label class="field"><span>${esc(s.haier_port)}</span><input type="number" data-bind="lazy.ecosystems.h_port" value="${esc(hPort)}" min="1" max="65535" inputmode="numeric"></label>
+      <label class="field"><span>${esc(s.haier_model)}</span><input data-bind="lazy.ecosystems.h_model" value="${esc(hModel)}" placeholder="LHPA200-1.0HU1" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+      <label class="field"><span>${esc(s.haier_mac)}</span><input data-bind="lazy.ecosystems.h_mac" value="${esc(hMac)}" placeholder="001122334455" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+      <label class="field span2"><span>${esc(s.haier_key)}</span><input type="password" data-bind="lazy.ecosystems.h_key" value="${esc(hKey)}" autocomplete="new-password"></label>
     </div>
-    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "" : "err"}" style="margin:6px 0 0">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model)}</code>` : esc(haierProbe.error || "failed")}</div></div>` : ""}
-  </div>
+    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "ok" : "err"}" style="margin:0 0 10px">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model)}</code>` : esc(haierProbe.error || "failed")}</div></div>` : ""}
+    <div class="card-foot">
+      <button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="haier_probe" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_probe)}</button>
+      <button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="haier_save" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_save)}</button>
+    </div>
+  </fieldset>
 </article>
-<article class="card">
-  <h2>${icon("camera-outline", 20)}${esc(s.cameras_title)} <span class="pill pri">${(data.cameras || []).length}</span></h2>
+<article class="card mt">
+  <h2>${icon("camera-outline", 20)}${esc(s.cameras_title)} <span class="pill pri num">${(data.cameras || []).length}</span></h2>
   ${renderHaCards(data.cameras || [], s.no_cameras, "camera-outline", { esc, icon })}
 </article>`;
 }
