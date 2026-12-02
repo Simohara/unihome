@@ -83,6 +83,8 @@ ROUTER_ERROR = -1  # PropValue.code for a prop the router could not get/set
 _NO_CAP_HOLD = 10.0  # guard / stall hold (s) for a path without a timeout cap
 # MIoT error codes indicating this path cannot support/map the target vs unreachable/timeout.
 _UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001})
+_ACTION_UNSUPPORTED_CODES = _UNSUPPORTED_CODES | frozenset({-704042011, -704083036})
+_AMBIGUOUS_ACTION_CODES = frozenset({-10006, -4020, -704220043, -704030013, -704040002, -705201013})
 _PATH_FAIL_CODES = frozenset({-10006, -704042011, -704083036, -704001})
 
 #: Operations the router learns separately. ``event`` is observed on the bus, never routed.
@@ -872,7 +874,7 @@ class TransportRouter:
                         cuts.append((t, self._clock()))
                     if not timeout_failover and (_is_timeout(exc) or _is_ambiguous(exc)):
                         break
-            return self._route_failed(op, did, errors, skipped)
+            return self._route_failed(op, did, errors, skipped, timeout_failover=timeout_failover)
 
         running: dict[asyncio.Task, tuple[Transport, bool]] = {}
 
@@ -934,13 +936,23 @@ class TransportRouter:
                 elif not task.cancelled():
                     task.exception()
 
-        return self._route_failed(op, did, errors, skipped)
+        return self._route_failed(op, did, errors, skipped, timeout_failover=timeout_failover)
 
-    def _route_failed(self, op: str, did: str, errors: list[tuple[Transport, BaseException]],
-                      skipped: int) -> Any:
+    def _route_failed(
+        self,
+        op: str,
+        did: str,
+        errors: list[tuple[Transport, BaseException]],
+        skipped: int,
+        *,
+        timeout_failover: bool = True,
+    ) -> Any:
         if errors:
             detail = ", ".join(f"{self.name_of(t)}: {type(e).__name__}" for t, e in errors)
-            raise TransportError(f"{op} {did}: all paths failed ({detail})") from errors[-1][1]
+            last = errors[-1][1]
+            if not timeout_failover and (_is_ambiguous(last) or _is_timeout(last)):
+                raise AmbiguousTransportError(f"{op} {did}: outcome unknown ({detail})") from last
+            raise TransportError(f"{op} {did}: all paths failed ({detail})") from last
         if skipped:
             raise NoRoute(f"{op} {did}: every usable circuit is open")
         raise NotSupported(f"{op} {did}: no transport supports it")
@@ -1184,7 +1196,18 @@ class TransportRouter:
                 out = []
                 for v in vals:
                     r = by_key.get(v.key)
-                    out.append(PropValue(key=v.key, value=v.value,
+                    val = (
+                        r.value
+                        if (
+                            r is not None
+                            and r.code == 0
+                            and r.value is not None
+                            and v.key in merged
+                            and _same_val(merged[v.key].value, v.value)
+                        )
+                        else v.value
+                    )
+                    out.append(PropValue(key=v.key, value=val,
                                          code=r.code if r is not None else ROUTER_ERROR,
                                          source=r.source if r is not None else None))
                 f.set_result(out)
@@ -1247,7 +1270,7 @@ class TransportRouter:
                     if pv is not None:
                         _out[v.key] = PropValue(
                             key=v.key,
-                            value=v.value,
+                            value=pv.value if pv.value is not None else v.value,
                             code=pv.code,
                             source=pv.source or tr.kind,
                         )
@@ -1290,8 +1313,8 @@ class TransportRouter:
             for v in batch:
                 pv = by_k.get(v.key)
                 if pv is not None and is_write_ok(pv.code):
-                    norm = PropValue(key=v.key, value=v.value, code=pv.code,
-                                     source=pv.source or t.kind)
+                    norm = PropValue(key=v.key, value=pv.value if pv.value is not None else v.value,
+                                     code=pv.code, source=pv.source or t.kind)
                     landed[v.key] = norm
                     t_send.append(v)
                     t_res.append(norm)
@@ -1402,13 +1425,30 @@ class TransportRouter:
         await self._wait_writes(call.did)
 
         async def _call(tr: Transport) -> dict:
-            res = await tr.call_action(call)
+            try:
+                res = await tr.call_action(call)
+            except (NotSupported, AmbiguousTransportError):
+                raise
+            except TimeoutError as exc:
+                raise AmbiguousTransportError(f"{self.name_of(tr)}: action timed out") from exc
+            except TransportError as exc:
+                code = getattr(exc, "code", None)
+                if isinstance(code, int) and not isinstance(code, bool):
+                    if code in _ACTION_UNSUPPORTED_CODES:
+                        raise NotSupported(f"{self.name_of(tr)}: action unsupported ({code})") from exc
+                    if code in _AMBIGUOUS_ACTION_CODES:
+                        raise AmbiguousTransportError(
+                            f"{self.name_of(tr)}: action ambiguous ({code})"
+                        ) from exc
+                raise
             if not isinstance(res, dict):
                 raise TransportError(f"{self.name_of(tr)}: invalid action reply")
             code = _action_error_code(res)
             if code is not None:
-                if code in _UNSUPPORTED_CODES:
+                if code in _ACTION_UNSUPPORTED_CODES:
                     raise NotSupported(f"{self.name_of(tr)}: action unsupported ({code})")
+                if code in _AMBIGUOUS_ACTION_CODES:
+                    raise AmbiguousTransportError(f"{self.name_of(tr)}: action ambiguous ({code})")
                 raise TransportError(f"{self.name_of(tr)}: action failed (code {code})")
             return res
 
@@ -1417,13 +1457,29 @@ class TransportRouter:
         return res
 
     # ------------------------------------------------------------ push signals
+    def _matches_origin(self, t: Transport, origin: Any) -> bool:
+        if t is origin:
+            return True
+        if getattr(t, "bridge", None) is origin or getattr(t, "_bridge", None) is origin:
+            return True
+        if isinstance(origin, str) and origin:
+            iid = getattr(getattr(t, "health", None), "instance_id", "")
+            if iid and iid == origin:
+                return True
+            if self.name_of(t) == origin:
+                return True
+        return False
+
     def _on_availability(self, payload: Any) -> None:
         try:
             did, online, source = payload
         except (TypeError, ValueError):
             return
+        origin = getattr(payload, "origin", None)
         for t in self._transports:
             if t.kind != source:
+                continue
+            if origin is not None and not self._matches_origin(t, origin):
                 continue
             br = self._breaker(t, did)
             if online:

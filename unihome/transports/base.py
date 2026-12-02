@@ -4,6 +4,7 @@ from __future__ import annotations
 import abc
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from unihome.core.bus import EventBus
 from unihome.core.types import (
@@ -11,10 +12,17 @@ from unihome.core.types import (
     DeviceInfo,
     PropKey,
     PropValue,
-    TransportHealth,
+    TransportHealth as _BaseTransportHealth,
     TransportKind,
 )
 from unihome.net.engine import record_error, record_rtt
+
+
+@dataclass(slots=True)
+class TransportHealth(_BaseTransportHealth):
+    """Transport health snapshot with optional per-instance identifier."""
+
+    instance_id: str = ""
 
 
 class TransportError(Exception):

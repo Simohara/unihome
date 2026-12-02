@@ -21,17 +21,22 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from unihome.core.bus import AVAILABILITY, DEVICES, EVENT, PROP, EventBus
+from unihome.core.bus import AVAILABILITY, DEVICES, EVENT, PROP, AvailEvent, DevicesEvent, EventBus
 from unihome.core.types import (
     ActionCall,
     DeviceInfo,
     PropKey,
     PropValue,
-    TransportHealth,
     TransportKind,
 )
 from unihome.net.backoff import Backoff
-from unihome.transports.base import NotSupported, Transport, TransportError
+from unihome.transports.base import (
+    AmbiguousTransportError,
+    NotSupported,
+    Transport,
+    TransportError,
+    TransportHealth,
+)
 
 from .converters import ble as ble_conv
 from .converters import mgl03 as mgl03_conv
@@ -86,6 +91,17 @@ class MqttBridge:
         self._force_pair_until: float = 0.0
         self._bg_tasks: set[asyncio.Task] = set()
         self.reconnects = 0
+        self.instance_id = f"{self.config.host}:{self.config.port}"
+        self._origin: Any = self
+
+    def _emit_avail(self, did: str, online: bool) -> None:
+        self.bus.publish(AVAILABILITY, AvailEvent(did, online, TransportKind.GATEWAY_ROOT, origin=self._origin))
+
+    def _emit_devices(self) -> None:
+        self.bus.publish(
+            DEVICES,
+            DevicesEvent(TransportKind.GATEWAY_ROOT, list(self.devices.values()), origin=self._origin),
+        )
 
     async def start(self) -> None:
         self._stopping = False
@@ -95,7 +111,7 @@ class MqttBridge:
             hook(self._on_lost)
         await self._open()
         if self.devices:
-            self.bus.publish(DEVICES, (TransportKind.GATEWAY_ROOT, list(self.devices.values())))
+            self._emit_devices()
 
     async def _open(self) -> None:
         await self.client.connect()
@@ -139,7 +155,7 @@ class MqttBridge:
         was_online = [d for d in self.devices.values() if d.online is not False]
         for dev in self.devices.values():
             dev.online = False
-            self.bus.publish(AVAILABILITY, (dev.did, False, TransportKind.GATEWAY_ROOT))
+            self._emit_avail(dev.did, False)
         self.cache.clear()
         self.cache_ts.clear()
         if self._reconnect_task is None or self._reconnect_task.done():
@@ -176,7 +192,7 @@ class MqttBridge:
                 dev = self.devices.get(did)
                 if dev is not None and dev.online is not True:
                     dev.online = True
-                    self.bus.publish(AVAILABILITY, (did, True, TransportKind.GATEWAY_ROOT))
+                    self._emit_avail(did, True)
             if fails >= 3:
                 _LOG.info("gateway_root broker reconnected after %d failed attempts", fails)
             else:
@@ -279,10 +295,10 @@ class MqttBridge:
         if did not in self.devices:
             self.devices[did] = DeviceInfo(did=did, model="", parent_did=self.config.host,
                                            online=True)
-            self.bus.publish(AVAILABILITY, (did, True, TransportKind.GATEWAY_ROOT))
+            self._emit_avail(did, True)
         elif self.devices[did].online is not True:
             self.devices[did].online = True
-            self.bus.publish(AVAILABILITY, (did, True, TransportKind.GATEWAY_ROOT))
+            self._emit_avail(did, True)
 
 
 class GatewayRootTransport(Transport):
@@ -307,7 +323,12 @@ class GatewayRootTransport(Transport):
                 username=self.config.username, password=self.config.password,
             )
             self.bridge = MqttBridge(bus, client, self.config)
-        self.health = TransportHealth(kind=self.kind)
+        if getattr(self.bridge, "_origin", self.bridge) is self.bridge:
+            self.bridge._origin = self
+        self.health = TransportHealth(
+            kind=self.kind,
+            instance_id=f"{self.config.host}:{self.config.port}",
+        )
         self.bridge.on_state = self._on_bridge_state
         self._miio_req_id = 1000
 
@@ -426,7 +447,21 @@ class GatewayRootTransport(Transport):
         self._require_connected()
         if self._is_ble(call.did):
             raise NotSupported(f"{call.did} is a BLE device; actions not supported via gateway")
-        await self.bridge.publish(self.config.zigbee_send_topic, zigbee_conv.encode_action(call))
+        payload = zigbee_conv.encode_action(call)
+        try:
+            await self.bridge.publish(self.config.zigbee_send_topic, payload)
+        except TimeoutError as exc:
+            raise AmbiguousTransportError(f"gateway_root action timed out: {exc}") from exc
+        except (NotSupported, AmbiguousTransportError):
+            raise
+        except TransportError:
+            raise
+        except OSError as exc:
+            if "not connected" in str(exc).lower():
+                raise TransportError(str(exc)) from exc
+            if "timeout" in str(exc).lower() or isinstance(exc.__cause__, TimeoutError):
+                raise AmbiguousTransportError(f"gateway_root action timed out: {exc}") from exc
+            raise TransportError(str(exc)) from exc
         return {"code": 0, "did": call.did, "siid": call.siid, "aiid": call.aiid}
 
     @property

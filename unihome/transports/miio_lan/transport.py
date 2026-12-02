@@ -25,7 +25,7 @@ from unihome.core.types import (
     is_write_ok,
 )
 from unihome.net.backoff import capped_doubling
-from unihome.transports.base import NotSupported, Transport, TransportError
+from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
 
 from .protocol import (
     HEADER_LEN,
@@ -719,6 +719,7 @@ class MiioLanTransport(Transport):
         timeout = self.timeout
         last = "timeout"
         quiet_probe = False
+        ambiguous = False
         async with dev.sem:
             for attempt in range(self.retries + 1):
                 sent = False
@@ -751,6 +752,7 @@ class MiioLanTransport(Transport):
                         self.health.errors += 1
                     timeout = min(timeout * 2, self.max_timeout)
                     if sent and not retry:
+                        ambiguous = True
                         break  # the device may have run it already: never resend
                     continue
                 dev.rpc_ok += 1
@@ -783,6 +785,8 @@ class MiioLanTransport(Transport):
                     1800.0, 120.0 * (2 ** min(4, dev.rpc_fails - 3))
                 )
             self._mark(dev, False, last)
+        if ambiguous:
+            raise AmbiguousTransportError(f"miio {dev.info.did}: no reply ({last})")
         raise TransportError(f"miio {dev.info.did}: no reply ({last})")
 
     # ------------------------------------------------------------ MIoT
@@ -1043,7 +1047,10 @@ class MiioLanTransport(Transport):
         if plan is None:
             raise NotSupported(f"miio {call.did}: unsupported roborock action {call.siid}.{call.aiid}")
         method, params = plan
-        result = await self._request(dev, method, params, retry=False)
+        try:
+            result = await self._request(dev, method, params, retry=False)
+        except MiioError as exc:
+            _raise_mapped_action_error(call.did, exc)
         return _normalize_action_result(call.did, result)
 
     async def call_action(self, call: ActionCall) -> dict:
@@ -1057,7 +1064,7 @@ class MiioLanTransport(Transport):
             if exc.code in METHOD_NOT_FOUND and dev.is_roborock and dev.legacy is None:
                 dev.legacy = True
                 return await self._call_roborock_action(dev, call)
-            raise
+            _raise_mapped_action_error(call.did, exc)
         if isinstance(result, dict):
             code = result.get("code")
             if code in METHOD_NOT_FOUND and dev.is_roborock and dev.legacy is None:
@@ -1066,7 +1073,16 @@ class MiioLanTransport(Transport):
         return _normalize_action_result(call.did, result)
 
 
-_ACTION_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001})
+_ACTION_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001, -704042011, -704083036})
+_ACTION_AMBIGUOUS_CODES = frozenset({-10006, -4020, -704220043, -704030013, -704040002, -705201013})
+
+
+def _raise_mapped_action_error(did: str, exc: MiioError) -> None:
+    if exc.code in _ACTION_UNSUPPORTED_CODES:
+        raise NotSupported(f"miio {did}: action unsupported ({exc.code})") from exc
+    if exc.code in _ACTION_AMBIGUOUS_CODES:
+        raise AmbiguousTransportError(f"miio {did}: action ambiguous ({exc.code})") from exc
+    raise exc
 
 
 def _normalize_action_result(did: str, result: Any) -> dict:
@@ -1077,6 +1093,8 @@ def _normalize_action_result(did: str, result: Any) -> dict:
                 return {**result, "code": 0} if code != 0 else result
             if code in _ACTION_UNSUPPORTED_CODES:
                 raise NotSupported(f"miio {did}: action unsupported ({code})")
+            if code in _ACTION_AMBIGUOUS_CODES:
+                raise AmbiguousTransportError(f"miio {did}: action ambiguous ({code})")
             raise MiioError(code, str(result.get("message", "")))
         return result
     return {"code": 0, "out": result if isinstance(result, list) else []}

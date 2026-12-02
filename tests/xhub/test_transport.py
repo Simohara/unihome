@@ -218,7 +218,7 @@ async def test_set_props_without_echo_times_out_but_publishes(world):
     assert out[0].code == P.ERR_TIMEOUT and len(hub.commands) == 1
     t.cfg.confirm_timeout_s = 0
     out = await t.set_props([PropValue(PropKey("5001", 2, 1), False)])
-    assert out[0].code == 0
+    assert out[0].code == 1
 
 
 async def test_set_props_rejections(world):

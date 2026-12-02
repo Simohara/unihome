@@ -12,10 +12,36 @@ _LOG = logging.getLogger(__name__)
 # topics
 PROP = "prop"              # payload: PropValue
 EVENT = "event"            # payload: Event
-AVAILABILITY = "avail"     # payload: (did: str, online: bool, source: TransportKind)
-DEVICES = "devices"        # payload: (source: TransportKind, list[DeviceInfo])
+AVAILABILITY = "avail"     # payload: AvailEvent | (did: str, online: bool, source: TransportKind)
+DEVICES = "devices"        # payload: DevicesEvent | (source: TransportKind, list[DeviceInfo])
 
 Handler = Callable[[Any], None]
+
+
+class AvailEvent(tuple):
+    """3-tuple ``(did, online, source)`` carrying an optional ``origin`` instance."""
+
+    origin: Any
+
+    def __new__(
+        cls, did: str, online: bool, source: Any, *, origin: Any = None
+    ) -> AvailEvent:
+        inst = super().__new__(cls, (did, online, source))
+        inst.origin = origin
+        return inst
+
+
+class DevicesEvent(tuple):
+    """2-tuple ``(source, infos)`` carrying an optional ``origin`` instance."""
+
+    origin: Any
+
+    def __new__(
+        cls, source: Any, infos: Any, *, origin: Any = None
+    ) -> DevicesEvent:
+        inst = super().__new__(cls, (source, infos))
+        inst.origin = origin
+        return inst
 
 
 class EventBus:

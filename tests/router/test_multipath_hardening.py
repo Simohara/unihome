@@ -10,7 +10,7 @@ import pytest
 from unihome.core.bus import PROP, EventBus
 from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, TransportKind as K
 from unihome.router import BreakerState, PathStats, RouterConfig, TransportRouter
-from unihome.transports.base import NotSupported, TransportError
+from unihome.transports.base import AmbiguousTransportError, NotSupported, TransportError
 from unihome.transports.gateway_root.mqtt_bridge import (
     GatewayRootConfig,
     GatewayRootTransport,
@@ -126,9 +126,9 @@ async def test_set_props_single_path_unsupported_vs_path_fail(bus):
         ({"did": DID, "code": -4004}, False),
         ({"code": -32601}, False),
         ({"code": -4001}, False),
-        ({"did": DID, "code": -704042011}, True),
-        ({"result": {"code": -704083036}}, True),
-        ({"error": {"code": -10006, "message": "hub timeout"}}, True),
+        ({"did": DID, "code": -704042011}, False),
+        ({"result": {"code": -704083036}}, False),
+        ({"error": {"code": -4005, "message": "invalid param"}}, True),
     ],
 )
 async def test_call_action_error_dicts_failover(bus, reply, expect_breaker_open):
@@ -139,6 +139,17 @@ async def test_call_action_error_dicts_failover(bus, reply, expect_breaker_open)
     res = await r.call_action(ACT)
     assert res["via"] == "cloud_http"
     assert (r._breaker(prim, DID).state is BreakerState.OPEN) is expect_breaker_open
+
+
+async def test_call_action_ambiguous_hub_timeout_stops_failover(bus):
+    prim = _DictActionTransport(K.CENTRAL_MIPS, bus, {"error": {"code": -10006, "message": "hub timeout"}})
+    backup = FakeTransport(K.CLOUD_HTTP, bus)
+    r = TransportRouter([prim, backup], bus, config=RouterConfig(breaker_failures=1))
+
+    with pytest.raises(AmbiguousTransportError):
+        await r.call_action(ACT)
+    assert backup.calls == []
+    assert r._breaker(prim, DID).state is BreakerState.OPEN
 
 
 async def test_call_action_async_code_1_accepted(bus):
