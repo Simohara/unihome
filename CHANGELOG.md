@@ -5,6 +5,25 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.2] - 2026-12-02
+
+### Fixed
+
+* Prevented central hub MQTT `client_id` collision when `UniHome` runs alongside an
+  enabled `xiaomi_home` integration: auto-import now preserves an independent
+  `client_id` and requests a separate central certificate, and startup automatically
+  rotates any previously imported colliding `client_id` (fixing repeated `mips
+  disconnect` / `on mips request timeout` kick-off loops).
+* Allowed `CloudAccountManager.central_cert()` to pass empty `ca_pem` through to
+  `PinningCertProvider` so standalone Xiaomi Central Hubs without `mihome_ca.cert` can
+  auto-pin via TOFU instead of staying in `waiting_certs`.
+* Fixed root wizard `miiocli miotdevice` CLI options (`--ip` / `--token`) and executed
+  miIO raw commands natively via UniHome's built-in UDP `54321` protocol inside
+  `LocalExecRunner` (removing the external `miiocli` CLI requirement on HAOS/Docker/ARM).
+* Detected already-open `:1883` internal MQTT on previously rooted gateways (such as
+  XiaomiGateway3) in `root_detect` and added one-click `unihome/root_attach` direct
+  onboarding.
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed
