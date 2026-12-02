@@ -66,3 +66,28 @@ async def test_restored_session_relogins_on_401(cloud):
     res = await t.get_props([PropKey("1001", 2, 1)])
     assert res[0].value is True and store.saves == 1  # re-login happened
     await t.stop()
+
+
+async def test_concurrent_401_triggers_single_legacy_relogin(cloud, monkeypatch):
+    import asyncio
+
+    store = MemoryTokenStore({"kind": "legacy", "user_id": "424242", "ssecurity": FAKE_SSECURITY,
+                              "service_token": "stale-tok"})
+    api = LegacyApi(auth(cloud, store))
+    t = CloudHttpTransport(EventBus(), api, list_on_start=False)
+    orig_post = api._post
+
+    async def synchronized_post(path, payload, tok):
+        if tok.get("service_token") == "stale-tok":
+            await asyncio.sleep(0.02)
+            return 401, None
+        return await orig_post(path, payload, tok)
+
+    monkeypatch.setattr(api, "_post", synchronized_post)
+    r1, r2 = await asyncio.gather(
+        t.get_props([PropKey("1001", 2, 1)]),
+        t.get_props([PropKey("1001", 2, 1)]),
+    )
+    assert r1[0].value is True and r2[0].value is True
+    assert store.saves == 1
+    await t.stop()

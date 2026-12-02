@@ -20,6 +20,24 @@ def capped_doubling(min_s: float, max_s: float, attempt: int, factor: float = 2.
     return min(max_s, min_s * (factor ** min(max(attempt, 0), 30)))
 
 
+def extended_delay(
+    backoff: Backoff,
+    fails: int,
+    *,
+    escalate_min_max: float = 10.0,
+    threshold: int = 5,
+    max_scale: float = 5.0,
+    abs_cap: float = 300.0,
+    max_exp: int = 3,
+) -> float:
+    """Current backoff delay, escalating beyond ``max_s`` after sustained failures."""
+    wait = backoff.current()
+    if backoff.max_s >= escalate_min_max and fails >= threshold:
+        cap = min(abs_cap, backoff.max_s * max_scale)
+        wait = min(cap, max(wait, backoff.max_s * (2 ** min(max_exp, fails - threshold))))
+    return wait
+
+
 class Backoff:
     def __init__(self, min_s: float, max_s: float, *, factor: float = 2.0, jitter: str = "none",
                  spread: float = 0.2, rng: Callable[[], float] = random.random) -> None:

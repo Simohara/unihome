@@ -8,11 +8,12 @@ ours to call.
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
 import aiohttp
+
+from unihome.net.jsonwire import loads_object
 
 _LOG = logging.getLogger(__name__)
 MAX_BODY = 1024 * 1024
@@ -37,11 +38,7 @@ class HubHttp:
             return None
         if len(raw) > MAX_BODY:
             return None
-        try:
-            doc = json.loads(raw)
-        except ValueError:
-            return None
-        return doc if isinstance(doc, dict) else None
+        return loads_object(raw, lossy=False)
 
     async def ha_bridge(self) -> dict[str, Any] | None:
         """Hub's MQTT bridge config + status (password never included by the hub)."""

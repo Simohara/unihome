@@ -50,6 +50,7 @@ from .objects import PROPS, decode_object, event_args
 from .sources import hub_node_id, parse_xiaomihub_datagram, parse_xiaomihub_state
 
 _LOG = logging.getLogger(__name__)
+_MAX_DEVS = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +171,13 @@ class BleAdapter:
 
     def _add(self, info: BleKeyInfo) -> _Dev:
         mac = normalize_mac(info.mac)
+        self._devs.pop(mac, None)
+        while len(self._devs) >= _MAX_DEVS:
+            old_mac, old_dev = next(iter(self._devs.items()))
+            del self._devs[old_mac]
+            old_hub = hub_node_id(old_dev.hub_did or old_dev.did)
+            if self._by_hub_node.get(old_hub) == old_mac:
+                self._by_hub_node.pop(old_hub, None)
         dev = _Dev(
             mac=mac, did=info.did or f"ble_{mac.replace(':', '').lower()}", model=info.model,
             name=info.name, key=info.bindkey, hub_did=info.hub_did,

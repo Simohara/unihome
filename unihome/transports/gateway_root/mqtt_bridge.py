@@ -29,7 +29,9 @@ from unihome.core.types import (
     PropValue,
     TransportKind,
 )
-from unihome.net.backoff import Backoff
+from unihome.net.backoff import Backoff, extended_delay
+from unihome.net.engine import cancel_tasks, record_connected, record_error
+from unihome.transports._common import normalize_excluded
 from unihome.transports.base import (
     AmbiguousTransportError,
     NotSupported,
@@ -81,6 +83,7 @@ class MqttBridge:
         self.client = client
         self.config = config
         self.devices: dict[str, DeviceInfo] = {d.did: d for d in config.devices}
+        self._excluded: set[str] = set()
         self.cache: dict[tuple[str, int, int], PropValue] = {}
         self.cache_ts: dict[tuple[str, int, int], float] = {}
         self.clock: Callable[[], float] = time.monotonic
@@ -115,24 +118,30 @@ class MqttBridge:
 
     async def _open(self) -> None:
         await self.client.connect()
-        await self.client.subscribe(list(self.config.subscribe_topics))
+        try:
+            await self.client.subscribe(list(self.config.subscribe_topics))
+        except BaseException:
+            try:
+                await self.client.disconnect()
+            except Exception:
+                pass
+            raise
         self._set_connected(True)
 
     async def stop(self) -> None:
         self._stopping = True
         self._force_pair_until = 0.0
-        for bt in list(self._bg_tasks):
-            bt.cancel()
+        bg = list(self._bg_tasks)
         self._bg_tasks.clear()
+        await cancel_tasks(bg, exclude_current=False)
         task, self._reconnect_task = self._reconnect_task, None
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+        await cancel_tasks((task,), exclude_current=False)
         self._set_connected(False)
         await self.client.disconnect()
+
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Skip excluded DIDs during push decoding."""
+        self._excluded = normalize_excluded(excluded)
 
     def fresh(self, tup: tuple[str, int, int]) -> bool:
         """True when a cached value exists and is younger than ``cache_ttl``."""
@@ -166,10 +175,7 @@ class MqttBridge:
         backoff = Backoff(self.config.reconnect_min, self.config.reconnect_max, jitter="spread")
         fails = 0
         while not self._stopping:
-            wait = backoff.current()
-            if self.config.reconnect_max >= 10.0 and fails >= 5:
-                cap = min(300.0, self.config.reconnect_max * 5)
-                wait = min(cap, max(wait, self.config.reconnect_max * (2 ** min(3, fails - 5))))
+            wait = extended_delay(backoff, fails)
             await asyncio.sleep(wait)
             if self._stopping:
                 return
@@ -255,23 +261,35 @@ class MqttBridge:
     def _handle_zigbee(self, payload: bytes) -> None:
         self._maybe_force_pair(payload)
         for pv in zigbee_conv.decode_report(payload, res_map=self.config.res_map):
+            if pv.key.did in self._excluded:
+                continue
             self._emit_prop(pv)
         for ev in zigbee_conv.decode_event(payload, res_map=self.config.res_map):
+            if ev.did in self._excluded:
+                continue
             self._touch(ev.did)
             self.bus.publish(EVENT, ev)
 
     def _handle_miio(self, payload: bytes) -> None:
         props, events = ble_conv.decode_ble_event(payload)
         for pv in props:
+            if pv.key.did in self._excluded:
+                continue
             self._emit_prop(pv)
         for ev in events:
+            if ev.did in self._excluded:
+                continue
             self._touch(ev.did)
             self.bus.publish(EVENT, ev)
         gw_did = next((d.did for d in self.devices.values() if mgl03_conv.is_mgl03(d.model)), None)
         for pv in mgl03_conv.decode_miio_props(payload, default_did=gw_did):
+            if pv.key.did in self._excluded:
+                continue
             self._emit_prop(pv)
 
     def _emit_prop(self, pv: PropValue) -> None:
+        if pv.key.did in self._excluded:
+            return
         tup = (pv.key.did, pv.key.siid, pv.key.piid)
         if pv.code == 0:
             now = self.clock()
@@ -293,6 +311,8 @@ class MqttBridge:
     def _touch(self, did: str) -> None:
         """Register an unknown did and mark it online."""
         if did not in self.devices:
+            if len(self.devices) >= 4096:
+                return
             self.devices[did] = DeviceInfo(did=did, model="", parent_did=self.config.host,
                                            online=True)
             self._emit_avail(did, True)
@@ -330,15 +350,16 @@ class GatewayRootTransport(Transport):
             instance_id=f"{self.config.host}:{self.config.port}",
         )
         self.bridge.on_state = self._on_bridge_state
+        self._excluded: set[str] = set()
         self._miio_req_id = 1000
 
     def _on_bridge_state(self, connected: bool) -> None:
-        self.health.connected = connected
-        self.health.state = "connected" if connected else "connecting"
-        if not connected:
-            self.health.last_error = "broker connection lost"
+        if connected:
+            record_connected(self.health, state="connected", clock=None)
         else:
-            self.health.last_error = ""
+            record_error(self.health, "broker connection lost", count=False, disconnect=False)
+            self.health.connected = False
+            self.health.state = "connecting"
 
     # -- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
@@ -370,12 +391,19 @@ class GatewayRootTransport(Transport):
                 self.bridge.disarm_force_pair()
         return res
 
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Skip excluded DIDs in reachability checks and bridge push decoding."""
+        self._excluded = normalize_excluded(excluded)
+        fn = getattr(self.bridge, "set_excluded", None)
+        if callable(fn):
+            fn(self._excluded)
+
     # -- discovery ---------------------------------------------------------
     async def list_devices(self) -> list[DeviceInfo]:
         return list(self.bridge.devices.values())
 
     def can_reach(self, did: str) -> bool:
-        return self.bridge.connected and did in self.bridge.devices
+        return self.bridge.connected and did not in self._excluded and did in self.bridge.devices
 
     # -- control -----------------------------------------------------------
     async def get_props(self, keys: Iterable[PropKey]) -> list[PropValue]:

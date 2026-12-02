@@ -336,3 +336,55 @@ async def test_default_config_zero_config_on_default_ports():
             s.close()
     finally:
         await broker.stop()
+
+
+async def test_set_excluded_skips_can_reach_and_push_decoding(world):
+    broker, hub, rig, make = world
+    t = await make()
+    assert await until(lambda: t.can_reach("5001") and t.can_reach("5002"))
+
+    # Exclude 5001 (even via real DID) -> can_reach False & state pushes ignored
+    t.set_excluded(["5001"])
+    assert not t.can_reach("5001")
+    assert not t.can_reach(nid_of("5001"))
+    assert t.can_reach("5002")
+
+    before_props = len(rig.props)
+    hub.state("5001", {"s2_p1": True})
+    hub.state("5002", {"temperature": 24.1})
+    assert await until(lambda: any(p.key == PropKey(nid_of("5002"), 90, 1) and p.value == 24.1 for p in rig.props))
+    assert not any(p.key.did in ("5001", nid_of("5001")) for p in rig.props[before_props:])
+
+    # Un-exclude restores reachability & push decoding
+    t.set_excluded([])
+    assert t.can_reach("5001")
+    hub.state("5001", {"s2_p1": False})
+    assert await until(lambda: any(p.key.siid == 2 and p.value is False for p in rig.props[before_props:]))
+
+
+async def test_hub_http_guards_deeply_nested_json():
+    import aiohttp
+    from unihome.transports.xiaomihub.hubhttp import HubHttp
+
+    class _DeepResp:
+        status = 200
+
+        class content:
+            @staticmethod
+            async def read(_n):
+                return b'{"a":' * 1500 + b"1" + b"}" * 1500
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _FakeSession:
+        def get(self, *_a, **_kw):
+            return _DeepResp()
+
+    http = HubHttp(_FakeSession(), "http://127.0.0.1:18088")  # type: ignore[arg-type]
+    assert isinstance(http, HubHttp)
+    assert await http.ha_bridge() is None
+    assert isinstance(aiohttp.ClientTimeout(total=1.0), aiohttp.ClientTimeout)

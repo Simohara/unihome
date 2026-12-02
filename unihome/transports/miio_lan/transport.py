@@ -5,7 +5,6 @@ import asyncio
 import contextlib
 import ipaddress
 import itertools
-import json
 import logging
 import random
 import socket
@@ -25,6 +24,9 @@ from unihome.core.types import (
     is_write_ok,
 )
 from unihome.net.backoff import capped_doubling
+from unihome.net.engine import cancel_tasks
+from unihome.net.jsonwire import dumps_bytes
+from unihome.transports._common import normalize_excluded
 from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
 
 from .protocol import (
@@ -230,13 +232,7 @@ class MiioLanTransport(Transport):
                 tasks.append(dev.ka_task)
                 dev.ka_task = None
             dev.subscribed = False
-        for t in tasks:
-            t.cancel()
-        for t in tasks:
-            try:
-                await t
-            except (asyncio.CancelledError, Exception):
-                pass
+        await cancel_tasks(tasks, exclude_current=False)
         self._tasks.clear()
         if self._udp is not None:
             self._udp.close()
@@ -311,7 +307,7 @@ class MiioLanTransport(Transport):
 
     def set_excluded(self, excluded: Iterable[str]) -> None:
         """Stop LAN push probing for excluded DIDs and resume for newly included ones."""
-        self._excluded = {str(x) for x in excluded if x}
+        self._excluded = normalize_excluded(excluded)
         for did, dev in list(self._devs.items()):
             if did in self._excluded:
                 dev.subscribed = False
@@ -477,7 +473,8 @@ class MiioLanTransport(Transport):
                         dev.online = True
                         dev.seen_ev.set()
                         self.bus.publish(DEVICES, (self.kind, [discovered]))
-                        self.bus.publish(AVAILABILITY, (discovered.did, True, self.kind))
+                        if discovered.did not in self._excluded:
+                            self.bus.publish(AVAILABILITY, (discovered.did, True, self.kind))
             else:
                 dev = self._match_dev(addr, reply.did)
                 if dev is None:
@@ -585,7 +582,9 @@ class MiioLanTransport(Transport):
         now = _loop_time()
         dev.last_seen = now
         dev.seen_ev.set()
-        self._mark(dev, True)
+        excluded = dev.info.did in self._excluded
+        if not excluded:
+            self._mark(dev, True)
         if (
             len(self._seen_uplink) > UPLINK_PRUNE_THRESHOLD
             or (now - self._last_uplink_prune) >= PU.DUP_WINDOW
@@ -601,11 +600,11 @@ class MiioLanTransport(Transport):
         while len(self._seen_uplink) > UPLINK_DEDUP_MAX:
             del self._seen_uplink[next(iter(self._seen_uplink))]
         try:
-            pkt = dev.codec.pack(dev.hdr_did, dev.stamp(now), json.dumps(PU.ack(mid)).encode())
+            pkt = dev.codec.pack(dev.hdr_did, dev.stamp(now), dumps_bytes(PU.ack(mid)))
             self._send(pkt, dev.addr)
         except (TransportError, OSError):
             pass
-        if dup:
+        if dup or excluded:
             return
         props, events = PU.parse_uplink(dev.info.did, msg, self.kind)
         for pv in props:
@@ -799,8 +798,8 @@ class MiioLanTransport(Transport):
                 self.health.errors += 1
             dev.rpc_fails += 1
             if dev.rpc_fails >= 3:
-                dev.rpc_backoff_until = time.monotonic() + min(
-                    1800.0, 120.0 * (2 ** min(4, dev.rpc_fails - 3))
+                dev.rpc_backoff_until = time.monotonic() + capped_doubling(
+                    120.0, 1800.0, dev.rpc_fails - 3
                 )
             self._mark(dev, False, last)
         if ambiguous:

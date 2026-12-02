@@ -17,6 +17,7 @@ Client only, like the MQTT path: nothing is advertised and nothing is claimed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Iterable
@@ -26,6 +27,13 @@ from unihome.core import bus as busmod
 from unihome.core.bus import EventBus
 from unihome.core.types import ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind
 from unihome.net.backoff import Backoff
+from unihome.net.engine import cancel_tasks
+from unihome.transports._common import (
+    mark_connected,
+    mark_error,
+    normalize_excluded,
+    parse_devices_bus_payload,
+)
 from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
 
 from .. import protocol as P
@@ -63,6 +71,8 @@ class LinkedXiaomiHubTransport(Transport):
         self._ref_by_did: dict[str, int] = {}
         self._did_by_nid: dict[str, str] = {}
         self._known_dids: set[str] = set()
+        self._excluded: set[str] = set()
+        self._excluded_nids: set[str] = set()
         self._cache: dict[tuple[str, int, int], tuple[Any, float]] = {}
         self._bridge_online: bool | None = None
         self._online: dict[str, bool] = {}   # availability as last published on the outer bus
@@ -86,33 +96,33 @@ class LinkedXiaomiHubTransport(Transport):
         self._state = "searching"
         self.health.state = "searching"
         self._unsub = self.bus.subscribe(busmod.DEVICES, self._on_outer_devices)
-        if self.link_cfg.enabled:
-            self._tasks.append(asyncio.create_task(self._link_loop(), name="xhub-link"))
-            try:
-                await asyncio.wait_for(self._link_ready.wait(), self.link_cfg.first_wait_s)
-            except TimeoutError:
-                pass
-        if not self._link_ready.is_set():
-            # MQTT first sweep is bounded by the fallback; a link that comes up meanwhile wins
-            self._spawn_fallback()
-            waiter = asyncio.ensure_future(self._link_ready.wait())
-            try:
-                await asyncio.wait({self._fb_task, waiter}, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                waiter.cancel()
+        try:
+            if self.link_cfg.enabled:
+                self._tasks.append(asyncio.create_task(self._link_loop(), name="xhub-link"))
+                try:
+                    await asyncio.wait_for(self._link_ready.wait(), self.link_cfg.first_wait_s)
+                except TimeoutError:
+                    pass
+            if not self._link_ready.is_set():
+                # MQTT first sweep is bounded by the fallback; a link that comes up meanwhile wins
+                self._spawn_fallback()
+                waiter = asyncio.ensure_future(self._link_ready.wait())
+                try:
+                    await asyncio.wait({self._fb_task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    waiter.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await waiter
+        except asyncio.CancelledError:
+            await self.stop()
+            raise
 
     async def stop(self) -> None:
         self._stopping = True
         if self._unsub:
             self._unsub()
             self._unsub = None
-        for t in (*self._tasks, *([self._fb_task] if self._fb_task else [])):
-            t.cancel()
-        for t in (*self._tasks, *([self._fb_task] if self._fb_task else [])):
-            try:
-                await t
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+        await cancel_tasks((*self._tasks, self._fb_task), exclude_current=False)
         self._tasks, self._fb_task = [], None
         if self._grace:
             self._grace.cancel()
@@ -209,6 +219,7 @@ class LinkedXiaomiHubTransport(Transport):
     async def _link_loop(self) -> None:
         lc = self.link_cfg
         backoff = Backoff(lc.reconnect_min_s, lc.reconnect_max_s, jitter="spread")
+        stable_s = min(15.0, max(0.2, lc.reconnect_max_s))
         while not self._stopping:
             client = await self._connect_link()
             if client is None:
@@ -216,7 +227,7 @@ class LinkedXiaomiHubTransport(Transport):
                     self._spawn_fallback()
                 await asyncio.sleep(backoff.next())
                 continue
-            backoff.reset()
+            connected_at = time.monotonic()
             self._activate_link()
             await self._stop_fallback()
             await client.closed.wait()
@@ -232,7 +243,11 @@ class LinkedXiaomiHubTransport(Transport):
                 detail = "closed"
             self._note_error(f"link lost: {detail}")
             self._link_lost()
-            await asyncio.sleep(lc.reconnect_min_s)
+            if (time.monotonic() - connected_at) >= stable_s:
+                backoff.reset()
+                await asyncio.sleep(lc.reconnect_min_s)
+            else:
+                await asyncio.sleep(backoff.next())
 
     def _activate_link(self) -> None:
         if self._active != "link":
@@ -240,15 +255,14 @@ class LinkedXiaomiHubTransport(Transport):
         self._active = "link"
         self._link_ready.set()
         self._state = "connected"
-        self._last_error = ""
-        h = self.health
-        h.connected, h.state, h.last_ok, h.last_error = True, "connected", time.monotonic(), ""
+        mark_connected(self, state="connected")
         if self._grace:
             self._grace.cancel()
             self._grace = None
         self._emit_devices()
         for did, info in self._devs.items():
-            self._publish_avail(did, self._link_online(info))
+            if not self._is_excluded(did):
+                self._publish_avail(did, self._link_online(info))
         self._retire_missing()
 
     def _retire_missing(self) -> None:
@@ -291,6 +305,8 @@ class LinkedXiaomiHubTransport(Transport):
             if self._fallback is not None or self._stopping or self._link_ready.is_set():
                 return
             fb = XiaomiHubTransport(self._ibus, self.cfg)
+            if self._excluded:
+                fb.set_excluded(self._excluded)
             self._fallback = fb
             if self._active is None:
                 self._active = "mqtt"
@@ -315,19 +331,35 @@ class LinkedXiaomiHubTransport(Transport):
             if fb is not None:
                 await fb.stop()
 
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Skip excluded DIDs in reachability checks and push decoding, including fallback."""
+        self._excluded = normalize_excluded(excluded)
+        self._excluded_nids = {self._nid_for(d) for d in self._excluded}
+        if self._fallback is not None:
+            self._fallback.set_excluded(self._excluded)
+
+    @staticmethod
+    def _nid_for(did: str) -> str:
+        return did if P.NODE_ID_RE.fullmatch(did) else P.node_id_for_did(did)
+
+    def _is_excluded(self, did: str) -> bool:
+        return did in self._excluded or self._nid_for(did) in self._excluded_nids
+
     # fallback private bus -> outer bus, only while MQTT is the active channel
     def _fb_prop(self, pv: PropValue) -> None:
-        if self._active == "mqtt":
+        if self._active == "mqtt" and not self._is_excluded(pv.key.did):
             self.bus.publish(busmod.PROP, pv)
 
     def _fb_event(self, ev: Event) -> None:
-        if self._active == "mqtt":
+        if self._active == "mqtt" and not self._is_excluded(ev.did):
             self.bus.publish(busmod.EVENT, ev)
 
     def _fb_avail(self, payload: Any) -> None:
         if self._active != "mqtt":
             return
         did, online, _src = payload
+        if self._is_excluded(did):
+            return
         if online:
             self._state = "connected"
             self.health.connected, self.health.state = True, "connected"
@@ -340,12 +372,12 @@ class LinkedXiaomiHubTransport(Transport):
             self.bus.publish(busmod.DEVICES, (self.kind, payload[1]))
 
     def _on_outer_devices(self, payload: Any) -> None:
-        try:
-            source, infos = payload
-        except (TypeError, ValueError):
+        parsed = parse_devices_bus_payload(payload)
+        if parsed is None:
             return
+        source, infos = parsed
         if source != self.kind:
-            for d in infos or ():
+            for d in infos:
                 did = getattr(d, "did", None)
                 if did:
                     self._known_dids.add(str(did))
@@ -358,9 +390,7 @@ class LinkedXiaomiHubTransport(Transport):
         self.bus.publish(busmod.AVAILABILITY, (did, online, self.kind))
 
     def _note_error(self, msg: str) -> None:
-        self._last_error = msg
-        self.health.errors += 1
-        self.health.last_error = msg
+        mark_error(self, msg)
 
     # ---- link inbound -------------------------------------------------
     def _link_online(self, info: DeviceInfo) -> bool:
@@ -391,6 +421,9 @@ class LinkedXiaomiHubTransport(Transport):
         self._did_by_ref = by_ref
         self._ref_by_did = {d: r for r, d in by_ref.items()}
         self._did_by_nid = {str(i.extra["node_id"]): d for d, i in devs.items()}
+        if self._cache:
+            for k in [k for k in self._cache if k[0] not in devs]:
+                del self._cache[k]
 
     def _apply_snapshot(self, snap: Any) -> None:
         if not isinstance(snap, dict):
@@ -417,14 +450,19 @@ class LinkedXiaomiHubTransport(Transport):
                         and isinstance(rec[2], int)):
                     continue
                 did = self._did(rec[0])
-                if did is None:
+                if did is None or self._is_excluded(did):
                     continue
                 self._cache[(did, rec[1], rec[2])] = (rec[3], now)
                 self.bus.publish(busmod.PROP, PropValue(PropKey(did, rec[1], rec[2]), rec[3], 0, now, self.kind))
             self.health.last_ok = now
         elif ftype == C.EVENT and isinstance(body, list) and len(body) >= 3:
             did = self._did(body[0])
-            if did is not None and isinstance(body[1], int) and isinstance(body[2], int):
+            if (
+                did is not None
+                and not self._is_excluded(did)
+                and isinstance(body[1], int)
+                and isinstance(body[2], int)
+            ):
                 args = body[3] if len(body) > 3 and isinstance(body[3], list) else []
                 args = [a for a in args if isinstance(a, dict)][:32]
                 self.bus.publish(busmod.EVENT, Event(did, body[1], body[2], args, now, self.kind))
@@ -432,19 +470,23 @@ class LinkedXiaomiHubTransport(Transport):
             for rec in body:
                 if isinstance(rec, list) and len(rec) >= 2 and isinstance(rec[1], bool):
                     did = self._did(rec[0])
-                    if did is not None:
-                        self._devs[did].online = rec[1]
-                        self._publish_avail(did, self._link_online(self._devs[did]))
+                    dev = self._devs.get(did) if did is not None else None
+                    if dev is not None:
+                        dev.online = rec[1]
+                        if not self._is_excluded(did):  # type: ignore[arg-type]
+                            self._publish_avail(did, self._link_online(dev))  # type: ignore[arg-type]
         elif ftype == C.BRIDGE and isinstance(body, list) and body and isinstance(body[0], bool):
             self._bridge_online = body[0]
             self._state = "connected" if body[0] else "hub_offline"
             for did, info in self._devs.items():
-                self._publish_avail(did, self._link_online(info))
+                if not self._is_excluded(did):
+                    self._publish_avail(did, self._link_online(info))
         elif ftype == C.DEVICES:
             self._set_devices(body)
             self._emit_devices()
             for did, info in self._devs.items():
-                self._publish_avail(did, self._link_online(info))
+                if not self._is_excluded(did):
+                    self._publish_avail(did, self._link_online(info))
             self._retire_missing()
 
     def _did(self, ref: Any) -> str | None:
@@ -491,9 +533,11 @@ class LinkedXiaomiHubTransport(Transport):
         return await fb.list_devices() if fb else []
 
     def can_reach(self, did: str) -> bool:
+        if self._is_excluded(did):
+            return False
         if self._link() is not None:
             real = self._resolve(did)
-            if real is None:
+            if real is None or self._is_excluded(real):
                 return False
             dev = self._devs[real]
             return self._link_online(dev) or (

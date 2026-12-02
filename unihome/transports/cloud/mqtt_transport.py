@@ -16,7 +16,9 @@ from typing import Any
 from unihome.core import bus as topics
 from unihome.core.bus import EventBus
 from unihome.core.types import ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind
+from unihome.net.engine import cancel_tasks, record_connected
 from unihome.net.jsonwire import loads
+from unihome.transports._common import normalize_excluded, parse_devices_bus_payload
 from unihome.transports.base import NotSupported, Transport, TransportError
 from unihome.transports.cloud.mqtt_client import MqttClient
 from unihome.transports.cloud.oauth import OAuthClient
@@ -71,6 +73,7 @@ class CloudMqttTransport(Transport):
         )
         self.client_uuid = client_uuid or secrets.token_hex(16)
         self._force_refresh = False
+        self._last_token: str | None = None
         self._watched: set[str] = set()
         self._pending_watch: set[str] = set()
         self._known_dids: set[str] = set(self._initial_dids)
@@ -102,34 +105,34 @@ class CloudMqttTransport(Transport):
     async def _credentials(self) -> tuple[str | None, str | None]:
         force, self._force_refresh = self._force_refresh, False
         try:
-            token = await self.oauth.access_token(force_refresh=force)
+            if force and isinstance(self.oauth, OAuthClient) and self._last_token is not None:
+                token = await self.oauth.access_token(force_refresh=True, failed_token=self._last_token)
+            else:
+                token = await self.oauth.access_token(force_refresh=force)
         except TransportError as e:
-            self.health.last_error = str(e)[:200]
+            self._record_error(e, count=False)
             raise ConnectionError("cloud token unavailable") from e
+        self._last_token = token
         return self.oauth.client_id, token
 
     def _on_auth_failed(self) -> None:
-        self.health.errors += 1
-        self.health.last_error = "broker rejected credentials"
+        self._record_error("broker rejected credentials")
         self._force_refresh = True
 
     def _on_connect(self) -> None:
-        self.health.connected = True
-        self.health.state = "connected"
-        self.health.last_error = ""
+        record_connected(self.health, state="connected")
 
     def _on_disconnect(self, err: BaseException | None) -> None:
         self.health.connected = False
         self.health.state = "idle"
         if err is not None:
-            self.health.errors += 1
-            self.health.last_error = type(err).__name__
+            self._record_error(type(err).__name__)
 
     def _on_bus_devices(self, payload: Any) -> None:
-        try:
-            _src, infos = payload
-        except (TypeError, ValueError):
+        parsed = parse_devices_bus_payload(payload)
+        if parsed is None:
             return
+        _src, infos = parsed
         dids: list[str] = []
         seen: set[str] = set()
         for d in infos:
@@ -179,11 +182,9 @@ class CloudMqttTransport(Transport):
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None
-        for t in tuple(self._watch_tasks):
-            t.cancel()
-        if self._watch_tasks:
-            await asyncio.gather(*tuple(self._watch_tasks), return_exceptions=True)
-            self._watch_tasks.clear()
+        tasks = list(self._watch_tasks)
+        self._watch_tasks.clear()
+        await cancel_tasks(tasks, exclude_current=False)
         self._pending_watch.clear()
         await self.client.stop()
         self.health.connected = False
@@ -191,15 +192,26 @@ class CloudMqttTransport(Transport):
 
     async def set_excluded(self, excluded: Iterable[str]) -> None:
         """Unsubscribe excluded DIDs and re-watch any newly included DIDs."""
-        self._excluded = {str(x) for x in excluded if x}
-        for did in [d for d in self._watched if d in self._excluded]:
-            await self.unwatch(did)
+        self._excluded = normalize_excluded(excluded)
+        to_unwatch = [d for d in self._watched if d in self._excluded]
+        if to_unwatch:
+            self._pending_watch.difference_update(to_unwatch)
+            self._watched.difference_update(to_unwatch)
+            topics_to_unsub = [t for d in to_unwatch for t in device_topics(d)]
+            await self._unsubscribe_topics(topics_to_unsub)
         add_back = [
             d for d in sorted(self._known_dids)
             if d not in self._excluded and d not in self._watched and d not in self._pending_watch
         ]
         if add_back:
             await self.watch(add_back)
+
+    async def _unsubscribe_topics(self, topic_list: list[str]) -> None:
+        for t in topic_list:
+            try:
+                await self.client.unsubscribe(t)
+            except Exception as exc:
+                _LOG.debug("cloud mqtt: unsubscribe failed (%s)", type(exc).__name__)
 
     async def watch(self, dids: Iterable[str]) -> None:
         raw_dids = [did for did in dids if _is_cloud_watchable_did(did)]
@@ -213,14 +225,16 @@ class CloudMqttTransport(Transport):
             for did in did_list:
                 if did in self._watched:
                     continue
-                self._watched.add(did)
                 self._pending_watch.discard(did)
-                for t in device_topics(did):
-                    new_subs[t] = 1
-                    if callable(add_sub):
+                if callable(add_sub):
+                    self._watched.add(did)
+                    for t in device_topics(did):
+                        new_subs[t] = 1
                         add_sub(t, qos=1)
-                    else:
+                else:
+                    for t in device_topics(did):
                         await self.client.subscribe(t, qos=1)
+                    self._watched.add(did)
         finally:
             self._pending_watch.difference_update(did_list)
         if new_subs and callable(add_sub) and self.client.connected:
@@ -233,8 +247,7 @@ class CloudMqttTransport(Transport):
         self._pending_watch.discard(did)
         if did in self._watched:
             self._watched.discard(did)
-            for t in device_topics(did):
-                await self.client.unsubscribe(t)
+            await self._unsubscribe_topics(device_topics(did))
 
     @property
     def watched(self) -> frozenset[str]:

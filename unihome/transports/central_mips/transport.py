@@ -22,7 +22,9 @@ from unihome.core.types import (
     TransportKind,
     is_write_ok,
 )
-from unihome.net.backoff import Backoff
+from unihome.net.backoff import Backoff, capped_doubling, extended_delay
+from unihome.net.engine import cancel_tasks, chunked, record_connected
+from unihome.transports._common import normalize_excluded
 from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
 
 from . import mdns, protocol as P
@@ -114,6 +116,7 @@ class CentralMipsTransport(Transport):
         self._rediscover = cfg.rediscover_interval
         self._cert_gen: int | None = None
         self._drop_task: asyncio.Task | None = None
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         # idle | waiting_certs | cert_rejected | no_hub | connecting | connected | disabled
         self.state = "idle"
         self._cert_pem: bytes | None = None
@@ -199,13 +202,9 @@ class CentralMipsTransport(Transport):
 
     async def stop(self) -> None:
         self._stopping = True
-        for t in (self._supervisor, self._refresh_task, self._drop_task):
-            if t is not None and not t.done():
-                t.cancel()
-                try:
-                    await t
-                except (asyncio.CancelledError, Exception):
-                    pass
+        bg = list(self._bg_tasks)
+        self._bg_tasks.clear()
+        await cancel_tasks((self._supervisor, self._refresh_task, self._drop_task, *bg), exclude_current=False)
         self._supervisor = self._refresh_task = self._drop_task = None
         await self._drop("stopped", publish=True)
 
@@ -241,17 +240,14 @@ class CentralMipsTransport(Transport):
                     else:
                         await asyncio.sleep(wait)
                 elif self._devlist_timeouts >= 2:
-                    wait = min(600.0, self._rmax * (2 ** min(4, self._devlist_timeouts - 1)))
+                    wait = capped_doubling(self._rmax, 600.0, self._devlist_timeouts - 1)
                     waiter = getattr(self.cert_provider, "wait_changed", None)
                     if waiter is not None:
                         await waiter(wait, since=self._cert_gen)
                     else:
                         await asyncio.sleep(wait)
                 else:
-                    wait = backoff.current()
-                    if self._rmax >= 10.0 and self._consec_fails >= 5:
-                        cap = min(300.0, self._rmax * 5)
-                        wait = min(cap, max(wait, self._rmax * (2 ** min(3, self._consec_fails - 5))))
+                    wait = extended_delay(backoff, self._consec_fails)
                     await asyncio.sleep(wait)
             try:
                 await self._connect_once()
@@ -302,7 +298,9 @@ class CentralMipsTransport(Transport):
         try:
             res = report()
             if inspect.isawaitable(res):
-                asyncio.get_running_loop().create_task(res)
+                t = asyncio.get_running_loop().create_task(res)
+                self._bg_tasks.add(t)
+                t.add_done_callback(self._bg_tasks.discard)
         except Exception:
             _LOG.exception("central_mips: cert provider auth-failure hook failed")
 
@@ -495,14 +493,16 @@ class CentralMipsTransport(Transport):
                 self._initial_setup = False
             with contextlib.suppress(Exception):
                 await client.ping(timeout=2.0)
+        except asyncio.CancelledError:
+            await self._drop("cancelled", publish=False)
+            self.state = "idle"
+            raise
         except (MqttError, TransportError) as exc:
             await self._drop(str(exc), publish=False)
             self.state = "idle"
             raise TransportError(f"session setup failed: {exc}") from exc
         self.state = "connected"
-        self.health.connected = True
-        self.health.last_ok = time.monotonic()
-        self.health.last_error = ""
+        record_connected(self.health, state="connected")
         self._ever_connected = True
         self.idle_hub = False
         _LOG.info(
@@ -512,7 +512,10 @@ class CentralMipsTransport(Transport):
 
     def _on_close(self, exc: BaseException | None) -> None:
         self._note_error(f"link lost: {type(exc).__name__ if exc else 'closed'}")
-        self._drop_task = asyncio.get_running_loop().create_task(self._drop("link lost", publish=True))
+        if self._stopping:
+            return
+        if self._drop_task is None or self._drop_task.done():
+            self._drop_task = asyncio.get_running_loop().create_task(self._drop("link lost", publish=True))
 
     async def _drop(self, reason: str, *, publish: bool) -> None:
         client, self._mqtt = self._mqtt, None
@@ -660,11 +663,14 @@ class CentralMipsTransport(Transport):
                 self.bus.publish(B.AVAILABILITY, B.AvailEvent(d.did, d.online, self.kind, origin=self))
         for did in old.keys() - self._devices.keys():
             self.bus.publish(B.AVAILABILITY, B.AvailEvent(did, False, self.kind, origin=self))
+            lock = self._did_locks.get(did)
+            if lock is not None and not lock.locked():
+                self._did_locks.pop(did, None)
         self.bus.publish(B.DEVICES, B.DevicesEvent(self.kind, list(devs), origin=self))
 
     async def set_excluded(self, excluded: Iterable[str]) -> None:
         """Stop MQTT subscriptions for excluded DIDs and re-subscribe newly included ones."""
-        self._excluded = {str(x) for x in excluded if x}
+        self._excluded = normalize_excluded(excluded)
         if self._mqtt is not None and self.connected:
             try:
                 await self._sync_subscriptions()
@@ -681,8 +687,7 @@ class CentralMipsTransport(Transport):
             if did not in self._excluded and d.extra.get("pushAvailable") is not False
         }
         new = [did for did in want if did not in self._subscribed]
-        for i in range(0, len(new), _SUB_CHUNK // 2):
-            chunk = new[i:i + _SUB_CHUNK // 2]
+        for chunk in chunked(new, max(1, _SUB_CHUNK // 2)):
             filters = []
             for did in chunk:
                 filters += [
@@ -692,15 +697,15 @@ class CentralMipsTransport(Transport):
             await client.subscribe(filters)
             self._subscribed.update(chunk)
         gone = [did for did in self._subscribed if did not in want]
-        if gone:
+        for chunk in chunked(gone, max(1, _SUB_CHUNK // 2)):
             filters = []
-            for did in gone:
+            for did in chunk:
                 filters += [
                     P.prop_filter(did, local_bus=self._local_bus),
                     P.event_filter(did, local_bus=self._local_bus),
                 ]
             await client.unsubscribe(filters)
-            self._subscribed.difference_update(gone)
+            self._subscribed.difference_update(chunk)
 
     def can_reach(self, did: str) -> bool:
         if not self.connected or did in self._excluded:

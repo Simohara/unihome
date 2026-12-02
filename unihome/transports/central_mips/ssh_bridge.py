@@ -29,6 +29,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
+from unihome.net.engine import kill_process
+
 _LOG = logging.getLogger(__name__)
 
 _HOST_RE = re.compile(r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]{0,252})$")
@@ -272,10 +274,7 @@ async def _default_runner(argv: list[str], env: dict[str, str] | None, timeout: 
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError):
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        with contextlib.suppress(Exception):
-            await proc.wait()
+        await kill_process(proc)
         raise
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
@@ -490,14 +489,4 @@ class CentralSshBridge:
             with contextlib.suppress(OSError):
                 os.unlink(self._askpass)
             self._askpass = None
-        if proc is not None:
-            if getattr(proc, "returncode", None) is None:
-                with contextlib.suppress(ProcessLookupError, OSError):
-                    proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), 1.5)
-                except (TimeoutError, Exception):
-                    with contextlib.suppress(ProcessLookupError, OSError):
-                        proc.kill()
-                    with contextlib.suppress(Exception):
-                        await proc.wait()
+        await kill_process(proc)

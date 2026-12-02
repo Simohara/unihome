@@ -381,3 +381,43 @@ async def test_initial_devlist_timeout_parks_idle_hub_with_zero_errors(hub, pki)
         assert t.health.last_error == ""
     finally:
         await t.stop()
+
+
+async def test_sync_subscriptions_chunks_unsubscribe_and_browser_closes_socket_on_error(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from unihome.core.types import DeviceInfo
+    from unihome.transports.central_mips.browser import OneShotBrowser
+
+    t = CentralMipsTransport(EventBus(), CentralMipsConfig(host="127.0.0.1"))
+    t._mqtt = MagicMock()
+    t._mqtt.connected = True
+    t._mqtt.subscribe = AsyncMock()
+    t._mqtt.unsubscribe = AsyncMock()
+    t.state = "connected"
+    t._devices = {
+        str(1000 + i): DeviceInfo(did=str(1000 + i), model="fake.plug.v1", name=f"d{i}", extra={"pushAvailable": True})
+        for i in range(40)
+    }
+    await t._sync_subscriptions()
+    assert len(t._subscribed) == 40
+    # Exclude 35 devices -> unsubscribe must be chunked (chunks of 16 devices = 32 filters, so 3 calls)
+    await t.set_excluded([str(1000 + i) for i in range(35)])
+    assert len(t._subscribed) == 5
+    assert t._mqtt.unsubscribe.await_count == 3
+
+    closed = []
+
+    class _FakeSock:
+        def setblocking(self, _v):
+            pass
+
+        def setsockopt(self, *_a):
+            raise OSError("boom")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr("unihome.transports.central_mips.browser.socket.socket", lambda *_a: _FakeSock())
+    with pytest.raises(OSError):
+        await OneShotBrowser().browse("_miot-central._tcp.local", 0.1)
+    assert closed == [True]

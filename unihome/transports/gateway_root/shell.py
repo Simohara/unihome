@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from unihome.net.engine import kill_process, safe_close_writer
+
 _LOG = logging.getLogger(__name__)
 
 # Telnet protocol bytes we must handle well enough to refuse every option.
@@ -150,12 +152,16 @@ class TelnetShell:
 
     async def connect(self) -> None:
         self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
-        await self._read_until(self._login_prompt, timeout=10)
-        await self._send_line(self.username)
-        if self._password:
-            await self._read_until(self._password_prompt, timeout=10)
-            await self._send_line(self._password)
-        await self._read_until(self._shell_prompt, timeout=10)
+        try:
+            await self._read_until(self._login_prompt, timeout=10)
+            await self._send_line(self.username)
+            if self._password:
+                await self._read_until(self._password_prompt, timeout=10)
+                await self._send_line(self._password)
+            await self._read_until(self._shell_prompt, timeout=10)
+        except BaseException:
+            await self.close()
+            raise
         _LOG.info("telnet shell ready on %s:%s", self.host, self.port)
 
     async def run(self, command: str, *, timeout: float = 15.0) -> ShellResult:
@@ -176,14 +182,8 @@ class TelnetShell:
         return ShellResult(stdout="\n".join(body).strip(), exit_code=code)
 
     async def close(self) -> None:
-        if self._writer is not None:
-            self._writer.close()
-            try:
-                await self._writer.wait_closed()
-            except Exception:  # pragma: no cover - best effort
-                pass
-            self._writer = None
-            self._reader = None
+        w, self._writer, self._reader = self._writer, None, None
+        await safe_close_writer(w, timeout=1.0)
 
     # -- internals ---------------------------------------------------------
     async def _send_line(self, line: str) -> None:
@@ -227,6 +227,8 @@ class TelnetShell:
             raw = bytes(self._pending) + chunk
             await self._handle_negotiation(raw)
             clean, self._pending = _strip_telnet(bytearray(raw))
+            if len(self._buf) + len(clean) > 1 << 20:
+                raise ConnectionError("telnet output exceeded buffer limit")
             self._buf.extend(clean)
         idx = self._buf.index(needle) + len(needle)
         out = bytes(self._buf[:idx])
@@ -281,8 +283,8 @@ class SshShell:
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except TimeoutError:
-            proc.kill()
+        except (TimeoutError, asyncio.CancelledError):
+            await kill_process(proc)
             raise
         return ShellResult(
             stdout=out.decode("utf-8", "replace").strip(),

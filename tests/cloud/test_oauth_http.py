@@ -213,3 +213,41 @@ async def test_s8_wrong_state_keeps_pending_login(cloud):
         await c.exchange_code("fake-code", state="forged")
     await c.exchange_code("fake-code", state="st1")  # the real redirect still works
     await c.close()
+
+
+async def test_concurrent_401_triggers_single_oauth_refresh(cloud, monkeypatch):
+    import asyncio
+
+    client = await logged_in(cloud)
+    api = OAuthApi(client)
+    t = CloudHttpTransport(EventBus(), api, list_on_start=False)
+    before = len(cloud.token_calls)
+    first_tok = cloud.access_token
+
+    orig_post = api._post
+
+    async def synchronized_post(path, payload, token):
+        if token == first_tok:
+            await asyncio.sleep(0.02)
+            return 401, None
+        return await orig_post(path, payload, token)
+
+    monkeypatch.setattr(api, "_post", synchronized_post)
+    r1, r2 = await asyncio.gather(
+        t.get_props([PropKey("1001", 2, 1)]),
+        t.get_props([PropKey("1001", 2, 1)]),
+    )
+    assert r1[0].value is True and r2[0].value is True
+    assert len(cloud.token_calls) == before + 1
+    await t.stop()
+
+
+async def test_cloud_http_set_excluded(cloud):
+    t = CloudHttpTransport(EventBus(), OAuthApi(await logged_in(cloud)))
+    await t.start()
+    assert t.can_reach("1001") and t.can_reach("1002")
+    t.set_excluded(["1001"])
+    assert not t.can_reach("1001") and t.can_reach("1002")
+    t.set_excluded([])
+    assert t.can_reach("1001")
+    await t.stop()

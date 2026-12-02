@@ -159,3 +159,123 @@ async def test_stop_disconnects(bus, fake_mqtt):
 
 async def test_supports_push(bus, fake_mqtt):
     assert _transport(bus, fake_mqtt).supports_push is True
+
+
+async def test_set_excluded_skips_can_reach_and_push_decoding(bus, fake_mqtt):
+    props, events, avail = [], [], []
+    bus.subscribe(PROP, props.append)
+    bus.subscribe(EVENT, events.append)
+    bus.subscribe(AVAILABILITY, avail.append)
+
+    t = _transport(
+        bus,
+        fake_mqtt,
+        devices=[
+            DeviceInfo(did="lumi.111", model="lumi.plug.v1", online=True),
+            DeviceInfo(did="lumi.222", model="lumi.sensor.v1", online=True),
+        ],
+    )
+    await t.start()
+    t.set_excluded(["lumi.111", "blt.3.skip"])
+    assert not t.can_reach("lumi.111")
+    assert t.can_reach("lumi.222")
+
+    await fake_mqtt.feed("zigbee/recv", b'{"cmd":"report","did":"lumi.111","mi_spec":[{"siid":2,"piid":1,"value":true}]}')
+    await fake_mqtt.feed("zigbee/recv", b'{"cmd":"report","did":"lumi.111","mi_spec":[{"siid":3,"eiid":1}]}')
+    await fake_mqtt.feed(
+        "miio/report",
+        b'{"method":"_async.ble_event","params":{"dev":{"did":"blt.3.skip"},"evt":[{"eid":4100,"edata":"e400"}]}}',
+    )
+    await fake_mqtt.feed("zigbee/recv", b'{"cmd":"report","did":"lumi.222","mi_spec":[{"siid":2,"piid":1,"value":42}]}')
+
+    assert [p.key.did for p in props] == ["lumi.222"]
+    assert events == []
+    assert not any(a.did in ("lumi.111", "blt.3.skip") for a in avail)
+
+    t.set_excluded([])
+    assert t.can_reach("lumi.111")
+    await fake_mqtt.feed("zigbee/recv", b'{"cmd":"report","did":"lumi.111","mi_spec":[{"siid":2,"piid":1,"value":false}]}')
+    assert [p.key.did for p in props] == ["lumi.222", "lumi.111"]
+    await t.stop()
+
+
+async def test_bridge_open_disconnects_on_subscribe_failure(bus):
+    class _SubFailClient:
+        def __init__(self):
+            self.disconnected = False
+
+        def on_message(self, _h):
+            pass
+
+        async def connect(self):
+            pass
+
+        async def subscribe(self, _topics):
+            raise ConnectionError("sub failed")
+
+        async def publish(self, _t, _p, *, qos=0):
+            pass
+
+        async def disconnect(self):
+            self.disconnected = True
+
+    c = _SubFailClient()
+    t = _transport(bus, c)
+    with pytest.raises(ConnectionError):
+        await t.start()
+    assert c.disconnected is True
+
+
+async def test_telnet_connect_failure_closes_socket_and_ssh_timeout_waits(monkeypatch):
+    import asyncio
+    from unihome.transports.gateway_root.shell import SshShell, TelnetShell
+
+    closed = []
+
+    class _FakeReader:
+        async def read(self, _n):
+            return b""  # triggers ConnectionError immediately
+
+    class _FakeWriter:
+        def close(self):
+            closed.append("close")
+
+        async def wait_closed(self):
+            closed.append("wait")
+
+    async def fake_open(*_a, **_kw):
+        return _FakeReader(), _FakeWriter()
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    sh = TelnetShell("127.0.0.1")
+    with pytest.raises(ConnectionError):
+        await sh.connect()
+    assert closed == ["close", "wait"]
+
+    proc_events = []
+
+    class _FakeProc:
+        returncode = None
+
+        async def communicate(self):
+            await asyncio.sleep(10)
+            return b"", b""
+
+        def terminate(self):
+            proc_events.append("terminate")
+
+        def kill(self):
+            proc_events.append("kill")
+
+        async def wait(self):
+            proc_events.append("wait")
+            self.returncode = -9
+
+    async def fake_exec(*_a, **_kw):
+        return _FakeProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    ssh = SshShell("127.0.0.1")
+    with pytest.raises(TimeoutError):
+        await ssh.run("echo hi", timeout=0.02)
+    assert "wait" in proc_events

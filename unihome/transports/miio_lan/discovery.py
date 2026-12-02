@@ -49,10 +49,14 @@ async def discover(
         raise ValueError("discover target must be an IPv4 literal") from None
     loop = asyncio.get_running_loop()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    sock.setblocking(False)
-    sock.bind((bind_host, 0))
-    udp, proto = await loop.create_datagram_endpoint(_Collect, sock=sock)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.setblocking(False)
+        sock.bind((bind_host, 0))
+        udp, proto = await loop.create_datagram_endpoint(_Collect, sock=sock)
+    except BaseException:
+        sock.close()
+        raise
     try:
         for _ in range(max(1, repeats)):
             udp.sendto(HELLO, (ip, port))

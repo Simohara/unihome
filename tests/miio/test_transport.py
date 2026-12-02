@@ -526,3 +526,43 @@ async def test_miio_lan_retry_recovery_has_zero_errors_and_exhausted_retry_count
     finally:
         await t.stop()
         dev.close()
+
+
+async def test_miio_lan_uplink_skips_excluded_did_and_discover_closes_sock_on_error(bus, fake, monkeypatch):
+    from unihome.core.bus import PROP
+
+    t = await make(bus, info(fake), subscribe=True)
+    props = []
+    bus.subscribe(PROP, props.append)
+    try:
+        dev = t._devs[DID]
+        t.set_excluded([DID])
+        assert not t.can_reach(DID)
+        t._on_uplink(dev, 77, {"id": 77, "method": "properties_changed", "params": [{"siid": 2, "piid": 1, "value": True}]})
+        assert props == []
+        t.set_excluded([])
+        assert t.can_reach(DID)
+        t._on_uplink(dev, 78, {"id": 78, "method": "properties_changed", "params": [{"siid": 2, "piid": 1, "value": False}]})
+        assert len(props) == 1 and props[0].value is False
+    finally:
+        await t.stop()
+
+    closed = []
+
+    class _FakeSock:
+        def setsockopt(self, *_a):
+            pass
+
+        def setblocking(self, _v):
+            pass
+
+        def bind(self, _addr):
+            raise OSError("bind failed")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr("unihome.transports.miio_lan.discovery.socket.socket", lambda *_a: _FakeSock())
+    with pytest.raises(OSError):
+        await discover("127.0.0.1")
+    assert closed == [True]

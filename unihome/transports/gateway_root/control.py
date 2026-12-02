@@ -12,10 +12,11 @@ command ``reboot`` and needs the root shell, so it also needs the root confirm w
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from unihome.net.jsonwire import dumps_bytes
 
 RES_PAIR = "8.0.2109"
 RES_PAIR_DISCOVERED = "8.0.2110"
@@ -117,7 +118,7 @@ async def execute(p: ControlPlan, *, dry_run: bool = True, confirm: str | None =
     out["dry_run"] = False
     for step in p.steps:
         if step.via == "mqtt":
-            await publish(step.target, json.dumps(step.payload, separators=(",", ":")).encode())
+            await publish(step.target, dumps_bytes(step.payload))
             out["results"].append({"step": step.summary, "ok": True})
         else:
             connected = False

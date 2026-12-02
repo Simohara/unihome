@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from unihome.core.types import DeviceInfo
+from unihome.net.engine import kill_process
+from unihome.net.jsonwire import loads
 
 from .shell import ShellResult, ShellRunner
 
@@ -83,8 +85,8 @@ def _send_miio_udp_sync(ip: str, token: str, method: str, params_raw: str, timeo
     )
 
     try:
-        params = json.loads(params_raw) if params_raw.strip() else []
-    except json.JSONDecodeError:
+        params = loads(params_raw) if params_raw.strip() else []
+    except ValueError:
         params = [params_raw]
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(max(1.0, min(float(timeout), 10.0)))
@@ -133,16 +135,10 @@ class LocalExecRunner:
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await kill_process(proc)
             return ShellResult(stdout="", stderr="timed out", exit_code=124)
         except BaseException:
-            if proc.returncode is None:
-                proc.kill()
-                try:
-                    await proc.wait()
-                except BaseException:
-                    pass
+            await kill_process(proc)
             raise
         return ShellResult(
             stdout=out.decode("utf-8", "replace").strip(),

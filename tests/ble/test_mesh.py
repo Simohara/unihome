@@ -116,3 +116,37 @@ def test_miot_values():
     assert m.decode_miot_value("uint32", b"\x01") is None
     assert m.decode_miot_value("", b"\x07") == 7
     assert m.encode_miot_value("uint16", 513) == b"\x01\x02"
+
+
+def test_mesh_replay_lru_eviction_preserves_recent_nodes():
+    d = _dec()
+    # Record MAX_REPLAY distinct sources; oldest source is evicted, recent ones keep replay guard
+    for i in range(m.MAX_REPLAY):
+        assert d._fresh(0x1000 + i, 0, 1) is True
+    assert d._fresh(0x1000 + m.MAX_REPLAY, 0, 1) is True
+    assert len(d._replay) == m.MAX_REPLAY
+    # Most recent node (0x1000 + MAX_REPLAY - 1) is still protected against replay
+    assert d._fresh(0x1000 + m.MAX_REPLAY - 1, 0, 1) is False
+    # Oldest node (0x1000) was evicted
+    assert 0x1000 not in d._replay
+
+
+def test_mesh_segment_mismatch_rejected():
+    access = m.OP_MIOT_STATUS + bytes([2, 1]) + bytes(range(20))
+    seq_zero, src, dst, iv = 0x0042, 0x31, 1, 0
+    seq0 = 0x000042
+    enc = m.encrypt_access(APP, dev=False, iv_index=iv, seq=seq0, src=src, dst=dst, access=access)
+    chunks = [enc[i:i + 12] for i in range(0, len(enc), 12)]
+    d = _dec()
+    # Segment 0 for dst=1
+    hdr0 = (0 << 23) | (seq_zero << 10) | (0 << 5) | (len(chunks) - 1)
+    lt0 = bytes([0x80 | 0x40 | m.k4(APP)]) + hdr0.to_bytes(3, "big") + chunks[0]
+    net0 = m.encrypt_network_pdu(net_key=NET, iv_index=iv, ctl=False, ttl=5,
+                                 seq=seq0, src=src, dst=dst, transport_pdu=lt0)
+    assert d.ingest_network_pdu(net0) == []
+    # Segment 1 with mismatched dst=2 -> rejected, does not complete session
+    hdr1 = (0 << 23) | (seq_zero << 10) | (1 << 5) | (len(chunks) - 1)
+    lt1 = bytes([0x80 | 0x40 | m.k4(APP)]) + hdr1.to_bytes(3, "big") + chunks[1]
+    net1 = m.encrypt_network_pdu(net_key=NET, iv_index=iv, ctl=False, ttl=5,
+                                 seq=seq0 + 1, src=src, dst=2, transport_pdu=lt1)
+    assert d.ingest_network_pdu(net1) == []
