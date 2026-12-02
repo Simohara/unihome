@@ -216,7 +216,10 @@ def _parse_devices(raw: Any) -> dict[str, DeviceOverride]:
         _unknown(m, {"did", "name", "room", "ignore", "entities"}, f"devices[{i}]")
         if "did" not in m:
             raise ConfigError(f"devices[{i}].did is required")
-        did = str(m["did"])
+        raw_did = m["did"]
+        if isinstance(raw_did, bool) or not isinstance(raw_did, (str, int)) or not str(raw_did).strip():
+            raise ConfigError(f"devices[{i}].did must be a non-empty string or integer")
+        did = str(raw_did)
         ents = m.get("entities") or []
         if not isinstance(ents, list) or not all(isinstance(e, Mapping) for e in ents):
             raise ConfigError(f"devices[{i}].entities must be a list of mappings")

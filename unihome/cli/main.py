@@ -20,8 +20,10 @@ from urllib.parse import urlencode
 import aiohttp
 
 from unihome.cli import migrate_cmd
+from unihome.cli._common import format_table
 from unihome.core.types import is_write_ok
 from unihome.daemon.config import ConfigError, default_path, load_config
+from unihome.daemon.http_api import is_loopback
 
 DEFAULT_URL = "http://127.0.0.1:8099"
 EXIT_OK, EXIT_API, EXIT_USAGE = 0, 1, 2
@@ -111,10 +113,9 @@ def _print(args: argparse.Namespace, data: Any, table: str | None = None) -> Non
 def _fmt_devices(devs: list[dict[str, Any]]) -> str:
     rows = [("DID", "MODEL", "NAME", "PROTO", "ONLINE")]
     for d in devs:
-        online = {True: "yes", False: "no", None: "?"}[d.get("online")]
+        online = {True: "yes", False: "no", None: "?"}.get(d.get("online"), "?")
         rows.append((str(d["did"]), d.get("model") or "", d.get("name") or "", d.get("protocol") or "", online))
-    widths = [max(len(r[i]) for r in rows) for i in range(5)]
-    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows)
+    return format_table(rows)
 
 
 def _fmt_latency(data: dict[str, Any]) -> str:
@@ -123,8 +124,7 @@ def _fmt_latency(data: dict[str, Any]) -> str:
         rtt = t.get("rtt_ms_ewma", t.get("p50_ms"))
         rows.append((name, str(t.get("connected", "?")), "-" if rtt is None else f"{rtt:.1f}",
                      str(t.get("errors", 0)), t.get("last_error", "") or ""))
-    widths = [max(len(r[i]) for r in rows) for i in range(5)]
-    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows)
+    return format_table(rows)
 
 
 async def run_client(args: argparse.Namespace) -> int:
@@ -205,7 +205,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         cfg.log_level = args.log_level.upper()
     logging.basicConfig(level=getattr(logging, cfg.log_level, logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if cfg.http.host not in ("127.0.0.1", "localhost", "::1") and not cfg.http.token:
+    if not is_loopback(cfg.http.host) and not cfg.http.token:
         logging.getLogger("unihome").warning(
             "HTTP API listens on %s without a token; set http.token or UNIHOME_HTTP_TOKEN", cfg.http.host)
     if args.demo:

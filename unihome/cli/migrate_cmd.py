@@ -7,17 +7,37 @@ SHA-256 verified backup/export/import/rollback, and the ``unihome migrate`` CLI.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
-import secrets
+import stat
 import sys
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from ._common import atomic_write_json, format_table, read_json_file
+from .migrate_backup import (
+    BACKUP_SCHEMA_VERSION,
+    BACKUP_SUBDIR,  # noqa: F401
+    MigrationError,
+    MigrationIntegrityError,
+    MigrationStalePlanError,
+    backup_dir_for,  # noqa: F401
+    build_backup_payload,
+    compute_backup_sha256,  # noqa: F401
+    delete_backup_file,  # noqa: F401
+    export_backup_file,
+    import_backup_file,  # noqa: F401
+    list_backup_files,
+    load_backup_file,
+    save_backup_file,
+    validate_backup_id,  # noqa: F401
+    verify_backup_payload,  # noqa: F401
+)
 
 SUPPORTED_SOURCES: tuple[str, ...] = (
     "xiaomi_home",
@@ -28,10 +48,7 @@ SUPPORTED_SOURCES: tuple[str, ...] = (
     "xiaomi_gateway3",
 )
 TARGET_DOMAIN = "unihome"
-BACKUP_SCHEMA_VERSION = 1
-BACKUP_SUBDIR = "unihome_migration"
 
-_BACKUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$")
 _MAC_STRIP_RE = re.compile(r"[^0-9a-fA-F]")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
@@ -124,20 +141,6 @@ _ATTR_CANON: dict[str, str] = {
     "ir_remote": "ir_remote",
     "remote": "ir_remote",
 }
-
-
-class MigrationError(Exception):
-    """Base error for migration operations."""
-
-
-class MigrationIntegrityError(MigrationError, ValueError):
-    """Raised when a migration backup fails integrity or schema validation."""
-
-
-class MigrationStalePlanError(MigrationError):
-    """Raised when a migration plan no longer matches live HA sources or identities."""
-
-    code = "stale_plan"
 
 
 @dataclass(slots=True)
@@ -266,6 +269,13 @@ def _canon_attr(attr: str | None) -> str:
     return _ATTR_CANON.get(norm, norm)
 
 
+def _add_did_token(token: str, dids: set[str], ble_ids: set[str]) -> None:
+    if re.fullmatch(r"\d{4,22}", token) or token.startswith(("blt.", "lumi.", "ir.", "group.")):
+        dids.add(token)
+        if token.startswith("blt."):
+            ble_ids.add(token)
+
+
 def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
     """Extract (dids, ble_ids, macs) from one identifier string."""
     dids: set[str] = set()
@@ -302,10 +312,7 @@ def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
         elif "_" in candidate:
             # e.g. <uid>_<did> in xiaomi_home
             tail = candidate.rsplit("_", 1)[-1]
-            if re.fullmatch(r"\d{4,22}", tail) or tail.startswith(("blt.", "lumi.", "ir.", "group.")):
-                dids.add(tail)
-                if tail.startswith("blt."):
-                    ble_ids.add(tail)
+            _add_did_token(tail, dids, ble_ids)
         elif "-" in candidate:
             # e.g. <mac_no_colon>-<did> in xiaomi_miot
             left, right = candidate.split("-", 1)
@@ -313,10 +320,7 @@ def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
             if lmac:
                 macs.add(lmac)
                 ble_ids.add(lmac)
-            if re.fullmatch(r"\d{4,22}", right) or right.startswith(("blt.", "lumi.", "ir.", "group.")):
-                dids.add(right)
-                if right.startswith("blt."):
-                    ble_ids.add(right)
+            _add_did_token(right, dids, ble_ids)
             rmac = normalize_mac(right)
             if rmac:
                 macs.add(rmac)
@@ -487,15 +491,6 @@ def parse_source_unique_id(platform: str, unique_id: str, entity_domain: str = "
             info.update(kind="attr", did_or_mac=m.group(1), attr=_canon_attr(m.group(2)))
         return info
 
-    if plat == "xiaomi_ble":
-        if m := _BLE_MAC_PREFIX_RE.match(uid):
-            info.update(
-                kind="attr",
-                did_or_mac=normalize_mac(m.group(1)) or m.group(1),
-                attr=_canon_attr(m.group(2)),
-            )
-            return info
-
     if plat in ("xiaomi_miio", "aqara_gateway", "xiaomi_gateway3", "xiaomi_ble"):
         if m := _BLE_MAC_PREFIX_RE.match(uid):
             info.update(
@@ -503,7 +498,7 @@ def parse_source_unique_id(platform: str, unique_id: str, entity_domain: str = "
                 did_or_mac=normalize_mac(m.group(1)) or m.group(1),
                 attr=_canon_attr(m.group(2)),
             )
-        elif m := _GENERIC_PREFIX_ATTR_RE.match(uid):
+        elif plat != "xiaomi_ble" and (m := _GENERIC_PREFIX_ATTR_RE.match(uid)):
             left, right = m.group(1), m.group(2)
             right_norm = _NON_ALNUM_RE.sub("_", right.lower()).strip("_")
             # If "<domain>_<mac_or_did>", treat as primary entity
@@ -513,7 +508,7 @@ def parse_source_unique_id(platform: str, unique_id: str, entity_domain: str = "
                 info.update(kind="attr", did_or_mac=left, attr=_canon_attr(right))
             else:
                 info.update(kind="primary", did_or_mac=uid, attr=_canon_attr(entity_domain))
-        else:
+        elif plat != "xiaomi_ble":
             info.update(kind="primary", did_or_mac=uid, attr=_canon_attr(entity_domain))
         return info
 
@@ -526,11 +521,7 @@ def parse_unihome_unique_id(entity: EntitySnapshot) -> dict[str, Any]:
     did = ""
     key = uid
     if "_" in uid:
-        # Handle dids without underscores (standard numeric/blt/lumi dids) or longest matching prefix
-        if uid.startswith(("blt.", "lumi.", "ir.", "group.")):
-            did, key = uid.split("_", 1)
-        else:
-            did, key = uid.split("_", 1)
+        did, key = uid.split("_", 1)
     parsed: dict[str, Any] = {
         "did": did,
         "key": key,
@@ -802,8 +793,10 @@ def _read_text_checked(
         return None, "unreadable"
     try:
         st = os.fstat(fd)
-        if not path.is_file() and st.st_size == 0:
+        if not stat.S_ISREG(st.st_mode):
             return None, "not_a_file"
+        if st.st_size > max_bytes:
+            return None, "file_too_large"
         chunks: list[bytes] = []
         total = 0
         while total <= max_bytes:
@@ -845,7 +838,7 @@ def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[di
     unscanned: list[dict[str, Any]] = []
     seen_unscanned: set[tuple[str, str]] = set()
     visited_yaml: set[Path] = set()
-    queue: list[tuple[Path, str]] = []
+    queue: deque[tuple[Path, str]] = deque()
 
     def add_unscanned(rel_path: str, reason: str) -> None:
         key = (rel_path, reason)
@@ -916,7 +909,7 @@ def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[di
         enqueue_dir_yaml(base / folder, kind_hint)
 
     while queue:
-        path, kind_hint = queue.pop(0)
+        path, kind_hint = queue.popleft()
         resolved = path.resolve(strict=False)
         if resolved in visited_yaml:
             continue
@@ -1055,6 +1048,28 @@ def evaluate_references_for_options(
     return evaluated, preserved, needs_manual_update
 
 
+def _record_regex_counts(
+    pattern: re.Pattern[str],
+    text: str,
+    rel: str,
+    kind: str,
+    locs: dict[str, list[dict[str, Any]]],
+    *,
+    normalize: Any = None,
+    allowed: Mapping[str, Any] | set[str] | None = None,
+) -> None:
+    counts: dict[str, int] = {}
+    for m in pattern.finditer(text):
+        key = m.group(1)
+        if normalize is not None:
+            key = normalize(key)
+        if allowed is not None and key not in allowed:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    for key, cnt in sorted(counts.items()):
+        locs.setdefault(key, []).append({"file": rel, "kind": kind, "count": cnt})
+
+
 def scan_references_report(
     config_dir: str | Path,
     source_entity_ids: Iterable[str],
@@ -1103,30 +1118,11 @@ def scan_references_report(
         if not text:
             continue
         if wanted_eids:
-            counts: dict[str, int] = {}
-            for m in _ENTITY_ID_RE.finditer(text):
-                eid = m.group(1)
-                if eid in wanted_eids:
-                    counts[eid] = counts.get(eid, 0) + 1
-            for eid, cnt in sorted(counts.items()):
-                eid_locs.setdefault(eid, []).append({"file": rel, "kind": kind, "count": cnt})
-
+            _record_regex_counts(_ENTITY_ID_RE, text, rel, kind, eid_locs, allowed=wanted_eids)
         if reg_id_to_entity:
-            rcounts: dict[str, int] = {}
-            for m in _HEX32_RE.finditer(text):
-                hid = m.group(1).lower()
-                if hid in reg_id_to_entity:
-                    rcounts[hid] = rcounts.get(hid, 0) + 1
-            for hid, cnt in sorted(rcounts.items()):
-                reg_locs.setdefault(hid, []).append({"file": rel, "kind": kind, "count": cnt})
-
+            _record_regex_counts(_HEX32_RE, text, rel, kind, reg_locs, normalize=str.lower, allowed=reg_id_to_entity)
         if dev_re is not None:
-            dcounts: dict[str, int] = {}
-            for m in dev_re.finditer(text):
-                did = m.group(1)
-                dcounts[did] = dcounts.get(did, 0) + 1
-            for did, cnt in sorted(dcounts.items()):
-                dev_locs.setdefault(did, []).append({"file": rel, "kind": kind, "count": cnt})
+            _record_regex_counts(dev_re, text, rel, kind, dev_locs)
 
     matches_by_source = matches_by_source or {}
     cross_by_source = cross_by_source or {}
@@ -1209,215 +1205,6 @@ def scan_references(
 
 
 # ---------------------------------------------------------------------------
-# SHA-256 Backup Codec & Storage
-# ---------------------------------------------------------------------------
-
-def _canonical_json_bytes(payload: Mapping[str, Any]) -> bytes:
-    clean = {k: v for k, v in payload.items() if k != "sha256"}
-    return json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def compute_backup_sha256(payload: Mapping[str, Any]) -> str:
-    return hashlib.sha256(_canonical_json_bytes(payload)).hexdigest()
-
-
-def verify_backup_payload(payload: Any) -> dict[str, Any]:
-    """Validate structure and SHA-256 checksum of a backup payload."""
-    if not isinstance(payload, dict):
-        raise MigrationIntegrityError("Backup payload must be a JSON object")
-    if payload.get("schema_version") != BACKUP_SCHEMA_VERSION:
-        raise MigrationIntegrityError(f"Unsupported backup schema_version: {payload.get('schema_version')!r}")
-    bid = str(payload.get("backup_id") or "")
-    if not _BACKUP_ID_RE.match(bid) or ".." in bid:
-        raise MigrationIntegrityError(f"Invalid backup_id: {bid!r}")
-    recorded = payload.get("sha256")
-    if not isinstance(recorded, str) or len(recorded) != 64:
-        raise MigrationIntegrityError("Backup is missing a valid sha256 checksum")
-    expected = compute_backup_sha256(payload)
-    if recorded.lower() != expected.lower():
-        raise MigrationIntegrityError("Backup SHA-256 checksum mismatch (file corrupted or modified)")
-    snap = payload.get("snapshot")
-    if not isinstance(snap, dict):
-        raise MigrationIntegrityError("Backup is missing snapshot data")
-    return payload
-
-
-def backup_dir_for(config_dir: str | Path) -> Path:
-    return Path(config_dir) / ".storage" / BACKUP_SUBDIR
-
-
-def validate_backup_id(backup_id: str) -> str:
-    bid = str(backup_id or "").strip()
-    if not _BACKUP_ID_RE.match(bid) or ".." in bid or "/" in bid or "\\" in bid:
-        raise MigrationIntegrityError(f"Invalid backup_id: {backup_id!r}")
-    return bid
-
-
-def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    raw = json.dumps(data, indent=2, ensure_ascii=False)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, raw.encode("utf-8"))
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
-
-
-def build_backup_payload(
-    *,
-    sources: Sequence[str],
-    entity_snapshots: Sequence[EntitySnapshot],
-    device_snapshots: Sequence[DeviceSnapshot],
-    entry_snapshots: Sequence[ConfigEntrySnapshot],
-    plan: Mapping[str, Any] | None = None,
-    tag: str | None = None,
-) -> dict[str, Any]:
-    now = datetime.now(UTC)
-    backup_id = f"mig_{now.strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(3)}"
-    matches = list((plan or {}).get("matches") or [])
-    pairs = [
-        {
-            "source_entity_id": m["source_entity_id"],
-            "target_entity_id": m["target_entity_id"],
-        }
-        for m in matches
-    ]
-    ent_dicts = [e.to_dict() for e in entity_snapshots]
-    dev_dicts = [d.to_dict() for d in device_snapshots]
-    entry_dicts = [c.to_dict() for c in entry_snapshots]
-
-    payload: dict[str, Any] = {
-        "schema_version": BACKUP_SCHEMA_VERSION,
-        "backup_id": backup_id,
-        "created_at": now.isoformat().replace("+00:00", "Z"),
-        "tag": str(tag).strip() if tag else None,
-        "sources": list(sources),
-        "snapshot": {
-            "entity_registry": ent_dicts,
-            "device_registry": dev_dicts,
-            "config_entries": entry_dicts,
-        },
-        "summary": {
-            "entity_count": len(ent_dicts),
-            "device_count": len(dev_dicts),
-            "config_entry_count": len(entry_dicts),
-            "matched_pairs": pairs,
-            "description": (
-                f"Snapshot of {len(ent_dicts)} entities, {len(dev_dicts)} devices, "
-                f"and {len(entry_dicts)} config entries across {', '.join(sources) or 'none'}."
-            ),
-        },
-    }
-    payload["sha256"] = compute_backup_sha256(payload)
-    return payload
-
-
-def save_backup_file(config_dir: str | Path, payload: Mapping[str, Any]) -> Path:
-    verified = verify_backup_payload(dict(payload))
-    path = backup_dir_for(config_dir) / f"{verified['backup_id']}.json"
-    _atomic_write_json(path, verified)
-    return path
-
-
-def load_backup_file(config_dir: str | Path, backup_id_or_path: str | Path) -> dict[str, Any]:
-    candidate = Path(str(backup_id_or_path))
-    if candidate.is_file():
-        path = candidate
-    else:
-        bid = validate_backup_id(str(backup_id_or_path))
-        path = backup_dir_for(config_dir) / f"{bid}.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"Migration backup not found: {backup_id_or_path}")
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise MigrationIntegrityError(f"Failed to read backup JSON: {exc}") from exc
-    return verify_backup_payload(doc)
-
-
-def list_backup_files(config_dir: str | Path) -> list[dict[str, Any]]:
-    bdir = backup_dir_for(config_dir)
-    if not bdir.is_dir():
-        return []
-    out: list[dict[str, Any]] = []
-    for p in sorted(bdir.glob("*.json"), reverse=True):
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            verify_backup_payload(raw)
-            valid = True
-            err = None
-        except Exception as exc:
-            raw = {}
-            valid = False
-            err = str(exc)
-        if isinstance(raw, dict):
-            summary = raw.get("summary") or {}
-            out.append({
-                "backup_id": raw.get("backup_id") or p.stem,
-                "created_at": raw.get("created_at") or "",
-                "tag": raw.get("tag"),
-                "sources": raw.get("sources") or [],
-                "sha256": raw.get("sha256") or "",
-                "entity_count": summary.get("entity_count", 0),
-                "device_count": summary.get("device_count", 0),
-                "config_entry_count": summary.get("config_entry_count", 0),
-                "summary": summary.get("description") or "",
-                "valid": valid,
-                "error": err,
-                "path": str(p),
-            })
-    out.sort(key=lambda item: item.get("created_at", ""), reverse=True)
-    return out
-
-
-def delete_backup_file(config_dir: str | Path, backup_id: str) -> bool:
-    bid = validate_backup_id(backup_id)
-    path = backup_dir_for(config_dir) / f"{bid}.json"
-    if not path.is_file():
-        return False
-    path.unlink()
-    return True
-
-
-def export_backup_file(
-    config_dir: str | Path,
-    backup_id: str,
-    dest_path: str | Path | None = None,
-) -> dict[str, Any]:
-    payload = load_backup_file(config_dir, backup_id)
-    if dest_path is not None:
-        _atomic_write_json(Path(dest_path), payload)
-    return payload
-
-
-def import_backup_file(config_dir: str | Path, data_or_path: dict[str, Any] | str | Path) -> dict[str, Any]:
-    if isinstance(data_or_path, Mapping):
-        doc: Any = dict(data_or_path)
-    elif isinstance(data_or_path, Path) or (
-        isinstance(data_or_path, str) and not data_or_path.lstrip().startswith("{")
-    ):
-        p = Path(data_or_path)
-        if not p.is_file():
-            raise FileNotFoundError(f"Backup import file not found: {p}")
-        try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise MigrationIntegrityError(f"Invalid backup JSON: {exc}") from exc
-    else:
-        try:
-            doc = json.loads(str(data_or_path))
-        except ValueError as exc:
-            raise MigrationIntegrityError(f"Invalid backup JSON string: {exc}") from exc
-
-    verified = verify_backup_payload(doc)
-    save_backup_file(config_dir, verified)
-    return verified
-
-
-# ---------------------------------------------------------------------------
 # Offline Home Assistant .storage Backend
 # ---------------------------------------------------------------------------
 
@@ -1425,10 +1212,7 @@ def _read_storage_doc(storage_dir: Path, name: str) -> dict[str, Any]:
     path = storage_dir / name
     if not path.is_file():
         raise MigrationError(f"Missing HA storage file: {path}")
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise MigrationError(f"Invalid JSON in {path}: {exc}") from exc
+    doc = read_json_file(path, error_cls=MigrationError, label="JSON")
     if not isinstance(doc, dict) or not isinstance(doc.get("data"), dict):
         raise MigrationError(f"Unexpected HA storage structure in {path}")
     return doc
@@ -1439,9 +1223,9 @@ def _read_storage_optional(storage_dir: Path, name: str) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = read_json_file(path, error_cls=MigrationError, label="JSON")
         return doc if isinstance(doc, dict) else {}
-    except (OSError, ValueError):
+    except MigrationError:
         return {}
 
 
@@ -1795,8 +1579,7 @@ def next_parked_entity_id(entity_id: str, existing_ids: Mapping[str, Any] | set[
     return f"{candidate}_{idx}"
 
 
-def offline_scan(config_dir: str | Path, sources: Sequence[str] | None = None) -> dict[str, Any]:
-    snap = _load_offline_snapshots(config_dir, sources)
+def _plan_from_snapshots(snap: Mapping[str, Any]) -> dict[str, Any]:
     return assemble_migration_plan(
         config_dir=snap["config_dir"],
         sources=snap["sources"],
@@ -1812,6 +1595,21 @@ def offline_scan(config_dir: str | Path, sources: Sequence[str] | None = None) -
     )
 
 
+def _write_offline_registries(
+    storage_dir: Path,
+    ent_doc: Mapping[str, Any],
+    dev_doc: Mapping[str, Any],
+    cfg_doc: Mapping[str, Any],
+) -> None:
+    atomic_write_json(storage_dir / "core.entity_registry", ent_doc)
+    atomic_write_json(storage_dir / "core.device_registry", dev_doc)
+    atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
+
+
+def offline_scan(config_dir: str | Path, sources: Sequence[str] | None = None) -> dict[str, Any]:
+    return _plan_from_snapshots(_load_offline_snapshots(config_dir, sources))
+
+
 def offline_create_backup(
     config_dir: str | Path,
     plan: Mapping[str, Any] | None = None,
@@ -1821,19 +1619,7 @@ def offline_create_backup(
 ) -> dict[str, Any]:
     snap = _load_offline_snapshots(config_dir, sources)
     if plan is None:
-        plan = assemble_migration_plan(
-            config_dir=snap["config_dir"],
-            sources=snap["sources"],
-            source_entries=snap["source_entries"],
-            target_entries=snap["target_entries"],
-            source_devices=snap["source_devices"],
-            target_devices=snap["target_devices"],
-            source_entities=snap["source_entities"],
-            target_entities=snap["target_entities"],
-            areas=snap["areas"],
-            labels=snap["labels"],
-            floors=snap["floors"],
-        )
+        plan = _plan_from_snapshots(snap)
     ents, devs, cfgs = _collect_affected_snapshots(
         plan, snap["all_entities_by_id"], snap["devices_by_id"], snap["entries_by_id"]
     )
@@ -2220,9 +2006,7 @@ def offline_apply_migration(
                 cfg["disabled_by"] = "user"
                 disabled_entries.append(str(cfg["entry_id"]))
 
-    _atomic_write_json(storage_dir / "core.entity_registry", ent_doc)
-    _atomic_write_json(storage_dir / "core.device_registry", dev_doc)
-    _atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
+    _write_offline_registries(storage_dir, ent_doc, dev_doc, cfg_doc)
 
     did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
     return {
@@ -2334,9 +2118,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
         crow["disabled_by"] = cs.get("disabled_by")
         restored_entries.append(str(cs["entry_id"]))
 
-    _atomic_write_json(storage_dir / "core.entity_registry", ent_doc)
-    _atomic_write_json(storage_dir / "core.device_registry", dev_doc)
-    _atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
+    _write_offline_registries(storage_dir, ent_doc, dev_doc, cfg_doc)
 
     return {
         "restored": len(conflicts) == 0,
@@ -2434,8 +2216,7 @@ def _fmt_backups(items: Sequence[Mapping[str, Any]]) -> str:
             str(b.get("tag") or "-"),
             str(b.get("sha256") or "")[:12],
         ))
-    widths = [max(len(r[i]) for r in rows) for i in range(6)]
-    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows)
+    return format_table(rows)
 
 
 def run_migrate(args: argparse.Namespace) -> int:

@@ -115,6 +115,13 @@ async def _run_exec(
         except Exception:
             pass
         raise TimeoutError(f"Command timed out after {timeout_s}s: {' '.join(args)}") from err
+    except BaseException:
+        try:
+            proc.kill()
+            await proc.wait()
+        except Exception:
+            pass
+        raise
     stdout = (stdout_b or b"").decode("utf-8", errors="replace").strip()
     stderr = (stderr_b or b"").decode("utf-8", errors="replace").strip()
     return int(proc.returncode or 0), stdout, stderr

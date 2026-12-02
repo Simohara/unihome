@@ -124,19 +124,26 @@ class MqttBridge:
             self._flusher = asyncio.get_running_loop().create_task(self._flush_states())
 
     async def stop(self) -> None:
+        self._started = False
         for u in self._unsubs:
             u()
         self._unsubs.clear()
-        tasks = (self._sync_task, self._flusher, *self._bg, *self._cmd_workers.values())
+        tasks = [t for t in (self._sync_task, self._flusher, *self._bg, *self._cmd_workers.values()) if t]
         for t in tasks:
-            if t and not t.done():
+            if not t.done():
                 t.cancel()
         for t in tasks:
-            if t:
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await t
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+        self._sync_task = None
+        self._flusher = None
+        self._bg.clear()
+        self._cmd_workers.clear()
+        self._cmd_queues.clear()
+        self._pending.clear()
         # a clean DISCONNECT suppresses the will, so say goodbye ourselves
-        await self.mqtt.publish(self.status_topic, "offline", qos=1, retain=True)
+        if self.mqtt is not None:
+            await self.mqtt.publish(self.status_topic, "offline", qos=1, retain=True)
 
     # ---- topics -----------------------------------------------------------
     def _t(self, did: str, *parts: str) -> str:
@@ -215,15 +222,16 @@ class MqttBridge:
                 if new or force_refresh:
                     fresh.append(did)
             if self.cfg.initial_refresh and fresh:
-                task = asyncio.create_task(self._refresh(fresh))
-                self._bg.add(task)
-                task.add_done_callback(self._bg.discard)
+                self._spawn(self._refresh(fresh))
 
-    def _index(self, did: str, specs: list[EntitySpec]) -> None:
+    def _clear_routes(self, did: str) -> None:
         for k in [k for k in self._state_routes if k[0] == did]:
             del self._state_routes[k]
         for t in [t for t, r in self._cmd_routes.items() if r.did == did]:
             del self._cmd_routes[t]
+
+    def _index(self, did: str, specs: list[EntitySpec]) -> None:
+        self._clear_routes(did)
         for s in specs:
             roles = [("main", s.state_key(did)), ("brightness", s.bright_key(did)),
                      ("color_temp", s.ct_key(did))]
@@ -248,13 +256,17 @@ class MqttBridge:
             self._disc.pop(topic, None)
         if did in self._tdid:
             await self.mqtt.publish(self._t(did, "availability"), b"", retain=True)
-        for k in [k for k in self._state_routes if k[0] == did]:
-            del self._state_routes[k]
-        for t in [t for t, r in self._cmd_routes.items() if r.did == did]:
-            del self._cmd_routes[t]
+        self._clear_routes(did)
         prefix = f"{self._base}/{self._tdid[did]}/" if did in self._tdid else None
-        for t in [t for t in self._last if prefix and t.startswith(prefix)]:
-            del self._last[t]
+        if prefix:
+            for t in [t for t in self._last if t.startswith(prefix)]:
+                del self._last[t]
+            for t in [t for t in self._pending if t.startswith(prefix)]:
+                del self._pending[t]
+        worker = self._cmd_workers.pop(did, None)
+        if worker and not worker.done():
+            worker.cancel()
+        self._cmd_queues.pop(did, None)
         self._devices.pop(did, None)
         self._specs.pop(did, None)
         self._avail_src.pop(did, None)
@@ -362,7 +374,15 @@ class MqttBridge:
     def _spawn(self, coro: Any) -> None:
         t = asyncio.get_running_loop().create_task(coro)
         self._bg.add(t)
-        t.add_done_callback(self._bg.discard)
+
+        def _done(task: asyncio.Task) -> None:
+            self._bg.discard(task)
+            if not task.cancelled():
+                exc = task.exception()
+                if exc is not None:
+                    _LOG.warning("bridge background task failed: %s", exc)
+
+        t.add_done_callback(_done)
 
     async def _pub_state(self, topic: str, payload: str) -> None:
         # Record the payload before awaiting, so a later push compares against
@@ -503,11 +523,16 @@ class MqttBridge:
             self._cmd_workers[route.did] = w
 
     async def _cmd_worker(self, did: str, q: asyncio.Queue) -> None:
-        while not q.empty():
-            topic, route, text = q.get_nowait()
-            await self._run_command(topic, route, text)
-        if self._cmd_workers.get(did) is asyncio.current_task():
-            del self._cmd_workers[did]
+        cur = asyncio.current_task()
+        try:
+            while not q.empty():
+                topic, route, text = q.get_nowait()
+                await self._run_command(topic, route, text)
+        finally:
+            if self._cmd_workers.get(did) is cur:
+                del self._cmd_workers[did]
+            if q.empty() and self._cmd_queues.get(did) is q:
+                del self._cmd_queues[did]
 
     async def _run_command(self, topic: str, route: _Route, text: str) -> None:
         t0 = time.monotonic()

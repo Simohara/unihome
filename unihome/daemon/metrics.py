@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bisect
+import math
 import time
 from collections.abc import Callable, Iterable
 
@@ -38,16 +39,21 @@ class Metrics:
         self._help[name] = text
 
     def inc(self, name: str, labels: dict[str, str] | None = None, by: float = 1.0) -> None:
+        if not math.isfinite(by):
+            return
         d = self._counters.setdefault(name, {})
         k = _lbl(labels)
         d[k] = d.get(k, 0.0) + by
 
     def observe(self, name: str, seconds: float, labels: dict[str, str] | None = None) -> None:
+        if not math.isfinite(seconds):
+            return
+        val = max(0.0, float(seconds))
         d = self._hists.setdefault(name, {})
         k = _lbl(labels)
         row = d.setdefault(k, [0.0] * (len(LATENCY_BUCKETS) + 2))  # buckets, +Inf count, sum
-        row[bisect.bisect_left(LATENCY_BUCKETS, seconds)] += 1
-        row[-1] += seconds
+        row[bisect.bisect_left(LATENCY_BUCKETS, val)] += 1
+        row[-1] += val
 
     def gauge_fn(self, name: str, help_text: str,
                  fn: Callable[[], Iterable[tuple[dict[str, str], float]]]) -> None:
@@ -85,12 +91,12 @@ class Metrics:
         out.append("# TYPE unihome_uptime_seconds gauge")
         out.append(f"unihome_uptime_seconds {time.monotonic() - self._start:.1f}")
         for name, help_text, fn in self._gauge_fns:
-            out.append(f"# HELP {name} {help_text}")
-            out.append(f"# TYPE {name} gauge")
             try:
                 rows = list(fn())
             except Exception:  # a broken collector must not break the scrape
                 continue
+            out.append(f"# HELP {name} {help_text}")
+            out.append(f"# TYPE {name} gauge")
             for labels, v in rows:
                 out.append(f"{name}{_fmt_labels(_lbl(labels))} {_num(v)}")
         return "\n".join(out) + "\n"

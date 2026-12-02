@@ -33,6 +33,7 @@ from .protocol import (
 )
 
 _LOG = logging.getLogger(__name__)
+MAX_RECV_BUF = 65536
 
 
 @dataclass(slots=True)
@@ -73,11 +74,16 @@ class HaierLanClient:
 
     async def connect(self) -> dict[str, Any]:
         """Open TCP connection and execute hello/hello_ack handshake."""
+        await self.close()
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.cfg.host, self.cfg.port),
             timeout=self.cfg.timeout,
         )
-        return await self._exchange(MSG_HELLO, build_hello_payload(self.cfg.mac), expect=MSG_HELLO_ACK)
+        try:
+            return await self._exchange(MSG_HELLO, build_hello_payload(self.cfg.mac), expect=MSG_HELLO_ACK)
+        except BaseException:
+            await self.close()
+            raise
 
     async def close(self) -> None:
         writer, self._writer = self._writer, None
@@ -118,13 +124,18 @@ class HaierLanClient:
         self._writer.write(frame_bytes)
         await asyncio.wait_for(self._writer.drain(), timeout=self.cfg.timeout)
 
-        deadline = time.monotonic() + self.cfg.timeout
+        deadline = time.monotonic() + max(0.05, float(self.cfg.timeout))
         while True:
-            rem = max(0.05, deadline - time.monotonic())
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError("haier response timed out")
             chunk = await asyncio.wait_for(self._reader.read(4096), timeout=rem)
             if not chunk:
                 raise TransportError("haier peer closed TCP connection")
             self._recv_buf.extend(chunk)
+            if len(self._recv_buf) > MAX_RECV_BUF:
+                self._recv_buf.clear()
+                raise TransportError("haier receive buffer exceeded limit")
             try:
                 frame, consumed = unpack_frame(bytes(self._recv_buf), aes_key=self._aes_key)
             except HaierProtocolError as err:
@@ -135,7 +146,10 @@ class HaierLanClient:
             del self._recv_buf[:consumed]
             if frame.msg_type != expect:
                 raise TransportError(f"unexpected haier reply type 0x{frame.msg_type:02x}")
-            return decode_json_payload(frame)
+            try:
+                return decode_json_payload(frame)
+            except HaierProtocolError as err:
+                raise TransportError(str(err)) from err
 
 
 async def probe_haier_lan(
@@ -204,7 +218,7 @@ class HaierLanTransport(Transport):
         self.health.state = "connected" if self._devs else "idle"
         self.health.connected = bool(self._devs)
         if self._devs:
-            self.bus.publish(DEVICES, (self.kind, list(self._devs.values())))
+            self.bus.publish(DEVICES, (self.kind, [d.info for d in self._devs.values()]))
 
     async def stop(self) -> None:
         self._started = False
@@ -255,7 +269,7 @@ class HaierLanTransport(Transport):
         return out
 
     async def set_props(self, values: Iterable[PropValue | tuple[PropKey, Any]]) -> list[PropValue]:
-        out: list[PropValue] = []
+        parsed: list[tuple[PropKey, Any, _HaierDev, str]] = []
         for item in values:
             key, value = (item.key, item.value) if isinstance(item, PropValue) else item
             dev = self._devs.get(key.did)
@@ -265,18 +279,32 @@ class HaierLanTransport(Transport):
             idx = key.piid - 1
             if not (0 <= idx < len(prof.attrs)):
                 raise NotSupported(f"haier: invalid property index {key.piid}")
-            attr_name = prof.attrs[idx].key
+            parsed.append((key, value, dev, prof.attrs[idx].key))
+
+        by_did: dict[str, list[tuple[PropKey, Any, _HaierDev, str]]] = {}
+        for entry in parsed:
+            by_did.setdefault(entry[0].did, []).append(entry)
+
+        results: dict[PropKey, PropValue] = {}
+        for did, items in by_did.items():
+            dev = self._devs[did]
             client = HaierLanClient(dev.cfg)
             try:
                 await client.connect()
-                await client.set_property(attr_name, value)
-                dev.attrs[attr_name] = value
-                pv = PropValue(key=key, value=value, code=0, source=self.kind)
-                self.bus.publish(PROP, pv)
-                out.append(pv)
+                for key, value, _, attr_name in items:
+                    await client.set_property(attr_name, value)
+                    dev.attrs[attr_name] = value
+                    pv = PropValue(key=key, value=value, code=0, source=self.kind)
+                    self.bus.publish(PROP, pv)
+                    results[key] = pv
+            except NotSupported:
+                raise
+            except Exception as err:
+                self._record_error(err)
+                raise TransportError(str(err)) from err
             finally:
                 await client.close()
-        return out
+        return [results[key] for key, _, _, _ in parsed]
 
     async def call_action(self, call: ActionCall) -> Any:
         raise NotSupported(f"haier: action {call.siid}.{call.aiid} not supported")

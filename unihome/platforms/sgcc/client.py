@@ -7,7 +7,6 @@ import datetime as dt
 import hashlib
 import http.cookiejar
 import json
-import os
 from pathlib import Path
 import random
 import threading
@@ -18,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from . import smcrypto
+from .store import atomic_write_json
 
 BASE_API = "https://www.95598.cn/api"
 KEY_API = "/oauth2/outer/c02/f02"
@@ -296,10 +296,24 @@ def urllib_transport_factory() -> Transport:
             with opener().open(req, timeout=30) as resp:
                 return resp.status, resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", "replace")
+            try:
+                return exc.code, exc.read().decode("utf-8", "replace")
+            finally:
+                exc.close()
         except Exception as exc:
             return 0, type(exc).__name__
 
+    def close() -> None:
+        with jar._thread_lock:
+            jar.clear()
+        op = getattr(local, "opener", None)
+        if op is not None:
+            close_fn = getattr(op, "close", None)
+            if callable(close_fn):
+                close_fn()
+            local.opener = None
+
+    transport.close = close  # type: ignore[attr-defined]
     return transport
 
 
@@ -370,7 +384,6 @@ class SGCCApi:
             self.token_at = 0.0
 
     def save_state(self) -> None:
-        self._state_path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "account": self.account,
             "keyCode": self.key_code,
@@ -384,12 +397,19 @@ class SGCCApi:
             "tokenAt": self.token_at,
             "savedAt": int(self._clock()),
         }
-        tmp = self._state_path.with_suffix(".tmp")
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self._state_path)
+        atomic_write_json(self._state_path, data, indent=None)
+
+    def close(self) -> None:
+        """Release any underlying HTTP transport resources (cookies/opener)."""
+        close_fn = getattr(self._transport, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    def __enter__(self) -> SGCCApi:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
 
     def in_cooldown(self) -> bool:
         return self.cooldown_until > self._clock()
@@ -421,10 +441,10 @@ class SGCCApi:
             now = self._clock()
             start = max(now, self._next_send)
             self._next_send = start + random.uniform(*self._gap_range)
+            self.requests_sent += 1
         delay = start - self._clock()
         if delay > 0:
             self._sleep(delay)
-        self.requests_sent += 1
         status, text = self._transport("POST", BASE_API + api, headers, body)
         if not text or not text.lstrip().startswith("{"):
             raise ApiError(f"{api} non-JSON response (HTTP {status})", "cannot_connect")
@@ -519,7 +539,7 @@ class SGCCApi:
             if not biz.get("token"):
                 self._fail_login(plain)
         except ApiError as exc:
-            if self._fatal_login is None:
+            if isinstance(exc, (ApiAuthError, ApiNeedsHuman)) and self._fatal_login is None:
                 self._fatal_login = exc
             raise
         self.token = str(biz["token"])

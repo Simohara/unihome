@@ -108,12 +108,16 @@ class HttpApi:
                 f"http.host {self.cfg.host!r} is not loopback and http.token is empty; "
                 "set http.token or bind to 127.0.0.1")
         self._runner = web.AppRunner(self.app, access_log=None)
-        await self._runner.setup()
-        site = web.TCPSite(self._runner, self.cfg.host, self.cfg.port)
-        await site.start()
-        socks = site._server.sockets if site._server else []  # type: ignore[union-attr]
-        if socks:
-            self.port = socks[0].getsockname()[1]
+        try:
+            await self._runner.setup()
+            site = web.TCPSite(self._runner, self.cfg.host, self.cfg.port)
+            await site.start()
+            socks = site._server.sockets if site._server else []  # type: ignore[union-attr]
+            if socks:
+                self.port = socks[0].getsockname()[1]
+        except BaseException:
+            await self.stop()
+            raise
         _LOG.info("HTTP API on %s:%s", self.cfg.host, self.port)
 
     async def stop(self) -> None:
@@ -186,7 +190,11 @@ class HttpApi:
             key = PropKey(_did(it.get("did")), _int(it.get("siid"), "siid"), _int(it.get("piid"), "piid"))
             values.append(PropValue(key, it["value"]))
         t0 = time.monotonic()
-        res = await self.hub.set_props(values)
+        try:
+            res = await self.hub.set_props(values)
+        except Exception:
+            self.metrics.inc("unihome_commands_total", {"result": "error"})
+            raise
         self.metrics.observe("unihome_command_seconds", time.monotonic() - t0)
         ok = bool(res) and all(is_write_ok(p.code) for p in res)
         accepted = any(p.code == 1 for p in res)
