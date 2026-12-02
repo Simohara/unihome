@@ -254,4 +254,12 @@ assert.doesNotMatch(migHtml, /undefined|NaN|\[object /);
 el._mods = { ...el._mods, migration: Mig };
 el._s.migration = { plan: { counts: {}, by_source: {} }, backups: [] };
 assert.match(el._p_migrate(), /xiaomi_home/);
+// excluded devices hidden from devices, paths, and ble keys views
+el._s.devices.push({
+  did: "999", name: "ExcludedLamp", model: "yeelink.light.color1", room: "SecretRoom", protocol: "ble", bindkey: "missing", mac: "AA:BB:CC:DD:EE:FF", online: true, path: "miio_lan", kind: "miio_lan", excluded: true,
+  entities: [{ key: "light_2", platform: "light", name: "L", primary: true, entity_id: "light.excluded" }],
+});
+assert.doesNotMatch(el._p_devices(), /ExcludedLamp/);
+assert.doesNotMatch(el._p_paths(), /ExcludedLamp/);
+assert.doesNotMatch(el._p_keys(), /ExcludedLamp/);
 console.log("panel smoke ok");

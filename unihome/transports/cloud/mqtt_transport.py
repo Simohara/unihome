@@ -73,6 +73,8 @@ class CloudMqttTransport(Transport):
         self._force_refresh = False
         self._watched: set[str] = set()
         self._pending_watch: set[str] = set()
+        self._known_dids: set[str] = set(self._initial_dids)
+        self._excluded: set[str] = set()
         self._unsub_devices: Callable[[], None] | None = None
         self._watch_tasks: set[asyncio.Task[Any]] = set()
         self._need_default_ssl = ssl_context is None and self.endpoints.mqtt_tls
@@ -132,13 +134,14 @@ class CloudMqttTransport(Transport):
         seen: set[str] = set()
         for d in infos:
             did = getattr(d, "did", None)
+            if not did or not isinstance(did, str) or not _is_cloud_watchable_did(did):
+                continue
+            self._known_dids.add(did)
             if (
-                not did
-                or not isinstance(did, str)
-                or did in seen
+                did in seen
+                or did in self._excluded
                 or did in self._watched
                 or did in self._pending_watch
-                or not _is_cloud_watchable_did(did)
             ):
                 continue
             seen.add(did)
@@ -186,8 +189,22 @@ class CloudMqttTransport(Transport):
         self.health.connected = False
         self.health.state = "idle"
 
+    async def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Unsubscribe excluded DIDs and re-watch any newly included DIDs."""
+        self._excluded = {str(x) for x in excluded if x}
+        for did in [d for d in self._watched if d in self._excluded]:
+            await self.unwatch(did)
+        add_back = [
+            d for d in sorted(self._known_dids)
+            if d not in self._excluded and d not in self._watched and d not in self._pending_watch
+        ]
+        if add_back:
+            await self.watch(add_back)
+
     async def watch(self, dids: Iterable[str]) -> None:
-        did_list = [did for did in dids if _is_cloud_watchable_did(did)]
+        raw_dids = [did for did in dids if _is_cloud_watchable_did(did)]
+        self._known_dids.update(raw_dids)
+        did_list = [did for did in raw_dids if did not in self._excluded]
         if not did_list:
             return
         new_subs: dict[str, int] = {}
@@ -229,6 +246,8 @@ class CloudMqttTransport(Transport):
         if len(parts) < 3 or parts[0] != "device":
             return
         did = parts[1]
+        if did in self._excluded:
+            return
         try:
             msg = loads(payload) if payload else {}
         except ValueError:

@@ -268,6 +268,8 @@ def test_release_zip_bundles_licenses_and_notices(tmp_path: Path) -> None:
 
 def test_addon_config_version_aligned() -> None:
     cfg_text = (ROOT / "addon" / "config.yaml").read_text(encoding="utf-8")
+    pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version:\s*"([^"]+)"', cfg_text, re.M)
-    assert m is not None
-    assert m.group(1) == "0.1.7"
+    p = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.M)
+    assert m is not None and p is not None
+    assert m.group(1) == p.group(1)

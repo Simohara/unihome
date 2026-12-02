@@ -178,6 +178,7 @@ class MiioLanTransport(Transport):
         self.max_inflight = max(1, max_inflight)
         self.offline_after = max(1, offline_after)
         self._devs: dict[str, _Dev] = {}
+        self._excluded: set[str] = set()
         self._by_addr: dict[tuple[str, int], list[_Dev]] = {}
         self._by_did_int: dict[int, _Dev] = {}
         self._ip_missing: dict[int, DeviceInfo] = {}
@@ -304,9 +305,21 @@ class MiioLanTransport(Transport):
         self._by_addr.setdefault(addr, []).append(dev)
         if info.did.isdigit():
             self._by_did_int[int(info.did)] = dev
-        if self.subscribe:
+        if self.subscribe and info.did not in self._excluded:
             self._start_keepalive(dev)
         return True
+
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Stop LAN push probing for excluded DIDs and resume for newly included ones."""
+        self._excluded = {str(x) for x in excluded if x}
+        for did, dev in list(self._devs.items()):
+            if did in self._excluded:
+                dev.subscribed = False
+                if dev.ka_task is not None and not dev.ka_task.done():
+                    dev.ka_task.cancel()
+                dev.ka_task = None
+            elif self.subscribe and self._udp is not None and (dev.ka_task is None or dev.ka_task.done()):
+                self._start_keepalive(dev)
 
     def remove_device(self, did: str) -> None:
         if did.isdigit():
@@ -407,7 +420,7 @@ class MiioLanTransport(Transport):
         return out
 
     def can_reach(self, did: str) -> bool:
-        if self._udp is None:
+        if self._udp is None or did in self._excluded:
             return False
         dev = self._devs.get(did)
         if dev is None:
@@ -535,7 +548,12 @@ class MiioLanTransport(Transport):
         if st is None:
             return
         dev.wildcard = st.wildcard
-        if st.needs_subscribe(dev.sub_ts, dev.subscribed) and not dev.sub_busy and not dev.sub_unsupported:
+        if (
+            dev.info.did not in self._excluded
+            and st.needs_subscribe(dev.sub_ts, dev.subscribed)
+            and not dev.sub_busy
+            and not dev.sub_unsupported
+        ):
             if dev.subscribed:
                 _LOG.info("miio %s: LAN subscription lapsed, renewing", dev.info.did)
             dev.subscribed = False
@@ -599,7 +617,7 @@ class MiioLanTransport(Transport):
         """Probe the device; mark it offline (subscription lapsed) after 1 + 3 silent probes."""
         loop = asyncio.get_running_loop()
         interval = PU.KA_MIN / 2
-        while True:
+        while dev.info.did not in self._excluded:
             answered = False
             for _ in range(1 + PU.FAST_PINGS):
                 before = dev.last_seen

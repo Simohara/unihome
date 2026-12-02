@@ -5,6 +5,16 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.8] - 2026-12-03
+
+### Fixed
+
+* **Complete Import-Filter Exclusion Across UI Counts, Views & Transport Subscriptions (`runtime.py`, `unihome-panel.js`, `transports/`)**:
+  - Excluded devices (`self.excluded`) are now omitted from runtime `counts()` (top KPI device/online/offline counts), per-transport `transport_rows()` device counts, and active `rooms()`, so `73 / 76` included devices accurately display as `73` everywhere.
+  - `async_apply_filters()` now pushes refreshed `"status"` (`counts`, `transports`, `hubs`, `excluded`) alongside `"devices"`, and `flt_save` immediately re-fetches both `status` and `devices`.
+  - Filtered out `d.excluded` devices in `unihome-panel.js` across the Devices, Paths/Routes, Latency History, and BLE/Mesh Keys pages while keeping `excluded: true` flagged in raw `unihome/devices` API responses.
+  - Added `set_excluded(excluded)` across `CentralMipsTransport`, `CloudMqttTransport`, and `MiioLanTransport` so excluded DIDs are actively unsubscribed from MQTT topics and skipped in LAN push keepalive probes, and re-subscribed immediately if re-included later.
+
 ## [0.1.7] - 2026-12-03
 
 ### Fixed & Hardened

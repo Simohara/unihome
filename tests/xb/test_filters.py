@@ -156,6 +156,66 @@ async def test_devices_payload_flags_excluded(hass, loaded, ws):
     assert by["1002"]["excluded"] is True and by["1001"]["excluded"] is False
     _, _, st = await ws("unihome/status")
     assert st["excluded"] == 1
+    assert st["counts"]["devices"] == 2
+    xh = next(r for r in st["transports"] if r["name"] == "xiaomihub")
+    assert xh["devices"] == 2
+    assert res["rooms"] == ["Garden", "Study"]
+
+
+async def test_live_filter_updates_status_counts_and_transport_subscriptions(hass, harness, loaded, ws):
+    from unittest.mock import AsyncMock, MagicMock
+    from unihome.core.bus import EventBus
+    from unihome.transports.cloud.mqtt_transport import CloudMqttTransport
+    from unihome.transports.central_mips.transport import CentralMipsConfig, CentralMipsTransport
+
+    sub_events = []
+    loaded.runtime_data.panel_subscribe(sub_events.append)
+    _, _, res = await ws("unihome/filters_set", filters={"devices": {"mode": "exclude", "items": ["1002", "blt.9"]}})
+    assert res["preview"]["included"] == 1
+    await hass.async_block_till_done()
+    _, _, st = await ws("unihome/status")
+    assert st["counts"]["devices"] == 1
+    assert st["excluded"] == 2
+    xh = next(r for r in st["transports"] if r["name"] == "xiaomihub")
+    assert xh["devices"] == 1
+    assert any(
+        ev.get("event") == "status" and ev["data"]["counts"]["devices"] == 1
+        for ev in sub_events
+    )
+
+    # Transport-level MQTT exclusion: CloudMqttTransport & CentralMipsTransport
+    mqtt_client = MagicMock()
+    mqtt_client.connected = True
+    mqtt_client.subscribe = AsyncMock()
+    mqtt_client.subscribe_many = AsyncMock()
+    mqtt_client.unsubscribe = AsyncMock()
+    oauth = MagicMock()
+    oauth.endpoints.mqtt_host = "mqtt.example.invalid"
+    oauth.endpoints.mqtt_port = 8883
+    oauth.endpoints.mqtt_tls = False
+    ct = CloudMqttTransport(EventBus(), oauth, initial_dids=["1001", "1002"], client_factory=lambda *a, **k: mqtt_client)
+    await ct.watch(["1001", "1002"])
+    assert ct.watched == frozenset({"1001", "1002"})
+    await ct.set_excluded(["1002"])
+    assert ct.watched == frozenset({"1001"})
+    assert mqtt_client.unsubscribe.await_count == 3
+    await ct.set_excluded([])
+    assert ct.watched == frozenset({"1001", "1002"})
+
+    cm = CentralMipsTransport(EventBus(), CentralMipsConfig(host="10.0.0.2"))
+    cm._mqtt = MagicMock()
+    cm._mqtt.connected = True
+    cm._mqtt.subscribe = AsyncMock()
+    cm._mqtt.unsubscribe = AsyncMock()
+    cm.state = "connected"
+    cm._devices = {
+        "1001": DeviceInfo(did="1001", model="fake.plug.v1", name="dev 1001", extra={"pushAvailable": True}),
+        "1002": DeviceInfo(did="1002", model="fake.plug.v1", name="dev 1002", extra={"pushAvailable": True}),
+    }
+    await cm.set_excluded(["1002"])
+    assert cm._subscribed == {"1001"} and cm.can_reach("1002") is False
+    await cm.set_excluded([])
+    assert cm._subscribed == {"1001", "1002"} and cm.can_reach("1002") is True
 
 
 async def test_set_rejects_bad_filters(hass, loaded, ws):

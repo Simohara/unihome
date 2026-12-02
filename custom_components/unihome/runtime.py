@@ -483,6 +483,7 @@ class UniHomeRuntime:
                 pass
 
     async def async_add_all(self) -> int:
+        await self._async_sync_transport_exclusions()
         n = 0
         for did in list(self.hub.devices):
             n += await self.async_add_device(did, force_retry=True)
@@ -672,7 +673,25 @@ class UniHomeRuntime:
         """Read ``filters`` from the entry options and recompute the excluded set."""
         self.filters = flt.stored(self.entry.options)
         self.excluded = set(self.hub.devices) - flt.included(self.hub.devices.values(), self.filters)
+        self._sync_exclusions_soon()
         return self.filters
+
+    def _sync_exclusions_soon(self) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._spawn(self._async_sync_transport_exclusions())
+
+    async def _async_sync_transport_exclusions(self) -> None:
+        excluded = set(self.excluded)
+        for _name, t in self._router_transports():
+            fn = getattr(t, "set_excluded", None)
+            if callable(fn):
+                try:
+                    await sa.maybe_await(fn(excluded))
+                except Exception:
+                    _LOG.debug("transport %s set_excluded failed", _name)
 
     def _judge(self, did: str) -> bool:
         """True when the filters drop ``did`` (keeps :attr:`excluded` in step)."""
@@ -690,6 +709,7 @@ class UniHomeRuntime:
         """Apply changed filters live: drop newly excluded devices, add newly included ones."""
         before = set(self.excluded)
         self.load_filters()
+        await self._async_sync_transport_exclusions()
         dropped = 0
         for did in sorted(self.excluded - before):
             dropped += await self.async_drop_device(did)
@@ -698,8 +718,15 @@ class UniHomeRuntime:
             if self.hub.device(did) is not None:
                 await self.async_add_device(did)
                 added += 1
-        if dropped or added:
+        if dropped or added or before != self.excluded:
             self.panel_push("devices", self.devices_payload())
+            rows = self.transport_rows()
+            self.panel_push("status", {
+                "counts": self.counts(),
+                "transports": rows,
+                "hubs": self.hubs_payload(rows),
+                "excluded": len(self.excluded),
+            })
         return {"dropped": dropped, "added": added, "excluded": len(self.excluded)}
 
     async def async_drop_device(self, did: str) -> int:
@@ -942,10 +969,13 @@ class UniHomeRuntime:
     # ------------------------------------------------------------ panel data
 
     def _router_transports(self) -> list[tuple[str, Any]]:
-        router = self.stack.router
+        stack = getattr(self, "stack", None)
+        if stack is None:
+            return []
+        router = getattr(stack, "router", None)
         name_of = getattr(router, "name_of", None)
         out = []
-        for t in getattr(self.stack, "transports", None) or []:
+        for t in getattr(stack, "transports", None) or []:
             try:
                 name = name_of(t) if callable(name_of) else sa.kind_str(t.kind)
             except Exception:
@@ -954,7 +984,7 @@ class UniHomeRuntime:
         return out
 
     def counts(self) -> dict[str, int]:
-        devs = list(self.hub.devices.values())
+        devs = [d for d in self.hub.devices.values() if d.did not in self.excluded]
         online = sum(1 for d in devs if self.available(d.did))
         return {"devices": len(devs), "online": online, "offline": len(devs) - online,
                 "entities": len(self.manager.known)}
@@ -964,7 +994,7 @@ class UniHomeRuntime:
         decisions = {r["kind"]: r for r in sa.health_rows(self.stack)}
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
-        dids = list(self.hub.devices)
+        dids = [d for d in self.hub.devices if d not in self.excluded]
         for name, t in self._router_transports():
             kind = sa.kind_str(t.kind)
             seen.add(kind)
@@ -973,7 +1003,7 @@ class UniHomeRuntime:
             try:
                 n = sum(1 for did in dids if t.can_reach(did))
                 if n == 0 and hasattr(t, "watched"):
-                    n = len(t.watched or ())
+                    n = sum(1 for did in (t.watched or ()) if did not in self.excluded)
             except Exception:
                 n = 0
             connected = bool(getattr(h, "connected", False))
@@ -1099,8 +1129,10 @@ class UniHomeRuntime:
         }
 
     def rooms(self) -> list[str]:
-        rooms = {r for r in (self.account.summary().get("rooms") or [])} if self.account is not None else set()
-        rooms |= {r for r in (room_of(d) for d in self.hub.devices.values()) if r}
+        active = [d for d in self.hub.devices.values() if d.did not in self.excluded]
+        rooms = {r for r in (room_of(d) for d in active) if r}
+        if not self.hub.devices and self.account is not None:
+            rooms |= {r for r in (self.account.summary().get("rooms") or [])}
         return sorted(rooms)
 
     def devices_payload(self) -> dict[str, Any]:

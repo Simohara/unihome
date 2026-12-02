@@ -130,6 +130,7 @@ class CentralMipsTransport(Transport):
         self._inflight = asyncio.Semaphore(8)
         self._devices: dict[str, DeviceInfo] = {}
         self._subscribed: set[str] = set()
+        self._excluded: set[str] = set()
         self._devlist_known = False
         self._refresh_task: asyncio.Task | None = None
         self._changed: set[str] = set()
@@ -661,12 +662,24 @@ class CentralMipsTransport(Transport):
             self.bus.publish(B.AVAILABILITY, B.AvailEvent(did, False, self.kind, origin=self))
         self.bus.publish(B.DEVICES, B.DevicesEvent(self.kind, list(devs), origin=self))
 
+    async def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Stop MQTT subscriptions for excluded DIDs and re-subscribe newly included ones."""
+        self._excluded = {str(x) for x in excluded if x}
+        if self._mqtt is not None and self.connected:
+            try:
+                await self._sync_subscriptions()
+            except (TransportError, MqttError) as exc:
+                _LOG.debug("central_mips exclusion sync deferred: %s", exc)
+
     async def _sync_subscriptions(self) -> None:
         client = self._mqtt
         if client is None:
             return
-        # push only for devices the hub says it can push for
-        want = {did for did, d in self._devices.items() if d.extra.get("pushAvailable") is not False}
+        # push only for non-excluded devices the hub says it can push for
+        want = {
+            did for did, d in self._devices.items()
+            if did not in self._excluded and d.extra.get("pushAvailable") is not False
+        }
         new = [did for did in want if did not in self._subscribed]
         for i in range(0, len(new), _SUB_CHUNK // 2):
             chunk = new[i:i + _SUB_CHUNK // 2]
@@ -690,7 +703,7 @@ class CentralMipsTransport(Transport):
             self._subscribed.difference_update(gone)
 
     def can_reach(self, did: str) -> bool:
-        if not self.connected:
+        if not self.connected or did in self._excluded:
             return False
         dev = self._devices.get(did)
         # the hub controls a device only when it is online and spec-v2 capable
@@ -803,7 +816,7 @@ class CentralMipsTransport(Transport):
                 self._schedule_refresh(dids)
             return
         n = P.parse_notify(self.client_id, topic, payload, local_bus=self._local_bus)
-        if n is None:
+        if n is None or n.did in self._excluded:
             return
         if n.kind == "property":
             self.bus.publish(B.PROP, PropValue(key=PropKey(n.did, n.siid, n.iid),

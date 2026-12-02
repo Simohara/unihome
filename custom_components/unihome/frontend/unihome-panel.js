@@ -372,11 +372,12 @@ class UniHomePanel extends HTMLElement {
     }
   }
   get hass() { return this._hass; }
+  get _devs() { return (this._s.devices || []).filter((d) => !d.excluded); }
   _hassDirty(h) {
     const states = h && h.states;
     if (!states) return false;
     if (!this._eidStates) return true;
-    for (const d of this._s.devices || []) {
+    for (const d of this._devs) {
       for (const e of d.entities || []) {
         if (e.entity_id && states[e.entity_id] !== this._eidStates.get(e.entity_id)) return true;
       }
@@ -387,7 +388,7 @@ class UniHomePanel extends HTMLElement {
     const states = this._hass && this._hass.states;
     if (!states || !this._s.devices) return;
     const m = new Map();
-    for (const d of this._s.devices) {
+    for (const d of this._devs) {
       for (const e of d.entities || []) if (e.entity_id) m.set(e.entity_id, states[e.entity_id]);
     }
     this._eidStates = m;
@@ -456,8 +457,9 @@ class UniHomePanel extends HTMLElement {
 
   _setDevices(res) {
     this._s.devices = (res && res.devices) || [];
-    const rooms = new Set((res && res.rooms) || []);
-    for (const d of this._s.devices) if (d.room) rooms.add(d.room);
+    const rooms = new Set();
+    for (const d of this._devs) if (d.room) rooms.add(d.room);
+    if (!this._devs.length) for (const r of (res && res.rooms) || []) rooms.add(r);
     this._s.rooms = [...rooms].sort();
   }
 
@@ -826,6 +828,8 @@ class UniHomePanel extends HTMLElement {
         case "flt_save": {
           const r = await this._ws(WS.FILTERS_SET, { filters: s.flt.draft });
           s.flt.saved = r.filters; s.flt.draft = JSON.parse(JSON.stringify(r.filters)); s.flt.preview = r.preview;
+          const [st, dv] = await Promise.all([this._ws(WS.STATUS), this._ws(WS.DEVICES)]);
+          this._setStatus(st); this._setDevices(dv);
           this._toast(this.t.saved); return this._loadPage("import");
         }
         case "flt_discard": s.flt.draft = JSON.parse(JSON.stringify(s.flt.saved)); return this._loadPage("import");
@@ -950,7 +954,7 @@ ${s.page === "advanced" ? `<nav class="subnav" aria-label="${esc(t.nav_advanced)
   _latCls(ms) { return ms == null || isNaN(ms) ? "muted" : ms <= 25 ? "ok" : ms <= 100 ? "warn" : "err"; }
 
   _p_paths() {
-    const t = this.t, s = this._s, st = s.status, devs = s.devices || [];
+    const t = this.t, s = this._s, st = s.status, devs = this._devs;
     const c = st.counts || {};
     const n = c.devices ?? devs.length, on = c.online ?? devs.filter((d) => d.online).length;
     const off = c.offline ?? (n - on), ents = c.entities ?? devs.reduce((a, d) => a + (d.entities || []).length, 0);
@@ -986,13 +990,13 @@ ${this._pathList()}`;
 <div class="toolbar"><div class="search">${icon("magnify")}<input type="search" data-bind="q" placeholder="${t.search}" value="${esc(s.q)}"></div>
 <select data-bind="room"><option value="">${t.all_rooms}</option>${s.rooms.map((r) => `<option ${s.room === r ? "selected" : ""} value="${esc(r)}">${esc(r)}</option>`).join("")}<option value="-" ${s.room === "-" ? "selected" : ""}>${t.no_room}</option></select>
 <select data-bind="online"><option value="">${t.all_status}</option><option value="on" ${s.online === "on" ? "selected" : ""}>${t.only_online}</option><option value="off" ${s.online === "off" ? "selected" : ""}>${t.only_offline}</option></select>
-<span class="muted num">${list.length} / ${(s.devices || []).length}</span></div>
+<span class="muted num">${list.length} / ${this._devs.length}</span></div>
 ${list.length ? list.map((d) => this._pathRow(d)).join("") : `<div class="empty">${t.no_devices}</div>`}</div>`;
   }
 
   _mergedHistory() {
     const s = this._s, trs = (s.status && s.status.transports) || [];
-    const w = {}; for (const d of s.devices || []) if (d.path) w[d.path] = (w[d.path] || 0) + 1;
+    const w = {}; for (const d of this._devs) if (d.path) w[d.path] = (w[d.path] || 0) + 1;
     const series = trs.filter((x) => s.hist[x.name] && s.hist[x.name].length && w[x.name]);
     const len = Math.max(0, ...series.map((x) => s.hist[x.name].length));
     const out = [];
@@ -1011,7 +1015,7 @@ ${list.length ? list.map((d) => this._pathRow(d)).join("") : `<div class="empty"
 
   _filteredDevices() {
     const s = this._s, q = s.q.trim().toLowerCase();
-    return (s.devices || []).filter((d) =>
+    return this._devs.filter((d) =>
       (!s.room || (s.room === "-" ? !d.room : d.room === s.room)) &&
       (!s.online || (s.online === "on" ? d.online : !d.online)) &&
       (!s.loc || (s.loc === "off" ? !d.online : localityOf(d) === s.loc)) &&
@@ -1030,7 +1034,7 @@ ${list.length ? list.map((d) => this._pathRow(d)).join("") : `<div class="empty"
   }
 
   _p_devices() {
-    const t = this.t, s = this._s, all = s.devices || [], list = this._filteredDevices(), cloud = (s.status && s.status.cloud) || {};
+    const t = this.t, s = this._s, all = this._devs, list = this._filteredDevices(), cloud = (s.status && s.status.cloud) || {};
     const groups = new Map();
     for (const d of list) { const k = d.room || ""; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(d); }
     for (const arr of groups.values()) {
@@ -1223,7 +1227,7 @@ ${this._entityGroups(d)}
 
   _chLabel(ch) {
     const t = this.t;
-    return ch === "ssh_tunnel" ? (t.ch_ssh_tunnel || "SSH 隧道") : ch === "lan_direct" ? (t.ch_lan_direct || "局域网直连") : (t.ch_mtls || "mTLS");
+    return ch === "ssh_tunnel" ? t.ch_ssh_tunnel : ch === "lan_direct" ? t.ch_lan_direct : t.ch_mtls;
   }
 
   _p_hubs() {
@@ -1236,9 +1240,9 @@ ${this._entityGroups(d)}
 ${hubRow("home-import-outline", xh.name || "xiaomihub", xh.found ? `${t.hub_host}: <code>${esc(xh.host)}</code>${xh.channel ? ` · <span class="pill pri">${esc(xh.channel)}</span>` : ""}${xh.rtt_ms != null ? ` · <span class="num ${this._latCls(xh.rtt_ms)}">${fmtMs(xh.rtt_ms)} ${t.ms}</span>` : ""}${xh.devices != null ? ` · ${xh.devices} ${t.devices}` : ""}` : t.hub_not_found, xh.state || (xh.found ? "idle" : "searching"), togKey("xiaomihub_enabled"))}
 </div>
 <div class="card"><h2>${icon("hub")}${t.hubs_central}</h2>
-${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.channel ? ` · <span class="pill pri">${esc(this._chLabel(c.channel))}</span>` : ""}${c.rtt_ms != null ? ` · <span class="num ${this._latCls(c.rtt_ms)}">${fmtMs(c.rtt_ms)} ${t.ms}</span>` : ""}${c.devices != null ? ` · ${c.devices} ${t.devices}` : ""}${c.cert_expires ? ` · ${t.cert_expires || "cert"} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
+${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.channel ? ` · <span class="pill pri">${esc(this._chLabel(c.channel))}</span>` : ""}${c.rtt_ms != null ? ` · <span class="num ${this._latCls(c.rtt_ms)}">${fmtMs(c.rtt_ms)} ${t.ms}</span>` : ""}${c.devices != null ? ` · ${c.devices} ${t.devices}` : ""}${c.cert_expires ? ` · ${t.cert_expires} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
 ${(h.central_hosts || []).length ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${h.central_hosts.map((x) => `<span class="pill"><code>${esc(x.host)}:${esc(x.port)}</code> <button class="ib" data-a="chost_clear" data-host="${esc(x.host)}" title="${t.close}">${icon("close", 14)}</button></span>`).join("")}</div>` : ""}
-<details class="sub-card" style="margin-top:10px"><summary><span>${esc(t.central_add_ip || "Manual non-SSH hub IP")}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div style="display:flex;gap:8px;flex-wrap:wrap"><input style="flex:2;min-width:140px" data-bind="chost.host" value="${esc((s.chost && s.chost.host) || "")}" placeholder="10.0.0.1" inputmode="decimal"><input style="flex:1;min-width:80px" data-bind="chost.port" value="${esc((s.chost && s.chost.port) || 18883)}" placeholder="18883" inputmode="numeric"><button class="btn pri sm" data-a="chost_save" ${this._busy.has("chost") ? "disabled" : ""}>${t.save}</button></div></div></details>
+<details class="sub-card" style="margin-top:10px"><summary><span>${esc(t.central_add_ip)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div style="display:flex;gap:8px;flex-wrap:wrap"><input style="flex:2;min-width:140px" data-bind="chost.host" value="${esc((s.chost && s.chost.host) || "")}" placeholder="10.0.0.1" inputmode="decimal"><input style="flex:1;min-width:80px" data-bind="chost.port" value="${esc((s.chost && s.chost.port) || 18883)}" placeholder="18883" inputmode="numeric"><button class="btn pri sm" data-a="chost_save" ${this._busy.has("chost") ? "disabled" : ""}>${t.save}</button></div></div></details>
 </div></div>
 ${this._centralSshCard(h)}
 <div class="card mt"><h2>${icon("router-wireless")}${t.hubs_gateways}<span class="sp"></span><button class="btn pri sm" data-a="nav" data-p="root">${icon("plus", 16)}${t.add_gateway}</button></h2>
@@ -1339,7 +1343,7 @@ ${(r.results || []).map((x) => `<div class="row" style="display:block"><b class=
 <div><p style="font-size:16px;margin:0 0 8px">${t.cloud_scan}</p><p class="muted">${icon("refresh", 16, "spin")} ${t.cloud_waiting}${left ? ` <span class="num">${left}s</span>` : ""}</p>
 ${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${t.cloud_open_link}</a></p>` : ""}<button class="btn sm" data-a="cloud_cancel">${t.cancel}</button></div></div>`;
       } else if (f.state === "pending") {
-        flow = `<p class="muted">${icon("refresh", 16, "spin")} ${t.cloud_oauth_hint}</p>${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${t.cloud_open_link}</a></p>` : ""}<div class="form"><input data-bind="oauthCode" value="${esc(s.oauthCode || "")}" placeholder="${esc(t.cloud_oauth_paste || "http://homeassistant.local:8123/?code=...&state=...")}" autocomplete="off" spellcheck="false"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" data-a="cloud_oauth_submit" ${busy ? "disabled" : ""}>${esc(t.cloud_oauth_submit || t.save)}</button><button class="btn sm" data-a="cloud_cancel">${t.cancel}</button></div></div>`;
+        flow = `<p class="muted">${icon("refresh", 16, "spin")} ${t.cloud_oauth_hint}</p>${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${t.cloud_open_link}</a></p>` : ""}<div class="form"><input data-bind="oauthCode" value="${esc(s.oauthCode || "")}" placeholder="${esc(t.cloud_oauth_paste)}" autocomplete="off" spellcheck="false"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" data-a="cloud_oauth_submit" ${busy ? "disabled" : ""}>${esc(t.cloud_oauth_submit)}</button><button class="btn sm" data-a="cloud_cancel">${t.cancel}</button></div></div>`;
       } else if (f.state === "done") flow = `<div class="banner">${icon("check")}<div>${t.cloud_ok}</div></div>`;
       else flow = `<div class="banner err">${icon("alert-circle-outline")}<div>${f.state === "expired" ? t.cloud_expired : esc(f.error || t.error)}</div></div><button class="btn pri" data-a="cloud_start">${icon("qrcode", 16)}${t.cloud_login}</button>`;
     }
@@ -1374,39 +1378,18 @@ ${(c.methods || []).includes("oauth") ? `<button class="btn" data-a="cloud_start
     });
   }
 
-  _p_energy() {
-    const s = this._s, m = this._mods && this._mods.energy;
-    if (!m || !s.energy) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
-    return m.render({
-      data: s.energy, busy: this._busy, esc, icon,
-      draft: s.lazyDraft && s.lazyDraft.energy,
-      lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
-    });
+  _lazyView(mod, key) {
+    const s = this._s, m = this._mods && this._mods[mod];
+    if (!m || !s[key]) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
+    return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft[mod], lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)) });
   }
-
-  _p_customizes() {
-    const s = this._s, m = this._mods && this._mods.customizes;
-    if (!m || !s.customizes) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
-    return m.render({
-      data: s.customizes, busy: this._busy, esc, icon,
-      draft: s.lazyDraft && s.lazyDraft.customizes,
-      lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
-    });
-  }
-
-  _p_migrate() {
-    const s = this._s, m = this._mods && this._mods.migration;
-    if (!m || !s.migration) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`;
-    return m.render({
-      data: s.migration, busy: this._busy, esc, icon,
-      draft: s.lazyDraft && s.lazyDraft.migration,
-      lang: pickLang(s.langPref, this._hass && (this._hass.locale?.language || this._hass.language)),
-    });
-  }
+  _p_energy() { return this._lazyView("energy", "energy"); }
+  _p_customizes() { return this._lazyView("customizes", "customizes"); }
+  _p_migrate() { return this._lazyView("migration", "migration"); }
 
   _p_keys() {
     const t = this.t, s = this._s;
-    const ble = (s.devices || []).filter((d) => d.protocol === "ble" || d.protocol === "mesh" || d.bindkey);
+    const ble = this._devs.filter((d) => d.protocol === "ble" || d.protocol === "mesh" || d.bindkey);
     return `<div class="banner">${icon("shield-key-outline")}<div>${t.keys_hint}</div></div>
 <div class="card"><h2>${icon("bluetooth")}${t.keys_title}<span class="sp"></span><span class="muted num">${ble.filter((d) => d.bindkey === "set").length} / ${ble.length}</span></h2>
 ${ble.length ? ble.map((d) => {
