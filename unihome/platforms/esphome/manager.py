@@ -177,6 +177,7 @@ class _NodeRuntime:
     last_active: float = 0.0
     last_error: str = ""
     reconnect_logic: Any = None
+    unsubs: list[Callable[[], Any]] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -218,12 +219,18 @@ class _SimpleReconnectLoop:
 
     async def _session(self) -> None:
         await asyncio.wait_for(self._client.connect(login=True), timeout=CONNECT_TIMEOUT_S)
-        await self._on_connect()
-        self._runner.reset_backoff()
-        while self._runner.running and bool(getattr(self._client, "connected", True)):
-            await asyncio.sleep(self._retry_delay_s)
-        if self._runner.running:
-            await self._on_disconnect(False)
+        try:
+            await self._on_connect()
+            self._runner.reset_backoff()
+            while self._runner.running and bool(getattr(self._client, "connected", True)):
+                await asyncio.sleep(self._retry_delay_s)
+            if self._runner.running:
+                await self._on_disconnect(False)
+        finally:
+            try:
+                await self._client.disconnect()
+            except Exception:
+                pass
 
     async def start(self) -> None:
         await self._runner.start()
@@ -257,6 +264,7 @@ class EspHomeManager:
         self._ble_adv_callback = ble_adv_callback
         self._nodes: dict[str, _NodeRuntime] = {}
         self._reaper_task: asyncio.Task[None] | None = None
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._state_listeners: set[Callable[[str, int, Any], Any]] = set()
         self._node_listeners: set[Callable[[str, bool], Any]] = set()
 
@@ -289,12 +297,40 @@ class EspHomeManager:
         self._node_listeners.add(cb)
         return lambda: self._node_listeners.discard(cb)
 
+    def _spawn_bg(self, coro: Any, *, label: str = "esphome_bg") -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if asyncio.iscoroutine(coro):
+                coro.close()
+            return
+        task = loop.create_task(coro)
+        self._bg_tasks.add(task)
+
+        def _done(t: asyncio.Task[Any]) -> None:
+            self._bg_tasks.discard(t)
+            if not t.cancelled():
+                exc = t.exception()
+                if exc is not None:
+                    _LOG.debug("%s failed: %s", label, exc)
+
+        task.add_done_callback(_done)
+
+    @staticmethod
+    def _clear_unsubs(rt: _NodeRuntime) -> None:
+        for unsub in rt.unsubs:
+            try:
+                unsub()
+            except Exception:
+                pass
+        rt.unsubs.clear()
+
     def _emit_state(self, node_id: str, key: int, state: Any) -> None:
         for cb in list(self._state_listeners):
             try:
                 res = cb(node_id, key, state)
                 if asyncio.iscoroutine(res):
-                    asyncio.get_running_loop().create_task(res)
+                    self._spawn_bg(res, label=f"esphome state listener {node_id}/{key}")
             except Exception as err:
                 _LOG.debug("esphome state listener error for %s/%s: %s", node_id, key, err)
 
@@ -303,7 +339,7 @@ class EspHomeManager:
             try:
                 res = cb(node_id, connected)
                 if asyncio.iscoroutine(res):
-                    asyncio.get_running_loop().create_task(res)
+                    self._spawn_bg(res, label=f"esphome node listener {node_id}")
             except Exception as err:
                 _LOG.debug("esphome node listener error for %s: %s", node_id, err)
 
@@ -322,20 +358,16 @@ class EspHomeManager:
                 cur = self._nodes.pop(nid, None)
                 if cur is None:
                     continue
+                self._clear_unsubs(cur)
                 rl = cur.reconnect_logic
                 cur.reconnect_logic = None
                 client = cur.client
                 cur.client = None
                 cur.connected = False
-                try:
-                    loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    pass
-                else:
-                    if rl is not None:
-                        loop.create_task(rl.stop())
-                    elif client is not None:
-                        loop.create_task(client.disconnect())
+                if rl is not None:
+                    self._spawn_bg(rl.stop(), label=f"esphome stop {nid}")
+                elif client is not None:
+                    self._spawn_bg(client.disconnect(), label=f"esphome disconnect {nid}")
 
     def node_ids(self) -> list[str]:
         return list(self._nodes)
@@ -428,19 +460,22 @@ class EspHomeManager:
                 rt.last_active = time.monotonic()
                 self._emit_state(node_id, ikey, state)
 
+        self._clear_unsubs(rt)
         try:
-            client.subscribe_states(_on_state)
+            unsub = client.subscribe_states(_on_state)
+            if callable(unsub):
+                rt.unsubs.append(unsub)
         except Exception as err:
             _LOG.debug("subscribe_states failed for %s: %s", node_id, err)
 
         proxy_flags = int(rt.device_info.get("bluetooth_proxy_feature_flags") or 0)
         sub_ble = getattr(client, "subscribe_bluetooth_le_raw_advertisements", None)
         if self._ble_adv_callback is not None and proxy_flags > 0 and callable(sub_ble):
+            from unihome.ble.ad import mac_from_int, parse_ad_structures
+
             cb_ble = self._ble_adv_callback
 
             def _on_ble_raw(resp: Any) -> None:
-                from unihome.ble.ad import mac_from_int, parse_ad_structures
-
                 advs = getattr(resp, "advertisements", None) or (resp if isinstance(resp, (list, tuple)) else [resp])
                 for item in advs:
                     addr = getattr(item, "address", None)
@@ -457,7 +492,9 @@ class EspHomeManager:
                         continue
 
             try:
-                sub_ble(_on_ble_raw)
+                unsub_ble = sub_ble(_on_ble_raw)
+                if callable(unsub_ble):
+                    rt.unsubs.append(unsub_ble)
             except Exception as err:
                 _LOG.debug("subscribe_bluetooth_le_raw_advertisements failed for %s: %s", node_id, err)
 
@@ -520,7 +557,17 @@ class EspHomeManager:
                 )
             rt.client = client
             rt.reconnect_logic = rl
-            await rl.start()
+            try:
+                await rl.start()
+            except Exception:
+                rt.reconnect_logic = None
+                rt.client = None
+                rt.connected = False
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+                raise
             started.append(node_id)
         return started
 
@@ -532,12 +579,17 @@ class EspHomeManager:
         if rt.reconnect_logic is not None:
             if rt.connected and rt.client is not None:
                 return self.snapshot_node(node_id)
-            rl = rt.reconnect_logic
-            rt.reconnect_logic = None
-            await rl.stop()
-            await self.start_persistent()
-            await asyncio.sleep(0.1)
-            return self.snapshot_node(node_id)
+            async with rt.lock:
+                if rt.connected and rt.client is not None:
+                    return self.snapshot_node(node_id)
+                rl = rt.reconnect_logic
+                rt.reconnect_logic = None
+                if rl is not None:
+                    await rl.stop()
+            if self._persistent:
+                await self.start_persistent()
+                await asyncio.sleep(0.1)
+                return self.snapshot_node(node_id)
 
         async with rt.lock:
             rt.last_active = time.monotonic()
@@ -580,6 +632,7 @@ class EspHomeManager:
             except Exception as err:
                 _LOG.debug("esphome reconnect_logic stop %s failed: %s", node_id, err)
         async with rt.lock:
+            self._clear_unsubs(rt)
             client = rt.client
             rt.client = None
             rt.connected = False
@@ -600,6 +653,14 @@ class EspHomeManager:
                 raise RuntimeError(f"esphome_node_disconnected:{node_id}")
             await self.connect(node_id)
         return rt
+
+    async def _run_client_cmd(self, node_id: str, fn: Callable[[Any], None]) -> None:
+        rt = await self._ensure_connected_for_cmd(node_id)
+        async with rt.lock:
+            if rt.client is None or not rt.connected:
+                raise RuntimeError(f"esphome_node_disconnected:{node_id}")
+            rt.last_active = time.monotonic()
+            fn(rt.client)
 
     async def set_switch(self, node_id: str, entity_name: str, state: bool) -> dict[str, Any]:
         """Toggle an allowed switch on *node_id* (auto-connecting on demand)."""
@@ -622,34 +683,19 @@ class EspHomeManager:
             return self.snapshot_node(node_id)
 
     async def send_switch(self, node_id: str, key: int, state: bool) -> None:
-        rt = await self._ensure_connected_for_cmd(node_id)
-        async with rt.lock:
-            rt.last_active = time.monotonic()
-            rt.client.switch_command(int(key), bool(state))
+        await self._run_client_cmd(node_id, lambda c: c.switch_command(int(key), bool(state)))
 
     async def send_number(self, node_id: str, key: int, value: float) -> None:
-        rt = await self._ensure_connected_for_cmd(node_id)
-        async with rt.lock:
-            rt.last_active = time.monotonic()
-            rt.client.number_command(int(key), float(value))
+        await self._run_client_cmd(node_id, lambda c: c.number_command(int(key), float(value)))
 
     async def send_button(self, node_id: str, key: int) -> None:
-        rt = await self._ensure_connected_for_cmd(node_id)
-        async with rt.lock:
-            rt.last_active = time.monotonic()
-            rt.client.button_command(int(key))
+        await self._run_client_cmd(node_id, lambda c: c.button_command(int(key)))
 
     async def send_light(self, node_id: str, key: int, **kwargs: Any) -> None:
-        rt = await self._ensure_connected_for_cmd(node_id)
-        async with rt.lock:
-            rt.last_active = time.monotonic()
-            rt.client.light_command(int(key), **kwargs)
+        await self._run_client_cmd(node_id, lambda c: c.light_command(int(key), **kwargs))
 
     async def send_select(self, node_id: str, key: int, option: str) -> None:
-        rt = await self._ensure_connected_for_cmd(node_id)
-        async with rt.lock:
-            rt.last_active = time.monotonic()
-            rt.client.select_command(int(key), str(option))
+        await self._run_client_cmd(node_id, lambda c: c.select_command(int(key), str(option)))
 
     async def sweep_idle(self, now: float | None = None) -> list[str]:
         """Disconnect any node whose last_active exceeds idle_ttl_s (unless persistent)."""
@@ -675,12 +721,16 @@ class EspHomeManager:
         self._reaper_task = loop.create_task(self._reaper_loop(), name="unihome_esphome_reaper")
 
     async def _reaper_loop(self) -> None:
+        cur = asyncio.current_task()
         try:
             while not self._persistent and any(rt.connected for rt in self._nodes.values()):
                 await asyncio.sleep(min(30.0, self._idle_ttl_s / 2))
                 await self.sweep_idle()
         except asyncio.CancelledError:
             pass
+        finally:
+            if self._reaper_task is cur:
+                self._reaper_task = None
 
     async def async_close(self) -> None:
         """Stop background reaper, reconnect loops, and disconnect every open ESPHome client."""
@@ -695,6 +745,12 @@ class EspHomeManager:
             rt = self._nodes.get(node_id)
             if rt is not None and (rt.connected or rt.reconnect_logic is not None or rt.client is not None):
                 await self.disconnect(node_id)
+        pending = [t for t in self._bg_tasks if not t.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._bg_tasks.clear()
 
     def snapshot_node(self, node_id: str) -> dict[str, Any]:
         """Return JSON-serializable status & curated metrics for *node_id*."""

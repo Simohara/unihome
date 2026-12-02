@@ -40,7 +40,10 @@ class Tariff:
         return len(self.tier_limits)
 
     def price(self, tier: int, period: str) -> float:
-        return round(self.tier_prices[tier] + self.adj(period), 4)
+        if not self.tier_prices:
+            return round(self.adj(period), 4)
+        idx = min(max(0, tier), len(self.tier_prices) - 1)
+        return round(self.tier_prices[idx] + self.adj(period), 4)
 
     def with_adjust(self, adjust: dict[str, float], source: str) -> Tariff:
         merged = dict(self.adjust)
@@ -192,17 +195,33 @@ def complete_months(
 ) -> list[str]:
     out = []
     for month, rows in daily_by_month.items():
+        if len(month) != 7 or month[4] != "-":
+            continue
         bill = bills.get(month) or {}
         kwh = bill.get("total_usage") or 0.0
         if not kwh or not bill.get("total_charge"):
             continue
-        year, mon = int(month[:4]), int(month[5:7])
-        if len(rows) < calendar.monthrange(year, mon)[1]:
+        try:
+            year, mon = int(month[:4]), int(month[5:7])
+            days_in_mon = calendar.monthrange(year, mon)[1]
+        except ValueError:
+            continue
+        if len(rows) < days_in_mon:
             continue
         total = sum(float(r.get("total_usage") or 0.0) for r in rows)
         if abs(total - kwh) <= tolerance * kwh:
             out.append(month)
     return sorted(out)
+
+
+def _scale_month_rows(rows: list[dict[str, Any]], bill_kwh: float) -> tuple[float, list[dict[str, Any]]]:
+    total = sum(float(r.get("total_usage") or 0.0) for r in rows) or 1.0
+    scale = bill_kwh / total
+    scaled = [
+        {k: (v * scale if isinstance(v, (int, float)) else v) for k, v in r.items()}
+        for r in rows
+    ]
+    return scale, scaled
 
 
 def residuals(
@@ -215,12 +234,7 @@ def residuals(
     for month in months:
         rows = daily_by_month[month]
         kwh = float(bills[month]["total_usage"])
-        total = sum(float(r.get("total_usage") or 0.0) for r in rows) or 1.0
-        scale = kwh / total
-        scaled = [
-            {k: (v * scale if isinstance(v, (int, float)) else v) for k, v in r.items()}
-            for r in rows
-        ]
+        _, scaled = _scale_month_rows(rows, kwh)
         est = sum(d["cost"] for d in estimate_month(tariff, scaled))
         out[month] = round(est - float(bills[month]["total_charge"]), 2)
     return out
@@ -239,14 +253,9 @@ def fit_peak_valley(
     for month in months:
         rows = daily_by_month[month]
         kwh = float(bills[month]["total_usage"])
-        total = sum(float(r.get("total_usage") or 0.0) for r in rows) or 1.0
-        scale = kwh / total
+        scale, scaled = _scale_month_rows(rows, kwh)
         peak = sum(float(r.get("peak_usage") or 0.0) + float(r.get("tip_usage") or 0.0) for r in rows) * scale
         valley = sum(float(r.get("valley_usage") or 0.0) for r in rows) * scale
-        scaled = [
-            {k: (v * scale if isinstance(v, (int, float)) else v) for k, v in r.items()}
-            for r in rows
-        ]
         rest = float(bills[month]["total_charge"]) - sum(d["cost"] for d in estimate_month(base, scaled))
         sxx += peak * peak
         sxy += peak * valley
@@ -364,7 +373,10 @@ def month_status(
     limit = tariff.tier_limits[tier] if tier < len(tariff.tier_limits) else None
     days_in_month = calendar.monthrange(today.year, today.month)[1]
     last_date = est[-1]["date"] if est else None
-    days_covered = int(last_date[8:10]) if last_date else 0
+    try:
+        days_covered = max(0, min(days_in_month, int(str(last_date)[8:10]))) if last_date else 0
+    except ValueError:
+        days_covered = 0
     projected_usage = usage / days_covered * days_in_month if days_covered else 0.0
     if rows and usage > 0:
         share = {p: sum(float(r.get(PERIOD_FIELDS[p]) or 0.0) for r in rows) / usage for p in PERIODS}

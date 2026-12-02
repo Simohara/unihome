@@ -103,11 +103,19 @@ class MqttClient(_n.MqttClient):
         """Clean shutdown. A clean DISCONNECT suppresses the will, so callers publish
         their own offline status first."""
         await super().stop()
+        pending = [t for t in self._tasks if not t.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._tasks.clear()
 
     # ---- subscriptions
     def subscribe_handler(self, topic_filter: str, handler: MessageHandler) -> None:
         """Register a handler; the filter is sent to the broker on every (re)connect."""
-        self._handlers.setdefault(topic_filter, []).append(handler)
+        lst = self._handlers.setdefault(topic_filter, [])
+        if handler not in lst:
+            lst.append(handler)
         self.add_subscription(topic_filter, 0)
 
     async def subscribe(self, topic_filter: str, handler: MessageHandler | None = None,

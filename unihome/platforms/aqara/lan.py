@@ -78,11 +78,28 @@ class LanSocket(Protocol):
 class _Proto(asyncio.DatagramProtocol):
     def __init__(self, owner: UdpLanSocket) -> None:
         self.owner = owner
+        self._transport: asyncio.DatagramTransport | None = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        if isinstance(transport, asyncio.DatagramTransport):
+            self._transport = transport
 
     def datagram_received(self, data: bytes, addr: Any) -> None:
         msg = decode(data)
         if msg is not None and self.owner.handler is not None:
-            self.owner.handler(msg, (addr[0], addr[1]))
+            try:
+                self.owner.handler(msg, (addr[0], addr[1]))
+            except Exception as exc:
+                _LOG.debug("aqara lan datagram handler failed: %s", exc)
+
+    def error_received(self, exc: Exception) -> None:
+        _LOG.debug("aqara lan socket error: %s", exc)
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        if self._transport is not None and self.owner._transport is self._transport:
+            self.owner._transport = None
+        if exc is not None:
+            _LOG.debug("aqara lan socket closed: %s", exc)
 
 
 class UdpLanSocket:
@@ -100,17 +117,22 @@ class UdpLanSocket:
         self.handler = handler
 
     async def open(self) -> None:
+        await self.close()
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.bind((self.bind_host, self.port))
-        if self.join_multicast:
-            mreq = struct.pack("4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton("0.0.0.0"))
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
-        sock.setblocking(False)
-        loop = asyncio.get_running_loop()
-        self._transport, _ = await loop.create_datagram_endpoint(lambda: _Proto(self), sock=sock)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            sock.bind((self.bind_host, self.port))
+            if self.join_multicast:
+                mreq = struct.pack("4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton("0.0.0.0"))
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            sock.setblocking(False)
+            loop = asyncio.get_running_loop()
+            self._transport, _ = await loop.create_datagram_endpoint(lambda: _Proto(self), sock=sock)
+        except BaseException:
+            sock.close()
+            raise
 
     async def send(self, msg: Mapping[str, Any], addr: Addr) -> None:
         if self._transport is None:
@@ -158,6 +180,8 @@ class AqaraLanTransport(Transport):
 
     # -- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
+        if self._started:
+            await self.stop()
         self.sock.on_message(self._on_message)
         self.health.state = "connecting"
         await self.sock.open()
@@ -170,10 +194,13 @@ class AqaraLanTransport(Transport):
                         await self._read(sid)
                     except TransportError:
                         _LOG.debug("aqara lan: no read reply for %s", sid)
-        except TransportError:
+        except BaseException as exc:
             self._started = False
-            await self.sock.close()
-            self.health.state = "error"
+            try:
+                await self.sock.close()
+            finally:
+                if not isinstance(exc, asyncio.CancelledError):
+                    self.health.state = "error"
             raise
         self.health.connected = True
         self.health.state = "connected"
@@ -302,7 +329,11 @@ class AqaraLanTransport(Transport):
         loop = asyncio.get_running_loop()
         t0 = loop.time()
         try:
-            await self.sock.send(msg, self._addr)
+            try:
+                await self.sock.send(msg, self._addr)
+            except OSError as exc:
+                self._record_error(exc)
+                raise TransportError(f"aqara lan: send failed: {exc}") from exc
             reply = await asyncio.wait_for(fut, self.config.timeout)
         except TimeoutError:
             self._record_error(f"timeout waiting for {ack}")
@@ -346,7 +377,10 @@ class AqaraLanTransport(Transport):
                     fut.set_result(msg)
         if sid and sid != self.hub_sid and cmd in ("report", "read_ack", "read_rsp", "heartbeat",
                                                   "write_ack", "write_rsp"):
-            self._ingest(sid, msg)
+            try:
+                self._ingest(sid, msg)
+            except Exception as exc:
+                _LOG.debug("aqara lan ingest failed for %s: %s", sid, exc)
 
     def _ingest(self, sid: str, msg: dict[str, Any]) -> None:
         dev = self._register(sid, msg.get("model"))
