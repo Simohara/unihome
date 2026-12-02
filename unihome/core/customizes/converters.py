@@ -15,11 +15,12 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, ClassVar
 
 from unihome.core.customizes.names import fmt
 from unihome.core.entities import ActionRef, EntityDesc, Platform, PropRef
-from unihome.core.spec import DeviceSpec, SpecProperty
+from unihome.core.spec import DeviceSpec, SpecProperty, _norm
 
 Ref = tuple[int, int]
 Values = Mapping[Ref, Any]
@@ -45,8 +46,12 @@ Command = Write | Call
 # ------------------------------------------------------------------- helpers
 
 
-def _key(text: str) -> str:
-    return re.sub(r"[\s_\-]+", "", str(text)).lower()
+_key = _norm
+
+
+@lru_cache(maxsize=256)
+def _word_rx(text_lower: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z]){re.escape(text_lower)}(?![a-z])")
 
 
 def list_find(prop: SpecProperty | None, *texts: str) -> Any | None:
@@ -60,7 +65,7 @@ def list_find(prop: SpecProperty | None, *texts: str) -> Any | None:
             if _key(item.description) == want:
                 return item.value
     for t in texts:
-        word = re.compile(rf"(?<![a-z]){re.escape(t.lower())}(?![a-z])")
+        word = _word_rx(t.lower())
         for item in prop.value_list:
             if word.search(item.description.lower()):
                 return item.value
@@ -312,10 +317,12 @@ class FanConverter(Converter):
         speed = self.raw(values, "speed")
         if self._speed_range is not None and isinstance(speed, (int, float)) and not isinstance(speed, bool):
             lo, hi = self._speed_range
-            pct = 0 if speed <= 0 and lo <= 0 else round(scale(speed, (lo, hi), (0, 100)))
             if lo > 0:
-                pct = round(scale(speed, (lo - (hi - lo) / max(1, hi - lo), hi), (0, 100)))
                 pct = max(1, min(100, round(100 * (speed - lo + 1) / (hi - lo + 1))))
+            elif speed <= 0:
+                pct = 0
+            else:
+                pct = max(0, min(100, round(scale(speed, (lo, hi), (0, 100)))))
         elif self._levels:
             lv = self.raw(values, "fan_level")
             for idx, item in enumerate(self._levels):
@@ -327,8 +334,6 @@ class FanConverter(Converter):
         preset = None
         if self.prop("mode") is not None:
             preset = describe(self.prop("mode"), self.raw(values, "mode"))
-        elif self._speed_range is None and self.prop("fan_level") is not None:
-            preset = describe(self.prop("fan_level"), self.raw(values, "fan_level"))
         elif self.prop("fan_level") is not None:
             preset = describe(self.prop("fan_level"), self.raw(values, "fan_level"))
         swing = self.raw(values, "swing")

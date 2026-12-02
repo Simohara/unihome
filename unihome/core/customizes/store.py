@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -10,20 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from unihome.core.customizes.importer import _norm_opts
+from unihome.core.customizes.names import has_glob, pattern_specificity
 
 DATA_FILE = Path(__file__).with_name("data") / "miot_customizes.json"
+_SHIPPED_LOCK = threading.RLock()
 
 # keys whose list values are replaced, not unioned, when several patterns match
 _REPLACE_LISTS = frozenset({"chunk_coordinators", "open_texts", "close_texts"})
 
-
-def _specificity(pattern: str, model: str) -> int | None:
-    """None = no match. Exact match wins, then longer literal part."""
-    if pattern == model:
-        return 10**6
-    if any(c in pattern for c in "*?[") and fnmatch.fnmatchcase(model, pattern):
-        return len(pattern.replace("*", "").replace("?", ""))
-    return None
+_specificity = pattern_specificity
 
 
 def _clone(v: Any) -> Any:
@@ -67,6 +63,7 @@ class Customizes:
     _globs: dict[int, tuple[Mapping[str, Any], int, list[tuple[str, int]]]] = field(
         default_factory=dict, init=False, repr=False, compare=False)
     _hits: dict[tuple[int, str], list[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
 
     # -- lookup
 
@@ -75,26 +72,27 @@ class Customizes:
         got = self._globs.get(id(table))
         if got is not None and got[0] is table and got[1] == len(table):
             return got[2]
-        idx = [(pat, len(pat.replace("*", "").replace("?", ""))) for pat in table if any(c in pat for c in "*?[")]
+        idx = [(pat, len(pat.replace("*", "").replace("?", ""))) for pat in table if has_glob(pat)]
         self._globs[id(table)] = (table, len(table), idx)
         self._hits = {k: v for k, v in self._hits.items() if k[0] != id(table)}
         return idx
 
     def _ordered(self, model: str, table: Mapping[str, Any]) -> list[Any]:
         """Values of every key matching ``model``, least specific first (see _specificity)."""
-        idx = self._glob_index(table)
-        key = (id(table), model)
-        pats = self._hits.get(key)
-        if pats is None:
-            hits = [(s, pat) for pat, s in idx if pat != model and fnmatch.fnmatchcase(model, pat)]
-            hits.sort(key=lambda t: t[0])           # stable: table order among equal scores
-            pats = [pat for _, pat in hits]
-            if model in table:
-                pats.append(model)                  # exact match wins
-            if len(self._hits) > 4096:
-                self._hits.clear()
-            self._hits[key] = pats
-        return [table[p] for p in pats]
+        with self._lock:
+            idx = self._glob_index(table)
+            key = (id(table), model)
+            pats = self._hits.get(key)
+            if pats is None:
+                hits = [(s, pat) for pat, s in idx if pat != model and fnmatch.fnmatchcase(model, pat)]
+                hits.sort(key=lambda t: t[0])           # stable: table order among equal scores
+                pats = [pat for _, pat in hits]
+                if model in table:
+                    pats.append(model)                  # exact match wins
+                if len(self._hits) > 4096:
+                    self._hits.clear()
+                self._hits[key] = pats
+            return [table[p] for p in pats]
 
     def model_options(self, model: str) -> dict[str, Any]:
         """Merged model wide options; more specific patterns win, lists are unioned."""
@@ -116,7 +114,7 @@ class Customizes:
 
     def known_models(self) -> list[str]:
         """Exact model names (no globs) that have any customization."""
-        names = {m for m in (*self.models, *self.entities) if not any(c in m for c in "*?[")}
+        names = {m for m in (*self.models, *self.entities) if not has_glob(m)}
         return sorted(names)
 
     # -- layering
@@ -198,8 +196,17 @@ def shipped_summary() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
-def _shipped() -> Customizes:
+def _shipped_cached() -> Customizes:
     return parse(json.loads(DATA_FILE.read_text(encoding="utf-8")))
+
+
+def _shipped() -> Customizes:
+    with _SHIPPED_LOCK:
+        return _shipped_cached()
+
+
+_shipped.cache_info = _shipped_cached.cache_info  # type: ignore[attr-defined]
+_shipped.cache_clear = _shipped_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def load_customizes(user: Mapping[str, Mapping[str, Any]] | None = None) -> Customizes:
@@ -211,7 +218,10 @@ def load_customizes(user: Mapping[str, Mapping[str, Any]] | None = None) -> Cust
 
 def clear_shipped_cache() -> None:
     """Release the cached shipped customization table to reclaim RAM when idle."""
-    _shipped.cache_clear()
+    with _SHIPPED_LOCK:
+        _shipped_cached.cache_clear()
     from unihome.core.customizes.catalog import clear_market_index_cache
+    from unihome.core.customizes.names import clear_caches as clear_name_caches
 
     clear_market_index_cache()
+    clear_name_caches()

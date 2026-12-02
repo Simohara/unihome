@@ -6,6 +6,7 @@ import heapq
 import itertools
 import json
 import logging
+import threading
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -14,10 +15,11 @@ from typing import Any
 _LOG = logging.getLogger(__name__)
 
 MARKET_INDEX_FILE = Path(__file__).with_name("data") / "miot_models.json.gz"
+_INDEX_LOCK = threading.RLock()
 
 
 @lru_cache(maxsize=1)
-def load_market_index() -> tuple[dict[str, str], dict[str, Any]]:
+def _load_market_index_cached() -> tuple[dict[str, str], dict[str, Any]]:
     """Load the compressed released MIoT model index from disk (empty on missing/corrupt)."""
     try:
         with gzip.open(MARKET_INDEX_FILE, "rt", encoding="utf-8") as f:
@@ -40,10 +42,21 @@ def load_market_index() -> tuple[dict[str, str], dict[str, Any]]:
     return models, meta
 
 
+def load_market_index() -> tuple[dict[str, str], dict[str, Any]]:
+    """Thread-safe cached loader for the compressed released MIoT model index."""
+    with _INDEX_LOCK:
+        return _load_market_index_cached()
+
+
+load_market_index.cache_info = _load_market_index_cached.cache_info  # type: ignore[attr-defined]
+load_market_index.cache_clear = _load_market_index_cached.cache_clear  # type: ignore[attr-defined]
+
+
 def clear_market_index_cache() -> None:
     """Release the cached bundled market index to reclaim memory when idle."""
-    load_market_index.cache_clear()
-    _market_search_rows.cache_clear()
+    with _INDEX_LOCK:
+        _load_market_index_cached.cache_clear()
+        _market_search_rows.cache_clear()
 
 
 @lru_cache(maxsize=1)

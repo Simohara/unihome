@@ -20,6 +20,30 @@ from functools import lru_cache
 from unihome.core.spec import DeviceSpec, SpecAction, SpecProperty, SpecService
 
 _NON_WORD = re.compile(r"\W+")
+_GLOB_CHARS = "*?["
+
+
+def has_glob(pattern: str) -> bool:
+    """True when ``pattern`` contains fnmatch glob wildcards."""
+    return any(c in pattern for c in _GLOB_CHARS)
+
+
+def pattern_specificity(pattern: str, model: str) -> int | None:
+    """None = no match. Exact match wins, then longer literal part."""
+    if pattern == model:
+        return 10**6
+    if has_glob(pattern) and fnmatch.fnmatchcase(model, pattern):
+        return len(pattern.replace("*", "").replace("?", ""))
+    return None
+
+
+def clear_caches() -> None:
+    """Release cached name sets and compiled glob matchers to reclaim RAM."""
+    _service_names.cache_clear()
+    _element_names.cache_clear()
+    _compile.cache_clear()
+    _compile_any.cache_clear()
+    _hit_cached.cache_clear()
 
 
 def fmt(name: str) -> str:

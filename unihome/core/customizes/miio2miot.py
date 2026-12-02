@@ -18,12 +18,14 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 DATA = Path(__file__).parent / "data" / "miio2miot.json"
+_DATA_LOCK = threading.RLock()
 _PROP_KEY = re.compile(r"^prop\.(\d+)\.(\d+)$")
 _DIV_TEMPLATE = re.compile(r"^\{\{\s*value(?:\|default\(0(?:,\s*true)?\))?\s*/\s*([0-9.]+)\s*\}\}$")
 
@@ -148,13 +150,28 @@ class MiioModelMap:
 
 
 @lru_cache(maxsize=1)
-def _data() -> dict[str, Any]:
+def _data_cached() -> dict[str, Any]:
     try:
         raw = json.loads(DATA.read_text(encoding="utf-8"))
         models_obj = raw.get("models") if isinstance(raw, dict) else None
         return dict(models_obj) if isinstance(models_obj, dict) else {}
     except (OSError, ValueError, RecursionError):
         return {}
+
+
+def _data() -> dict[str, Any]:
+    with _DATA_LOCK:
+        return _data_cached()
+
+
+_data.cache_info = _data_cached.cache_info  # type: ignore[attr-defined]
+_data.cache_clear = _data_cached.cache_clear  # type: ignore[attr-defined]
+
+
+def clear_cache() -> None:
+    """Release the cached miio2miot mapping table."""
+    with _DATA_LOCK:
+        _data_cached.cache_clear()
 
 
 def _entry(model: str, depth: int = 0) -> dict[str, Any] | None:
