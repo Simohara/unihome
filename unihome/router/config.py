@@ -51,6 +51,9 @@ class RouterConfig:
     # failover order behind it). 0 disables.
     explore_every: int = 16
     explore_stale_s: float = 300.0
+    # skip exploration probes when the primary path is already a healthy local push path
+    # whose measured read p50 is at or below this threshold (ms); 0 disables skipping.
+    explore_skip_push_p50_ms: float = 15.0
 
     # per-attempt timeout (seconds); None disables. Per-kind overrides win. This is the cap
     # for every op and the only timeout for writes, actions and the last path of a read.
@@ -97,12 +100,15 @@ class RouterConfig:
     breaker_cooldown: float = 5.0       # first open period (s)
     breaker_max_cooldown: float = 60.0  # cap after repeated failed probes
 
-    # write coalescing / read de-dup
+    # write coalescing / read & write de-dup
     coalesce_window: float = 0.005      # timer mode only: merge set_props within 5 ms
     # leading edge (default): send the first write at once; writes that arrive while it is
     # in flight are merged and sent as the next write. False: wait coalesce_window first.
     coalesce_leading_edge: bool = True
     dedup_reads: bool = True
+    dedup_writes: bool = True           # coalesce identical in-flight writes to the same device
+    # optional confirmed-state same-value no-op guard (seconds); 0.0 disables.
+    write_noop_window: float = 0.0
 
     latency_window: int = 512           # samples kept per path
 

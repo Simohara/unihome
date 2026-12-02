@@ -81,6 +81,9 @@ T = TypeVar("T")
 
 ROUTER_ERROR = -1  # PropValue.code for a prop the router could not get/set
 _NO_CAP_HOLD = 10.0  # guard / stall hold (s) for a path without a timeout cap
+# MIoT error codes indicating this path cannot support/map the target vs unreachable/timeout.
+_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001})
+_PATH_FAIL_CODES = frozenset({-10006, -704042011, -704083036, -704001})
 
 #: Operations the router learns separately. ``event`` is observed on the bus, never routed.
 OPS = ("read", "write", "action", "event")
@@ -116,6 +119,9 @@ class _WriteBatch:
     handle: asyncio.TimerHandle | None = None
     task: asyncio.Task | None = None
     closed: bool = False
+    force: bool = False
+    inflight_sent: dict[PropKey, Any] | None = None
+    extra_waiters: list[tuple[list[PropValue], asyncio.Future]] = field(default_factory=list)
 
 
 class TransportRouter:
@@ -152,6 +158,7 @@ class TransportRouter:
         self._inflight: dict[str, dict[int, tuple[float, float, str, bool]]] = {}
         # path -> did -> (time an attempt was cut, device was healthy on the path before it)
         self._stall: dict[str, dict[str, tuple[float, bool]]] = {}
+        self._confirmed: dict[PropKey, tuple[Any, float, TransportKind | None]] = {}
         self._seq = 0
         self.resent_writes = 0                         # writes re-sent by the ordering guard
         unsubs = [bus.subscribe(AVAILABILITY, self._on_availability),
@@ -254,11 +261,73 @@ class TransportRouter:
                 if g.handle is not None:
                     g.handle.cancel()
         self._guards.clear()
+        self._confirmed.clear()
         self._unsub()
         res = await asyncio.gather(*(t.stop() for t in self._transports), return_exceptions=True)
         for t, r in zip(self._transports, res):
             if isinstance(r, BaseException):
                 _LOG.warning("transport %s failed to stop: %s", self.name_of(t), type(r).__name__)
+
+    def forget_device(self, did: str) -> None:
+        """Drop all per-device state, caches, guards, and pending timers/tasks for ``did``."""
+        self._pins.pop(did, None)
+        self._read_count.pop(did, None)
+        for k in [k for k in self._breakers if k[1] == did]:
+            del self._breakers[k]
+        for k in [k for k in self._path_stats if k[1] == did]:
+            del self._path_stats[k]
+        for k in [k for k in self._op_stats if k[1] == did]:
+            del self._op_stats[k]
+        for k in [k for k in self._push if k[1] == did]:
+            del self._push[k]
+        for k in [k for k in self._recent_events if k[0] == did]:
+            del self._recent_events[k]
+        for k in [k for k in self._confirmed if k.did == did]:
+            del self._confirmed[k]
+        for rk in [rk for rk in self._reads if rk[0] == did]:
+            task = self._reads.pop(rk)
+            if not task.done():
+                task.cancel()
+        gs = self._guards.pop(did, None)
+        if gs:
+            for g in gs.values():
+                if g.handle is not None:
+                    g.handle.cancel()
+                    g.handle = None
+        for path, fl in list(self._inflight.items()):
+            for tok in [tok for tok, entry in fl.items() if entry[2] == did]:
+                del fl[tok]
+            if not fl:
+                del self._inflight[path]
+        for path, marks in list(self._stall.items()):
+            marks.pop(did, None)
+            if not marks:
+                del self._stall[path]
+        open_b = self._open_batch.pop(did, None)
+        last_b = self._last_batch.pop(did, None)
+        seen_batches: list[_WriteBatch] = []
+        for head in (open_b, last_b):
+            cur = head
+            while cur is not None:
+                if cur not in seen_batches:
+                    seen_batches.append(cur)
+                cur = cur.prev
+        for b in seen_batches:
+            b.prev = None
+            b.inflight_sent = None
+            if b.handle is not None:
+                b.handle.cancel()
+                b.handle = None
+            if b.task is not None and not b.task.done():
+                b.task.cancel()
+            for _, f in b.items:
+                if not f.done():
+                    f.cancel()
+            for _, f in b.extra_waiters:
+                if not f.done():
+                    f.cancel()
+            if not b.done.done():
+                b.done.set_result(None)
 
     # ------------------------------------------------------------ state helpers
     def _breaker(self, t: Transport, did: str) -> CircuitBreaker:
@@ -544,6 +613,26 @@ class TransportRouter:
         if n % self.config.explore_every or self._pins.get(did) is not None:
             return cands
         now = self._clock()
+        c = self.config
+        if c.explore_skip_push_p50_ms > 0 and cands:
+            primary = cands[0]
+            if not is_cloud(primary.kind):
+                br = self._breaker(primary, did)
+                if (
+                    br.state is BreakerState.CLOSED
+                    and br.consecutive_failures == 0
+                    and not self._demoted(primary, did, "read")
+                    and self._push_fresh(primary, did)
+                ):
+                    ps_prim = self._op_stats.get((self.stats_name(primary), did, "read"))
+                    no_recent_err = (
+                        ps_prim is None
+                        or ps_prim.last_fail is None
+                        or (now - ps_prim.last_fail) > c.failure_memory
+                    )
+                    p50 = self._latency(primary, did, "p50", "read")
+                    if no_recent_err and p50 is not None and p50 <= c.explore_skip_push_p50_ms:
+                        return cands
         for i, t in enumerate(cands[1:], 1):
             if is_cloud(t.kind) or self._breaker(t, did).state is not BreakerState.CLOSED \
                     or self._demoted(t, did, "read"):
@@ -842,6 +931,8 @@ class TransportRouter:
                 if not task.done():
                     task.cancel()
                     self._bump(t, did, "cancelled", op=kind_op)
+                elif not task.cancelled():
+                    task.exception()
 
         return self._route_failed(op, did, errors, skipped)
 
@@ -940,10 +1031,14 @@ class TransportRouter:
             for pv in out:
                 if pv.code == 0:
                     self._guard_seen(pv)
+        if self.config.write_noop_window > 0:
+            for pv in out:
+                if pv.code == 0:
+                    self._note_confirmed(pv.key, pv.value, pv.source)
         return out
 
     # ------------------------------------------------------------ writes
-    async def set_props(self, values: Iterable[PropValue]) -> list[PropValue]:
+    async def set_props(self, values: Iterable[PropValue], *, force: bool = False) -> list[PropValue]:
         values = list(values)
         if not values:
             return []
@@ -952,7 +1047,7 @@ class TransportRouter:
             by_did.setdefault(v.key.did, []).append(i)
         dids = list(by_did)
         # enqueue synchronously so a later read/action on the device sees the batch
-        futs = [self._enqueue_write(d, [values[i] for i in by_did[d]]) for d in dids]
+        futs = [self._enqueue_write(d, [values[i] for i in by_did[d]], force=force) for d in dids]
         res = await asyncio.gather(*futs, return_exceptions=True)
         out: list[PropValue | None] = [None] * len(values)
         failed = 0
@@ -973,11 +1068,31 @@ class TransportRouter:
             raise first_err
         return out  # type: ignore[return-value]
 
-    def _enqueue_write(self, did: str, vals: list[PropValue]) -> asyncio.Future:
+    def _enqueue_write(self, did: str, vals: list[PropValue], *, force: bool = False) -> asyncio.Future:
         loop = asyncio.get_running_loop()
+        if force and self._confirmed:
+            for v in vals:
+                self._confirmed.pop(v.key, None)
         b = self._open_batch.get(did)
         if b is None:
-            b = _WriteBatch(did=did, done=loop.create_future(), prev=self._last_batch.get(did))
+            last = self._last_batch.get(did)
+            if (
+                not force
+                and self.config.dedup_writes
+                and self.config.coalesce_window > 0
+                and last is not None
+                and last.closed
+                and not last.done.done()
+                and last.inflight_sent is not None
+                and all(
+                    v.key in last.inflight_sent and _same_val(last.inflight_sent[v.key], v.value)
+                    for v in vals
+                )
+            ):
+                fut: asyncio.Future = loop.create_future()
+                last.extra_waiters.append((vals, fut))
+                return fut
+            b = _WriteBatch(did=did, done=loop.create_future(), prev=last, force=force)
             self._open_batch[did] = b
             self._last_batch[did] = b
             w = self.config.coalesce_window
@@ -985,7 +1100,9 @@ class TransportRouter:
                 b.handle = loop.call_later(w, self._kick, b)
             else:
                 self._kick(b)
-        fut: asyncio.Future = loop.create_future()
+        elif force:
+            b.force = True
+        fut = loop.create_future()
         b.items.append((vals, fut))
         return fut
 
@@ -1006,30 +1123,62 @@ class TransportRouter:
                 del self._open_batch[b.did]
             items = [(v, f) for v, f in b.items if not f.done()]
             if not items:
+                for _, f in b.extra_waiters:
+                    if not f.done():
+                        f.cancel()
                 return
             merged: dict[PropKey, PropValue] = {}
             for vals, _ in items:
                 for v in vals:
                     merged[v.key] = v
             send = list(merged.values())
-            cuts: list[tuple[Transport, float]] = []
-            sent_at = self._clock()
-            try:
-                res, t = await self._route(b.did, "set_props", lambda tr: tr.set_props(send),
-                                           cuts=cuts)
-            except BaseException as e:  # incl. CancelledError (R1 R1)
-                for _, f in items:
-                    if not f.done():
-                        if isinstance(e, asyncio.CancelledError):
-                            f.cancel()
+            by_key: dict[PropKey, PropValue] = {}
+            to_send = send
+            win = self.config.write_noop_window
+            if win > 0 and not b.force and not (self._guards and b.did in self._guards):
+                now = self._clock()
+                remaining: list[PropValue] = []
+                for v in send:
+                    rec = self._confirmed.get(v.key)
+                    if rec is not None and (now - rec[1]) <= win and _same_val(rec[0], v.value):
+                        by_key[v.key] = PropValue(key=v.key, value=v.value, code=0, source=rec[2])
+                    else:
+                        remaining.append(v)
+                to_send = remaining
+
+            if to_send:
+                b.inflight_sent = {v.key: v.value for v in to_send}
+                cuts: list[tuple[Transport, float]] = []
+                sent_at = self._clock()
+                try:
+                    routed_by_key, landed_batches = await self._route_write(b.did, to_send, cuts=cuts)
+                except BaseException as e:  # incl. CancelledError (R1 R1)
+                    for v in to_send:
+                        self._confirmed.pop(v.key, None)
+                    for _, f in (*items, *b.extra_waiters):
+                        if not f.done():
+                            if isinstance(e, asyncio.CancelledError):
+                                f.cancel()
+                            else:
+                                f.set_exception(e)
+                    if not isinstance(e, Exception):
+                        raise
+                    return
+                by_key.update(routed_by_key)
+                for t_used, t_send, t_res in landed_batches:
+                    self._guard_landed(b.did, t_send, t_res, t_used, cuts, sent_at)
+                if win > 0:
+                    for v in to_send:
+                        pv = by_key.get(v.key)
+                        if not cuts and pv is not None and is_write_ok(pv.code):
+                            self._note_confirmed(v.key, v.value, pv.source)
                         else:
-                            f.set_exception(e)
-                if not isinstance(e, Exception):
-                    raise
-                return
-            self._guard_landed(b.did, send, res, t, cuts, sent_at)
-            by_key = {pv.key: pv for pv in res}
-            for vals, f in items:
+                            self._confirmed.pop(v.key, None)
+                elif cuts:
+                    for v in to_send:
+                        self._confirmed.pop(v.key, None)
+
+            for vals, f in (*items, *b.extra_waiters):
                 if f.done():
                     continue
                 out = []
@@ -1037,9 +1186,10 @@ class TransportRouter:
                     r = by_key.get(v.key)
                     out.append(PropValue(key=v.key, value=v.value,
                                          code=r.code if r is not None else ROUTER_ERROR,
-                                         source=(r.source if r is not None and r.source else t.kind)))
+                                         source=r.source if r is not None else None))
                 f.set_result(out)
         finally:
+            b.inflight_sent = None
             # reads started before this write must not be shared afterwards
             for rk in [rk for rk in self._reads if rk[0] == b.did]:
                 del self._reads[rk]
@@ -1047,6 +1197,127 @@ class TransportRouter:
                 del self._last_batch[b.did]
             if not b.done.done():
                 b.done.set_result(None)
+
+    async def _route_write(
+        self,
+        did: str,
+        send: list[PropValue],
+        *,
+        cuts: list[tuple[Transport, float]],
+    ) -> tuple[dict[PropKey, PropValue], list[tuple[Transport, list[PropValue], list[PropValue]]]]:
+        cands = self.candidates(did, "write")
+        if not cands:
+            raise NoRoute(f"set_props {did}: no transport can reach it")
+        if self._guards:
+            gs = self._guards.get(did)
+            if gs:
+                kept = [t for t in cands if self.name_of(t) not in gs]
+                if kept:
+                    cands = kept
+        queue = list(cands)
+        pending: list[PropValue] = list(send)
+        landed: dict[PropKey, PropValue] = {}
+        failed_pvs: dict[PropKey, PropValue] = {}
+        landed_batches: list[tuple[Transport, list[PropValue], list[PropValue]]] = []
+        errors: list[tuple[Transport, BaseException]] = []
+        skipped = 0
+
+        def has_usable_next() -> bool:
+            return any(self._breaker(q, did).state is not BreakerState.OPEN for q in queue)
+
+        while queue and pending:
+            t = queue.pop(0)
+            if not self._breaker(t, did).acquire():
+                skipped += 1
+                self._bump(t, did, "skipped_open", op="write")
+                continue
+            batch = list(pending)
+            batch_keys = {v.key for v in batch}
+            attempt_pvs: dict[PropKey, PropValue] = {}
+
+            async def _attempt_write(tr: Transport, *, _batch: list[PropValue] = batch,
+                                     _keys: set[PropKey] = batch_keys,
+                                     _out: dict[PropKey, PropValue] = attempt_pvs) -> list[PropValue]:
+                raw = list(await tr.set_props(_batch))
+                by_k = {pv.key: pv for pv in raw}
+                ok_n = 0
+                codes: list[int] = []
+                for v in _batch:
+                    pv = by_k.get(v.key)
+                    if pv is not None:
+                        _out[v.key] = PropValue(
+                            key=v.key,
+                            value=v.value,
+                            code=pv.code,
+                            source=pv.source or tr.kind,
+                        )
+                        if is_write_ok(pv.code):
+                            ok_n += 1
+                        else:
+                            codes.append(pv.code)
+                if ok_n == 0:
+                    if codes and all(c in _UNSUPPORTED_CODES for c in codes):
+                        raise NotSupported(f"{self.name_of(tr)}: write unsupported ({codes[0]})")
+                    bad_code = codes[0] if codes else ROUTER_ERROR
+                    raise TransportError(f"{self.name_of(tr)}: write failed (code {bad_code})")
+                return raw
+
+            try:
+                to = self.attempt_timeout(t, did, "write", has_usable_next())
+                res = await self._attempt(t, did, _attempt_write, "write", to)
+            except asyncio.CancelledError:
+                self._bump(t, did, "cancelled", op="write")
+                raise
+            except NotSupported:
+                for v in batch:
+                    if v.key in attempt_pvs:
+                        failed_pvs[v.key] = attempt_pvs[v.key]
+                continue
+            except Exception as exc:
+                errors.append((t, exc))
+                _LOG.debug("set_props %s via %s failed: %s", did, self.name_of(t), type(exc).__name__)
+                for v in batch:
+                    if v.key in attempt_pvs and v.key not in failed_pvs:
+                        failed_pvs[v.key] = attempt_pvs[v.key]
+                if _is_timeout(exc):
+                    cuts.append((t, self._clock()))
+                continue
+
+            by_k = {pv.key: pv for pv in res}
+            t_send: list[PropValue] = []
+            t_res: list[PropValue] = []
+            next_pending: list[PropValue] = []
+            for v in batch:
+                pv = by_k.get(v.key)
+                if pv is not None and is_write_ok(pv.code):
+                    norm = PropValue(key=v.key, value=v.value, code=pv.code,
+                                     source=pv.source or t.kind)
+                    landed[v.key] = norm
+                    t_send.append(v)
+                    t_res.append(norm)
+                else:
+                    failed_pvs[v.key] = PropValue(
+                        key=v.key,
+                        value=v.value,
+                        code=pv.code if pv is not None else ROUTER_ERROR,
+                        source=(pv.source if pv is not None and pv.source else t.kind),
+                    )
+                    next_pending.append(v)
+            if t_res:
+                landed_batches.append((t, t_send, t_res))
+            pending = next_pending
+
+        if pending:
+            if not landed:
+                if not failed_pvs or errors:
+                    self._route_failed("set_props", did, errors, skipped)
+                # Every path returned an explicit per-prop rejection (e.g. -4003) without transport errors.
+                return {v.key: failed_pvs[v.key] for v in send}, []
+            for v in pending:
+                landed[v.key] = failed_pvs.get(
+                    v.key, PropValue(key=v.key, value=v.value, code=ROUTER_ERROR)
+                )
+        return landed, landed_batches
 
     async def _wait_writes(self, did: str) -> None:
         b = self._open_batch.get(did)
@@ -1123,14 +1394,26 @@ class TransportRouter:
             return
         self.resent_writes += 1
         _LOG.debug("re-sending %d value(s) to %s after a cut write on %s", len(resend), g.did, g.path)
-        fut = self._enqueue_write(g.did, resend)
+        fut = self._enqueue_write(g.did, resend, force=True)
         fut.add_done_callback(lambda f: f.cancelled() or f.exception())
 
     # ------------------------------------------------------------ actions
     async def call_action(self, call: ActionCall) -> dict:
         await self._wait_writes(call.did)
+
+        async def _call(tr: Transport) -> dict:
+            res = await tr.call_action(call)
+            if not isinstance(res, dict):
+                raise TransportError(f"{self.name_of(tr)}: invalid action reply")
+            code = _action_error_code(res)
+            if code is not None:
+                if code in _UNSUPPORTED_CODES:
+                    raise NotSupported(f"{self.name_of(tr)}: action unsupported ({code})")
+                raise TransportError(f"{self.name_of(tr)}: action failed (code {code})")
+            return res
+
         res, _ = await self._route(
-            call.did, "call_action", lambda tr: tr.call_action(call), timeout_failover=False)
+            call.did, "call_action", _call, timeout_failover=False)
         return res
 
     # ------------------------------------------------------------ push signals
@@ -1165,11 +1448,21 @@ class TransportRouter:
                 del self._push[key]
         return now
 
+    def _note_confirmed(self, key: PropKey, value: Any, source: TransportKind | None) -> None:
+        now = self._clock()
+        self._confirmed[key] = (value, now, source)
+        if len(self._confirmed) > 65536:
+            for k, _ in sorted(self._confirmed.items(), key=lambda kv: kv[1][1])[:32768]:
+                del self._confirmed[k]
+
     def _on_prop(self, pv: Any) -> None:
         if isinstance(pv, PropValue):
             self._seen_push(pv.source, pv.key.did)
-            if self._guards and pv.code == 0:
-                self._guard_seen(pv)
+            if pv.code == 0:
+                if self._guards:
+                    self._guard_seen(pv)
+                if self.config.write_noop_window > 0:
+                    self._note_confirmed(pv.key, pv.value, pv.source)
 
     def _on_event(self, ev: Any) -> None:
         if not isinstance(ev, Event):
@@ -1464,6 +1757,26 @@ def _is_ambiguous(exc: BaseException) -> bool:
         e = e.__cause__ or e.__context__
         seen += 1
     return False
+
+
+def _same_val(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    return a == b
+
+
+def _action_error_code(res: dict[str, Any]) -> int | None:
+    """Return non-OK MIoT error code from a direct or wrapped action dict, else None."""
+    code = res.get("code")
+    if isinstance(code, int) and not isinstance(code, bool):
+        return None if is_write_ok(code) else code
+    for wrapper in ("error", "result"):
+        sub = res.get(wrapper)
+        if isinstance(sub, dict):
+            sub_code = sub.get("code")
+            if isinstance(sub_code, int) and not isinstance(sub_code, bool):
+                return None if is_write_ok(sub_code) else sub_code
+    return None
 
 
 def _align(keys: list[PropKey], res: Iterable[PropValue], kind: TransportKind) -> list[PropValue]:
