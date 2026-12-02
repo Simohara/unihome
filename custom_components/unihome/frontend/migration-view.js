@@ -51,6 +51,10 @@ const L = {
     invalid: "校验失败",
     preserved: "已保留",
     warning: "需核对",
+    needs_manual: "需手动更新",
+    unscanned: "未扫描文件",
+    conflicts_title: "命名冲突（第三方实体保持未动）",
+    already_migrated: "已完成接管（幂等跳过，无需重复操作）",
     no_scan: "尚未扫描，点击右上角「一键扫描」开始分析。",
   },
   en: {
@@ -94,6 +98,10 @@ const L = {
     invalid: "Checksum invalid",
     preserved: "Preserved",
     warning: "Review",
+    needs_manual: "Manual update",
+    unscanned: "Unscanned files",
+    conflicts_title: "Entity conflicts (third-party entities untouched)",
+    already_migrated: "Already migrated (idempotent no-op)",
     no_scan: "Not scanned yet. Click Scan now to inspect source integrations.",
   },
 };
@@ -108,6 +116,51 @@ function escHtml(v) {
 
 function boolOpt(draft, key, fallback) {
   return draft && draft[key] !== undefined ? !!draft[key] : fallback;
+}
+
+function sameSourceList(a, b) {
+  const sa = [...new Set(Array.isArray(a) && a.length ? a : SOURCES)].sort();
+  const sb = [...new Set(Array.isArray(b) && b.length ? b : SOURCES)].sort();
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+}
+
+function evaluateRefs(plan, dryRun, optRename, optDisEnt, optDisEntry) {
+  const raw = (plan && Array.isArray(plan.references) && plan.references.length)
+    ? plan.references
+    : ((dryRun && Array.isArray(dryRun.references) && dryRun.references) || []);
+  const items = raw.map((r) => {
+    const refType = r.ref_type || "entity_id";
+    let matchKind = r.match_kind || "";
+    if (!matchKind) {
+      if (refType === "device_id") matchKind = "device";
+      else if (r.status === "preserved") matchKind = "exact";
+      else if (r.target_entity_id && r.entity_id && String(r.entity_id).split(".")[0] === String(r.target_entity_id).split(".")[0]) {
+        matchKind = "exact";
+      } else if (r.target_entity_id) {
+        matchKind = "cross_domain";
+      } else {
+        matchKind = "unmatched";
+      }
+    }
+    let category = "needs_manual_update";
+    if (refType === "entity_id" && matchKind === "exact" && optRename) {
+      category = "preserved";
+    }
+    const status = category === "preserved" ? "preserved" : "rename_warning";
+    let warning = r.warning || null;
+    if (category === "preserved") {
+      warning = null;
+    } else if (refType === "entity_id" && matchKind === "exact" && !optRename) {
+      warning = `${r.entity_id || ""} (rename_entity_ids=False${optDisEnt || optDisEntry ? ", disabled" : ""})`;
+    }
+    return { ...r, ref_type: refType, match_kind: matchKind, category, status, warning };
+  });
+  const preserved = items.filter((r) => r.category === "preserved");
+  const needsManual = items.filter((r) => r.category !== "preserved");
+  const unscanned = (plan && Array.isArray(plan.unscanned) && plan.unscanned)
+    || (dryRun && Array.isArray(dryRun.unscanned) && dryRun.unscanned)
+    || [];
+  return { items, preserved, needsManual, unscanned };
 }
 
 function renderKpi(icon, cls, num, label, esc) {
@@ -144,22 +197,39 @@ function renderSources(plan, d, s, esc) {
   </article>`;
 }
 
-function renderPreview(plan, dryRun, s, icon, esc) {
+function renderPreview(plan, st, refState, s, icon, esc) {
+  const dryRun = st.dry_run || null;
+  const lastApply = st.last_apply || null;
+  const lastRestore = st.last_restore || null;
   const matches = (plan && plan.matches) || [];
   const cross = (plan && plan.cross_domain) || [];
-  const refs = (plan && plan.references) || [];
+  const { items: refs, preserved, needsManual, unscanned } = refState;
   const handovers = (dryRun && dryRun.entity_handovers) || [];
-  const hasContent = matches.length || cross.length || refs.length || handovers.length;
+  const conflicts = [
+    ...((dryRun && dryRun.conflicts) || []),
+    ...((lastApply && lastApply.conflicts) || []),
+    ...((lastRestore && lastRestore.conflicts) || []),
+  ];
+  const alreadyMigrated = (dryRun && (dryRun.already_migrated || (dryRun.already_migrated_count || 0) > 0))
+    || (lastApply && (lastApply.already_migrated || (lastApply.already_migrated_count || 0) > 0));
+  const alreadyCount = (dryRun && dryRun.already_migrated_count) || (lastApply && lastApply.already_migrated_count) || 0;
+  const hasContent = matches.length || cross.length || refs.length || handovers.length || unscanned.length || conflicts.length || alreadyMigrated;
 
   return `<article class="card" style="margin-bottom:16px">
     <h2>${icon("text-box-outline", 20)}<span>${esc(s.preview_title)}</span><span class="sp"></span>
       ${dryRun ? `<span class="pill pri">DRY-RUN</span>` : ""}
     </h2>
     ${!hasContent ? `<div class="empty" style="padding:24px 16px"><p>${esc(plan ? s.preview_empty : s.no_scan)}</p></div>` : `
+      ${alreadyMigrated ? `<div class="banner" style="margin-bottom:12px">${icon("check", 18)}<div><b>${esc(s.already_migrated)}</b>${alreadyCount ? ` <span class="pill ok num">${esc(alreadyCount)}</span>` : ""}</div></div>` : ""}
+      ${conflicts.length ? `<div class="banner warn" style="margin-bottom:12px">${icon("alert-outline", 18)}<div><b>${esc(s.conflicts_title)} (${conflicts.length})</b><div style="margin-top:6px;display:grid;gap:4px">${conflicts.slice(0, 20).map((c) => `<div><code>${esc(c.entity_id || "")}</code> · <span class="cat-tag">${esc(c.reason || "conflict")}</span> <span class="muted">${esc(c.occupant_platform || "")} ${c.occupant_unique_id ? `(${esc(c.occupant_unique_id)})` : ""}</span></div>`).join("")}</div></div></div>` : ""}
       ${cross.length ? `<div class="banner warn" style="margin-bottom:12px">${icon("alert-outline", 18)}<div><b>${esc(s.cross_list)} (${cross.length})</b><div style="margin-top:6px;display:grid;gap:4px">${cross.slice(0, 20).map((c) => `<div><code>${esc(c.source_entity_id)}</code> → <code>${esc(c.target_entity_id)}</code> <span class="muted">(${esc(c.source_domain)} → ${esc(c.target_domain)})</span></div>`).join("")}</div></div></div>` : ""}
-      ${refs.length ? `<details class="sub-card" open><summary><span>${esc(s.ref_list)} (${refs.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${refs.slice(0, 30).map((r) => `<div class="row">
-        <div class="name"><b><code>${esc(r.entity_id)}</code></b><small>${(r.locations || []).map((l) => `${esc(l.file)} ×${esc(l.count)}`).join(" · ")}</small></div>
-        <span class="pill ${r.status === "preserved" ? "ok" : "warn"}">${esc(r.status === "preserved" ? s.preserved : s.warning)}</span>
+      ${refs.length ? `<details class="sub-card" open><summary><span>${esc(s.ref_list)} (${refs.length} · ${esc(s.preserved)} ${preserved.length} / ${esc(s.needs_manual)} ${needsManual.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${refs.slice(0, 30).map((r) => `<div class="row">
+        <div class="name"><b><code>${esc(r.entity_id || r.device_id || "")}</code></b>${r.ref_type && r.ref_type !== "entity_id" ? ` <span class="cat-tag">${esc(r.ref_type)}</span>` : ""}<small>${(r.locations || []).map((l) => `${esc(l.file)} ×${esc(l.count)}`).join(" · ")}</small></div>
+        <span class="pill ${r.category === "preserved" ? "ok" : "warn"}">${esc(r.category === "preserved" ? s.preserved : s.needs_manual)}</span>
+      </div>`).join("")}</div></details>` : ""}
+      ${unscanned.length ? `<details class="sub-card" open><summary><span>${esc(s.unscanned)} (${unscanned.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${unscanned.slice(0, 30).map((u) => `<div class="row">
+        <div class="name"><b><code>${esc(u.file || "")}</code></b></div>
+        <span class="pill warn">${esc(u.reason || "skipped")}</span>
       </div>`).join("")}</div></details>` : ""}
       ${matches.length ? `<details class="sub-card" ${matches.length <= 12 ? "open" : ""}><summary><span>${esc(s.handovers)} (${matches.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${matches.slice(0, 40).map((m) => `<div class="row">
         <div class="name"><b><code>${esc(m.source_entity_id)}</code></b><small>← <code>${esc(m.target_entity_id)}</code> · <span class="cat-tag">${esc(m.match_reason)}</span></small></div>
@@ -213,6 +283,11 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   const optDisEnt = boolOpt(d, "disable_source_entities", true);
   const optDisEntry = boolOpt(d, "disable_source_entries", false);
 
+  const refState = evaluateRefs(plan, st.dry_run, optRename, optDisEnt, optDisEntry);
+  const refTotal = refState.items.length || (counts.references_total ?? 0);
+  const refPreserved = refState.items.length ? refState.preserved.length : (counts.references_preserved ?? 0);
+  const refWarn = refState.items.length ? refState.needsManual.length : (counts.references_warn ?? 0);
+
   return `
 <article class="card" style="margin-bottom:16px">
   <h2>${icon("swap-horizontal", 20)}<span>${esc(s.title)}</span><span class="sp"></span>
@@ -226,7 +301,7 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
     ${renderKpi(icon("devices", 22), "", `${counts.matched_devices ?? 0}/${counts.source_devices ?? 0}`, s.devices, esc)}
     ${renderKpi(icon("check", 22), "ok", counts.matched_entities ?? 0, s.exact, esc)}
     ${renderKpi(icon("alert-outline", 22), counts.cross_domain ? "warn" : "", counts.cross_domain ?? 0, s.cross, esc)}
-    ${renderKpi(icon("information-outline", 22), counts.references_warn ? "warn" : "ok", `${counts.references_preserved ?? 0}/${counts.references_total ?? 0}`, s.refs, esc)}
+    ${renderKpi(icon("information-outline", 22), refWarn ? "warn" : "ok", `${refPreserved}/${refTotal}`, s.refs, esc)}
   </div>
   <div style="display:grid;gap:6px;margin-bottom:12px">
     <label class="tog-row"><input type="checkbox" class="sw" data-bind="lazy.migration.backup" ${optBackup ? "checked" : ""}><span>${esc(s.opt_backup)}</span></label>
@@ -244,7 +319,7 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   </div>
 </article>
 ${renderSources(plan, d, s, esc)}
-${renderPreview(plan, st.dry_run, s, icon, esc)}
+${renderPreview(plan, st, refState, s, icon, esc)}
 ${renderBackups(backups, d, busy, s, icon, esc)}`;
 }
 
@@ -273,6 +348,8 @@ export async function handleAction({ fn, ds, panel, WS }) {
 
   if (fn === "src_all") {
     delete d.sources;
+    cur.plan = null;
+    cur.dry_run = null;
     return panel._render();
   }
   if (fn === "src_toggle") {
@@ -282,8 +359,14 @@ export async function handleAction({ fn, ds, panel, WS }) {
     if (set.has(src)) set.delete(src);
     else set.add(src);
     d.sources = [...set];
+    cur.plan = null;
+    cur.dry_run = null;
     return panel._render();
   }
+
+  const planMatchesSources = !!(cur.plan && (!Array.isArray(cur.plan.sources) || sameSourceList(sources, cur.plan.sources)));
+  const activePlan = planMatchesSources ? cur.plan : null;
+  const activeSources = activePlan && Array.isArray(activePlan.sources) ? activePlan.sources : sources;
 
   const optionsPayload = {
     backup: boolOpt(d, "backup", true),
@@ -292,7 +375,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
     disable_source_entities: boolOpt(d, "disable_source_entities", true),
     disable_source_entries: boolOpt(d, "disable_source_entries", false),
     tag: (d.tag || "").trim() || null,
-    sources,
+    ...(activeSources ? { sources: activeSources } : {}),
   };
 
   if (fn === "scan") {
@@ -313,8 +396,9 @@ export async function handleAction({ fn, ds, panel, WS }) {
     panel._render();
     try {
       await panel._ws(wsCmd(WS, "MIGRATION_BACKUP", "unihome/migration_backup"), {
-        plan: cur.plan,
+        plan: activePlan,
         tag: optionsPayload.tag,
+        ...(activeSources ? { sources: activeSources } : {}),
       });
       cur.backups = await panel._ws(wsCmd(WS, "MIGRATION_BACKUPS", "unihome/migration_backups"), {});
       panel._toast(panel.t ? panel.t.saved : "Saved");
@@ -330,7 +414,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
     try {
       const res = await panel._ws(wsCmd(WS, "MIGRATION_APPLY", "unihome/migration_apply"), {
         ...optionsPayload,
-        plan: cur.plan,
+        plan: activePlan,
         dry_run: fn === "dry_run",
       });
       if (fn === "dry_run") {
@@ -338,6 +422,7 @@ export async function handleAction({ fn, ds, panel, WS }) {
       } else {
         cur.last_apply = res;
         cur.dry_run = null;
+        cur.plan = await panel._ws(wsCmd(WS, "MIGRATION_SCAN", "unihome/migration_scan"), { sources });
         cur.backups = await panel._ws(wsCmd(WS, "MIGRATION_BACKUPS", "unihome/migration_backups"), {});
         panel._toast(panel.t ? panel.t.saved : "Applied");
       }
@@ -354,6 +439,9 @@ export async function handleAction({ fn, ds, panel, WS }) {
     panel._render();
     try {
       cur.last_restore = await panel._ws(wsCmd(WS, "MIGRATION_RESTORE", "unihome/migration_restore"), { backup_id: id });
+      cur.dry_run = null;
+      cur.plan = await panel._ws(wsCmd(WS, "MIGRATION_SCAN", "unihome/migration_scan"), { sources });
+      cur.backups = await panel._ws(wsCmd(WS, "MIGRATION_BACKUPS", "unihome/migration_backups"), {});
       panel._toast(panel.t ? panel.t.saved : "Restored");
     } finally {
       panel._busy.delete("migration_restore");

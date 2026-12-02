@@ -6,6 +6,8 @@ Xiaomi / Aqara integrations.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import inspect
 import json
 import logging
@@ -25,9 +27,13 @@ from unihome.cli.migrate_cmd import (  # noqa: E402
     EntitySnapshot,
     MigrationError,
     MigrationIntegrityError,
+    MigrationStalePlanError,
     _collect_affected_snapshots,
     assemble_migration_plan,
     build_backup_payload,
+    build_dry_run_result,
+    build_snapshot_identities,
+    classify_match_action,
     delete_backup_file,
     export_backup_file,
     import_backup_file,
@@ -35,6 +41,8 @@ from unihome.cli.migrate_cmd import (  # noqa: E402
     load_backup_file,
     next_parked_entity_id,
     save_backup_file,
+    validate_match_record,
+    validate_plan_sources,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -43,8 +51,10 @@ __all__ = [
     "SUPPORTED_SOURCES",
     "MigrationError",
     "MigrationIntegrityError",
+    "MigrationStalePlanError",
     "async_apply_migration",
     "async_create_backup",
+    "async_list_backups",
     "async_restore_backup",
     "async_scan_migration",
     "delete_backup",
@@ -52,6 +62,16 @@ __all__ = [
     "import_backup",
     "list_backups",
 ]
+
+
+async def _run_blocking(hass: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run blocking file/plan I/O on HA's executor with ``asyncio.to_thread`` fallback."""
+    call = functools.partial(fn, *args, **kwargs) if kwargs else fn
+    pos = () if kwargs else args
+    executor = getattr(hass, "async_add_executor_job", None)
+    if callable(executor):
+        return await executor(call, *pos)
+    return await asyncio.to_thread(call, *pos)
 
 
 def _config_dir_of(hass_or_dir: Any) -> Path:
@@ -232,10 +252,12 @@ def _snapshot_hass_state(
                 for ref in (getattr(desc, "events", None) or {}).values():
                     claimed_events.append((int(ref.siid), int(ref.eiid)))
 
+        ent_reg_id = getattr(ent, "id", None)
         snap = EntitySnapshot(
             entity_id=str(ent.entity_id),
             unique_id=str(ent.unique_id),
             platform=str(ent.platform),
+            registry_id=str(ent_reg_id) if ent_reg_id else None,
             config_entry_id=getattr(ent, "config_entry_id", None),
             device_id=getattr(ent, "device_id", None),
             name=getattr(ent, "name", None),
@@ -293,7 +315,9 @@ async def async_scan_migration(
 ) -> dict[str, Any]:
     """Scan HA registries and YAML/dashboard configs to build a migration plan."""
     snap = _snapshot_hass_state(hass, sources)
-    return assemble_migration_plan(
+    return await _run_blocking(
+        hass,
+        assemble_migration_plan,
         config_dir=snap["config_dir"],
         sources=snap["sources"],
         source_entries=snap["source_entries"],
@@ -330,7 +354,7 @@ async def async_create_backup(
         plan=plan,
         tag=tag,
     )
-    save_backup_file(snap["config_dir"], payload)
+    await _run_blocking(hass, save_backup_file, snap["config_dir"], payload)
     return payload
 
 
@@ -339,16 +363,33 @@ def _find_live_entity(
     entity_id: str,
     platform: str | None = None,
     unique_id: str | None = None,
+    *,
+    registry_id: str | None = None,
 ) -> Any | None:
-    entry = ent_reg.entities.get(entity_id)
-    if entry is not None:
-        return entry
-    if platform and unique_id:
-        domain = entity_id.split(".", 1)[0]
+    """Strictly locate a live entity by ``(platform, unique_id)`` (and ``registry_id`` when recorded)."""
+    if not platform or not unique_id:
+        return None
+    domain = entity_id.split(".", 1)[0] if "." in str(entity_id) else ""
+    entry = None
+    if domain and hasattr(ent_reg, "async_get_entity_id"):
         eid = ent_reg.async_get_entity_id(domain, platform, unique_id)
         if eid is not None:
-            return ent_reg.entities.get(eid)
-    return None
+            entry = ent_reg.entities.get(eid)
+    if entry is None:
+        for cand in ent_reg.entities.values():
+            cand_dom = getattr(cand, "domain", None) or str(cand.entity_id).split(".", 1)[0]
+            if (
+                getattr(cand, "platform", None) == platform
+                and getattr(cand, "unique_id", None) == unique_id
+                and (not domain or cand_dom == domain)
+            ):
+                entry = cand
+                break
+    if entry is None:
+        return None
+    if registry_id is not None and getattr(entry, "id", None) != registry_id:
+        return None
+    return entry
 
 
 def _sync_entity_options(ent_reg: Any, entity_id: str, target_options: Mapping[str, Any]) -> None:
@@ -403,44 +444,22 @@ async def async_apply_migration(
     copy_metadata: bool = True,
     dry_run: bool = False,
     tag: str | None = None,
+    sources: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Execute migration handover on live HA registries (with backup-first safety)."""
+    validate_plan_sources(plan, sources)
+
     matches = list(plan.get("matches") or [])
     skipped = list(plan.get("cross_domain") or [])
 
-    if dry_run:
-        handovers = [
-            {
-                "source_entity_id": m["source_entity_id"],
-                "target_entity_id": m["target_entity_id"],
-                "would_rename": bool(rename_entity_ids and m["source_entity_id"] != m["target_entity_id"]),
-                "would_disable_source": bool(disable_source_entities),
-                "would_copy_metadata": bool(copy_metadata),
-            }
-            for m in matches
-        ]
-        entries_to_disable = (
-            [e["entry_id"] for e in (plan.get("source_entries") or []) if e.get("entry_id")]
-            if disable_source_entries
-            else []
-        )
-        return {
-            "applied": False,
-            "dry_run": True,
-            "would_backup": bool(backup),
-            "backup_id": None,
-            "entity_handovers": handovers,
-            "skipped_cross_domain": skipped,
-            "config_entries_to_disable": entries_to_disable,
-            "warnings": list(plan.get("warnings") or []),
-        }
-
-    backup_id: str | None = None
-    config_dir = _config_dir_of(hass)
-    if backup:
-        bkp = await async_create_backup(hass, plan, tag=tag)
-        backup_id = bkp["backup_id"]
-        load_backup_file(config_dir, backup_id)
+    cfg_entries = getattr(hass, "config_entries", None)
+    if cfg_entries is not None:
+        for ce in list(plan.get("source_entries") or []) + list(plan.get("target_entries") or []):
+            cid = ce.get("entry_id")
+            if cid and hasattr(cfg_entries, "async_get_entry"):
+                live_ce = cfg_entries.async_get_entry(str(cid))
+                if live_ce is None or (ce.get("domain") and getattr(live_ce, "domain", None) != ce.get("domain")):
+                    raise MigrationStalePlanError(f"Config entry {cid} no longer matches plan; please re-scan.")
 
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
@@ -449,20 +468,108 @@ async def async_apply_migration(
     dev_reg = dr.async_get(hass)
     disabler_user = _registry_disabler_user()
 
+    classified: list[tuple[Mapping[str, Any], Any, Any]] = []
+    already_migrated: list[str] = []
+    conflicts: list[dict[str, Any]] = []
+
+    for m in matches:
+        validate_match_record(m, sources)
+        src_entry = _find_live_entity(
+            ent_reg,
+            m["source_entity_id"],
+            m.get("source_platform"),
+            m.get("source_unique_id"),
+            registry_id=m.get("source_registry_id"),
+        )
+        tgt_entry = _find_live_entity(
+            ent_reg,
+            m["target_entity_id"],
+            TARGET_DOMAIN,
+            m.get("target_unique_id"),
+            registry_id=m.get("target_registry_id"),
+        )
+        occ_entry = ent_reg.entities.get(m["source_entity_id"])
+        src_found = (
+            (src_entry.entity_id, _enum_str(getattr(src_entry, "disabled_by", None)))
+            if src_entry is not None
+            else None
+        )
+        tgt_found = (
+            (tgt_entry.entity_id, _enum_str(getattr(tgt_entry, "disabled_by", None)))
+            if tgt_entry is not None
+            else None
+        )
+        occ_found = (
+            (str(getattr(occ_entry, "platform", "")), str(getattr(occ_entry, "unique_id", "")))
+            if occ_entry is not None
+            else None
+        )
+        action, conflict = classify_match_action(
+            m,
+            src_found,
+            tgt_found,
+            occ_found,
+            rename_entity_ids=rename_entity_ids,
+            disable_source_entities=disable_source_entities,
+        )
+        if action == "already_migrated":
+            already_migrated.append(str(m["source_entity_id"]))
+        elif action == "conflict" and conflict is not None:
+            conflicts.append(conflict)
+        elif src_entry is not None and tgt_entry is not None:
+            classified.append((m, src_entry, tgt_entry))
+
+    if dry_run:
+        return build_dry_run_result(
+            plan,
+            backup=backup,
+            disable_source_entries=disable_source_entries,
+            disable_source_entities=disable_source_entities,
+            rename_entity_ids=rename_entity_ids,
+            copy_metadata=copy_metadata,
+            already_migrated=already_migrated,
+            conflicts=conflicts,
+        )
+
+    entries_to_disable: list[str] = []
+    if disable_source_entries:
+        for ce in plan.get("source_entries") or []:
+            cid = ce.get("entry_id")
+            if not cid:
+                continue
+            live_ce = cfg_entries.async_get_entry(str(cid)) if cfg_entries and hasattr(cfg_entries, "async_get_entry") else None
+            if live_ce is None or getattr(live_ce, "disabled_by", None) is None:
+                entries_to_disable.append(str(cid))
+
+    if not classified and not entries_to_disable:
+        return {
+            "applied": False,
+            "dry_run": False,
+            "already_migrated": bool(already_migrated) and not conflicts,
+            "already_migrated_count": len(already_migrated),
+            "already_migrated_entities": already_migrated,
+            "conflicts": conflicts,
+            "backup_id": None,
+            "handed_over": [],
+            "metadata_copied": [],
+            "disabled_entities": [],
+            "disabled_entries": [],
+            "skipped_cross_domain": skipped,
+            "warnings": list(plan.get("warnings") or []),
+        }
+
+    backup_id: str | None = None
+    config_dir = _config_dir_of(hass)
+    if backup:
+        bkp = await async_create_backup(hass, plan, tag=tag)
+        backup_id = bkp["backup_id"]
+        await _run_blocking(hass, load_backup_file, config_dir, backup_id)
+
     handed_over: list[dict[str, str]] = []
     disabled_entities: list[str] = []
     metadata_copied: list[str] = []
 
-    for m in matches:
-        src_entry = _find_live_entity(
-            ent_reg, m["source_entity_id"], m.get("source_platform"), m.get("source_unique_id")
-        )
-        tgt_entry = _find_live_entity(
-            ent_reg, m["target_entity_id"], TARGET_DOMAIN, m.get("target_unique_id")
-        )
-        if src_entry is None or tgt_entry is None:
-            continue
-
+    for _m, src_entry, tgt_entry in classified:
         orig_src_eid = src_entry.entity_id
         orig_tgt_eid = tgt_entry.entity_id
 
@@ -508,7 +615,7 @@ async def async_apply_migration(
                 ent_reg.async_update_entity(orig_src_eid, disabled_by=disabler_user)
                 disabled_entities.append(orig_src_eid)
 
-    if copy_metadata:
+    if copy_metadata and classified:
         for dm in plan.get("device_matches") or []:
             sd = dev_reg.async_get(dm["source_device_id"])
             td = dev_reg.async_get(dm["target_device_id"])
@@ -525,17 +632,20 @@ async def async_apply_migration(
             _safe_update_device(dev_reg, td.id, **dev_kw)
 
     disabled_entries: list[str] = []
-    if disable_source_entries:
+    if entries_to_disable:
         cfg_disabler = _config_disabler_user()
-        for ce in plan.get("source_entries") or []:
-            cid = ce.get("entry_id")
-            if cid:
-                await _set_config_entry_disabled_by(hass, cid, cfg_disabler)
-                disabled_entries.append(cid)
+        for cid in entries_to_disable:
+            await _set_config_entry_disabled_by(hass, cid, cfg_disabler)
+            disabled_entries.append(cid)
 
+    did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
     return {
-        "applied": True,
+        "applied": did_mutate,
         "dry_run": False,
+        "already_migrated": bool(already_migrated) and not did_mutate and not conflicts,
+        "already_migrated_count": len(already_migrated),
+        "already_migrated_entities": already_migrated,
+        "conflicts": conflicts,
         "backup_id": backup_id,
         "handed_over": handed_over,
         "metadata_copied": metadata_copied,
@@ -549,7 +659,7 @@ async def async_apply_migration(
 async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
     """Losslessly roll back HA registries and config entries from a verified backup."""
     config_dir = _config_dir_of(hass)
-    payload = load_backup_file(config_dir, backup_id)
+    payload = await _run_blocking(hass, load_backup_file, config_dir, backup_id)
     snap_data = payload["snapshot"]
     ent_snaps = snap_data.get("entity_registry") or []
     dev_snaps = snap_data.get("device_registry") or []
@@ -561,15 +671,23 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
     disabler_user = _registry_disabler_user()
+    snapshot_identities = build_snapshot_identities(ent_snaps)
 
     # Restore target (UniHome) entities first to free original source entity_ids
     target_snaps = [s for s in ent_snaps if s.get("platform") == TARGET_DOMAIN]
     source_snaps = [s for s in ent_snaps if s.get("platform") != TARGET_DOMAIN]
     restored_entities: list[str] = []
+    conflicts: list[dict[str, Any]] = []
 
     for s in target_snaps + source_snaps:
         orig_eid = str(s["entity_id"])
-        entry = _find_live_entity(ent_reg, orig_eid, s.get("platform"), s.get("unique_id"))
+        entry = _find_live_entity(
+            ent_reg,
+            orig_eid,
+            s.get("platform"),
+            s.get("unique_id"),
+            registry_id=s.get("registry_id"),
+        )
         if entry is None:
             continue
         cur_eid = entry.entity_id
@@ -585,6 +703,17 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
         if cur_eid != orig_eid:
             occupant = ent_reg.entities.get(orig_eid)
             if occupant is not None and occupant is not entry:
+                occ_ident = (str(getattr(occupant, "platform", "")), str(getattr(occupant, "unique_id", "")))
+                if occ_ident not in snapshot_identities:
+                    conflicts.append({
+                        "reason": "occupied_by_third_party",
+                        "entity_id": orig_eid,
+                        "expected_platform": s.get("platform"),
+                        "expected_unique_id": s.get("unique_id"),
+                        "occupant_platform": occ_ident[0],
+                        "occupant_unique_id": occ_ident[1],
+                    })
+                    continue
                 parked = next_parked_entity_id(orig_eid, ent_reg.entities)
                 occ_upd: dict[str, Any] = {"new_entity_id": parked}
                 if getattr(occupant, "platform", "") == TARGET_DOMAIN:
@@ -616,7 +745,9 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
             restored_entries.append(cid)
 
     return {
-        "restored": True,
+        "restored": len(conflicts) == 0,
+        "partial": bool(conflicts and restored_entities),
+        "conflicts": conflicts,
         "backup_id": payload["backup_id"],
         "restored_entities": restored_entities,
         "restored_devices": restored_devices,
@@ -627,6 +758,11 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
 def list_backups(hass_or_dir: Any) -> list[dict[str, Any]]:
     """List migration backups sorted newest-first with SHA-256 validity flags."""
     return list_backup_files(_config_dir_of(hass_or_dir))
+
+
+async def async_list_backups(hass: Any) -> list[dict[str, Any]]:
+    """List migration backups off the HA event loop."""
+    return await _run_blocking(hass, list_backup_files, _config_dir_of(hass))
 
 
 def delete_backup(hass_or_dir: Any, backup_id: str) -> bool:

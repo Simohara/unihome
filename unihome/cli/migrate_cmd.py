@@ -56,6 +56,10 @@ _UH_KEY_PROP_RE = re.compile(r"^([a-z_]+)_(\d+)_(\d+)$")
 _UH_KEY_SVC_RE = re.compile(r"^([a-z_]+)_(\d+)$")
 
 _ENTITY_ID_RE = re.compile(r"\b([a-z_]+\.[a-z0-9_]+)\b")
+_HEX32_RE = re.compile(r"\b([0-9a-fA-F]{32})\b")
+_YAML_INCLUDE_RE = re.compile(
+    r"!(include(?:_dir_(?:merge_)?(?:list|named))?)\s+([^\r\n#]+)"
+)
 _MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024
 
 # Canonical semantic attribute groups for heuristic attribute matching
@@ -130,6 +134,12 @@ class MigrationIntegrityError(MigrationError, ValueError):
     """Raised when a migration backup fails integrity or schema validation."""
 
 
+class MigrationStalePlanError(MigrationError):
+    """Raised when a migration plan no longer matches live HA sources or identities."""
+
+    code = "stale_plan"
+
+
 @dataclass(slots=True)
 class DeviceSnapshot:
     id: str
@@ -173,6 +183,7 @@ class EntitySnapshot:
     entity_id: str
     unique_id: str
     platform: str
+    registry_id: str | None = None
     config_entry_id: str | None = None
     device_id: str | None = None
     name: str | None = None
@@ -202,6 +213,7 @@ class EntitySnapshot:
             "entity_id": self.entity_id,
             "unique_id": self.unique_id,
             "platform": self.platform,
+            "registry_id": self.registry_id,
             "config_entry_id": self.config_entry_id,
             "device_id": self.device_id,
             "name": self.name,
@@ -625,6 +637,8 @@ def _match_entities_for_devices(
     target_entities: Sequence[EntitySnapshot],
     device_matches: Mapping[str, tuple[DeviceSnapshot, str, float]],
     target_devices_by_id: Mapping[str, DeviceSnapshot],
+    *,
+    sources: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Match source entities to target UniHome entities.
 
@@ -710,15 +724,18 @@ def _match_entities_for_devices(
         record = {
             "source_entity_id": se.entity_id,
             "source_unique_id": se.unique_id,
+            "source_registry_id": se.registry_id,
             "source_platform": se.platform,
             "source_domain": se.domain,
             "source_device_id": se.device_id,
             "source_config_entry_id": se.config_entry_id,
             "target_entity_id": te.entity_id,
             "target_unique_id": te.unique_id,
+            "target_registry_id": te.registry_id,
             "target_domain": te.domain,
             "target_device_id": te.device_id or td.id,
             "target_config_entry_id": te.config_entry_id,
+            "sources": list(sources) if sources is not None else [],
             "match_type": "exact" if same_domain and score >= 85.0 else ("heuristic" if same_domain else "cross_domain"),
             "match_reason": reason,
             "device_match_by": dev_match_by,
@@ -763,16 +780,30 @@ def _match_entities_for_devices(
 # Read-only reference scanner (automations, scripts, scenes, dashboards)
 # ---------------------------------------------------------------------------
 
-def _read_text_bounded(path: Path, max_bytes: int = _MAX_SCAN_FILE_BYTES) -> str | None:
+def _read_text_checked(
+    path: Path,
+    base_resolved: Path,
+    max_bytes: int = _MAX_SCAN_FILE_BYTES,
+) -> tuple[str | None, str | None]:
+    """Read a contained non-symlink text file up to ``max_bytes``."""
+    try:
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return None, "unreadable"
+    if not resolved.is_relative_to(base_resolved):
+        return None, "outside_config_dir"
+    if path.is_symlink():
+        return None, "symlink_skipped"
+
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError:
-        return None
+        return None, "unreadable"
     try:
         st = os.fstat(fd)
-        if not os.path.isfile(path) and st.st_size == 0:
-            return None
+        if not path.is_file() and st.st_size == 0:
+            return None, "not_a_file"
         chunks: list[bytes] = []
         total = 0
         while total <= max_bytes:
@@ -782,15 +813,372 @@ def _read_text_bounded(path: Path, max_bytes: int = _MAX_SCAN_FILE_BYTES) -> str
             chunks.append(chunk)
             total += len(chunk)
         if total > max_bytes:
-            return None
-        return b"".join(chunks).decode("utf-8", errors="ignore")
+            return None, "file_too_large"
+        return b"".join(chunks).decode("utf-8", errors="ignore"), None
     except OSError:
-        return None
+        return None, "unreadable"
     finally:
         try:
             os.close(fd)
         except OSError:
             pass
+
+
+def _infer_scan_kind(rel: str, fallback: str = "config") -> str:
+    if rel == "automations.yaml" or rel.startswith("automations/"):
+        return "automation"
+    if rel == "scripts.yaml" or rel.startswith("scripts/"):
+        return "script"
+    if rel == "scenes.yaml" or rel.startswith("scenes/"):
+        return "scene"
+    if rel.startswith("packages/"):
+        return "package"
+    if rel.startswith(".storage/lovelace"):
+        return "dashboard"
+    return fallback
+
+
+def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[dict[str, Any]]]:
+    """Discover YAML/dashboard files inside ``base``, following contained includes safely."""
+    base_resolved = base.resolve()
+    scanned: list[tuple[str, str, str]] = []
+    unscanned: list[dict[str, Any]] = []
+    seen_unscanned: set[tuple[str, str]] = set()
+    visited_yaml: set[Path] = set()
+    queue: list[tuple[Path, str]] = []
+
+    def add_unscanned(rel_path: str, reason: str) -> None:
+        key = (rel_path, reason)
+        if key not in seen_unscanned:
+            seen_unscanned.add(key)
+            unscanned.append({"file": rel_path, "reason": reason})
+
+    def rel_label(p: Path) -> str:
+        try:
+            return p.relative_to(base).as_posix()
+        except ValueError:
+            try:
+                return p.resolve(strict=False).relative_to(base_resolved).as_posix()
+            except ValueError:
+                return str(p)
+
+    def enqueue_yaml(p: Path, kind_hint: str, *, required: bool = False) -> None:
+        try:
+            resolved = p.resolve(strict=False)
+        except OSError:
+            add_unscanned(str(p), "unreadable")
+            return
+        if not resolved.is_relative_to(base_resolved):
+            add_unscanned(p.name if p.is_symlink() else str(p), "outside_config_dir")
+            return
+        if p.is_symlink():
+            add_unscanned(rel_label(p), "symlink_skipped")
+            return
+        if not p.exists():
+            if required:
+                add_unscanned(rel_label(p), "missing")
+            return
+        if p.is_file() and resolved not in visited_yaml:
+            queue.append((p, kind_hint))
+
+    def enqueue_dir_yaml(d: Path, kind_hint: str, *, required: bool = False) -> None:
+        try:
+            resolved = d.resolve(strict=False)
+        except OSError:
+            add_unscanned(str(d), "unreadable")
+            return
+        if not resolved.is_relative_to(base_resolved):
+            add_unscanned(str(d), "outside_config_dir")
+            return
+        if d.is_symlink():
+            add_unscanned(rel_label(d), "symlink_skipped")
+            return
+        if not d.is_dir():
+            if required:
+                add_unscanned(rel_label(d), "missing_dir")
+            return
+        for child in sorted(d.rglob("*")):
+            if child.suffix.lower() not in (".yaml", ".yml"):
+                continue
+            if child.is_file() or child.is_symlink():
+                enqueue_yaml(child, kind_hint)
+
+    enqueue_yaml(base / "configuration.yaml", "config")
+    enqueue_yaml(base / "automations.yaml", "automation")
+    enqueue_yaml(base / "scripts.yaml", "script")
+    enqueue_yaml(base / "scenes.yaml", "scene")
+    for folder, kind_hint in (
+        ("automations", "automation"),
+        ("scripts", "script"),
+        ("scenes", "scene"),
+        ("packages", "package"),
+    ):
+        enqueue_dir_yaml(base / folder, kind_hint)
+
+    while queue:
+        path, kind_hint = queue.pop(0)
+        resolved = path.resolve(strict=False)
+        if resolved in visited_yaml:
+            continue
+        visited_yaml.add(resolved)
+        rel = rel_label(path)
+        text, err = _read_text_checked(path, base_resolved)
+        if text is None:
+            if err:
+                add_unscanned(rel, err)
+            continue
+        kind = _infer_scan_kind(rel, kind_hint)
+        scanned.append((rel, kind, text))
+
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            for inc in _YAML_INCLUDE_RE.finditer(line):
+                directive = inc.group(1)
+                raw_target = inc.group(2).strip().strip("\"'").strip()
+                if not raw_target:
+                    continue
+                cand = path.parent / raw_target
+                try:
+                    cand_resolved = cand.resolve(strict=False)
+                except OSError:
+                    add_unscanned(raw_target, "unreadable")
+                    continue
+                if not cand_resolved.is_relative_to(base_resolved):
+                    add_unscanned(raw_target, "outside_config_dir")
+                    continue
+                if directive == "include":
+                    enqueue_yaml(cand, kind, required=True)
+                else:
+                    enqueue_dir_yaml(cand, kind, required=True)
+
+    storage_dir = base / ".storage"
+    if storage_dir.is_dir():
+        for p in sorted(storage_dir.glob("lovelace*")):
+            if p.is_file() or p.is_symlink():
+                rel = f".storage/{p.name}"
+                text, err = _read_text_checked(p, base_resolved)
+                if text is None:
+                    if err:
+                        add_unscanned(rel, err)
+                    continue
+                scanned.append((rel, "dashboard", text))
+
+    return scanned, unscanned
+
+
+def evaluate_references_for_options(
+    references: Sequence[Mapping[str, Any]],
+    *,
+    rename_entity_ids: bool = True,
+    disable_source_entities: bool = True,
+    disable_source_entries: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Re-evaluate reference categories dynamically for migration options."""
+    evaluated: list[dict[str, Any]] = []
+    preserved: list[dict[str, Any]] = []
+    needs_manual_update: list[dict[str, Any]] = []
+
+    for raw in references:
+        item = dict(raw)
+        ref_type = str(item.get("ref_type") or "entity_id")
+        match_kind = str(item.get("match_kind") or "")
+        eid = item.get("entity_id")
+        target_eid = item.get("target_entity_id")
+
+        if not match_kind:
+            if ref_type == "device_id":
+                match_kind = "device"
+            elif item.get("status") == "preserved":
+                match_kind = "exact"
+            elif target_eid and eid and eid.split(".", 1)[0] != str(target_eid).split(".", 1)[0]:
+                match_kind = "cross_domain"
+            elif target_eid:
+                match_kind = "exact"
+            else:
+                match_kind = "unmatched"
+
+        if ref_type == "device_id":
+            category = "needs_manual_update"
+            status = "rename_warning"
+            did = item.get("device_id") or ""
+            tdid = item.get("target_device_id") or ""
+            suffix = " and source will be disabled" if (disable_source_entities or disable_source_entries) else ""
+            warning = (
+                f"Device ID {did} belongs to source integration{suffix}; "
+                f"update device triggers/actions to UniHome device {tdid}."
+            )
+        elif ref_type == "entity_registry_id":
+            category = "needs_manual_update"
+            status = "rename_warning"
+            rid = item.get("registry_id") or ""
+            warning = (
+                f"Entity registry ID {rid} ({eid}) will not transfer to UniHome; "
+                f"replace with entity_id {eid or target_eid}."
+            )
+        elif match_kind == "exact" and rename_entity_ids:
+            category = "preserved"
+            status = "preserved"
+            warning = None
+        elif match_kind == "cross_domain":
+            category = "needs_manual_update"
+            status = "rename_warning"
+            warning = f"{eid} matched cross-domain target {target_eid}; update references manually."
+        elif match_kind == "exact":
+            category = "needs_manual_update"
+            status = "rename_warning"
+            disabled_note = " and source will be disabled" if (disable_source_entities or disable_source_entries) else ""
+            warning = (
+                f"{eid} will not be renamed (rename_entity_ids=False){disabled_note}; "
+                f"update references to {target_eid}."
+            )
+        else:
+            category = "needs_manual_update"
+            status = "rename_warning"
+            if disable_source_entries or disable_source_entities:
+                warning = f"{eid} has no UniHome match and source will be disabled; automations/dashboards may break."
+            else:
+                warning = f"{eid} has no UniHome match; automations/dashboards may break if disabled."
+
+        item["ref_type"] = ref_type
+        item["match_kind"] = match_kind
+        item["category"] = category
+        item["status"] = status
+        item["warning"] = warning
+        evaluated.append(item)
+        if category == "preserved":
+            preserved.append(item)
+        else:
+            needs_manual_update.append(item)
+
+    return evaluated, preserved, needs_manual_update
+
+
+def scan_references_report(
+    config_dir: str | Path,
+    source_entity_ids: Iterable[str],
+    *,
+    matches_by_source: Mapping[str, Mapping[str, Any]] | None = None,
+    cross_by_source: Mapping[str, Mapping[str, Any]] | None = None,
+    source_entities: Sequence[EntitySnapshot] | None = None,
+    device_matches: Mapping[str, Any] | None = None,
+    rename_entity_ids: bool = True,
+    disable_source_entities: bool = True,
+    disable_source_entries: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read-only scan of HA YAML/include trees and dashboards, returning ``(references, unscanned)``."""
+    base = Path(config_dir)
+    if not base.is_dir():
+        return [], []
+    wanted_eids = set(source_entity_ids)
+    reg_id_to_entity: dict[str, EntitySnapshot] = {}
+    for se in source_entities or ():
+        wanted_eids.add(se.entity_id)
+        if se.registry_id and _HEX32_RE.fullmatch(se.registry_id):
+            reg_id_to_entity[se.registry_id.lower()] = se
+
+    matched_dev_targets: dict[str, str] = {}
+    for s_did, val in (device_matches or {}).items():
+        if isinstance(val, tuple) and val:
+            matched_dev_targets[str(s_did)] = str(val[0].id)
+        elif isinstance(val, Mapping) and val.get("target_device_id"):
+            matched_dev_targets[str(s_did)] = str(val["target_device_id"])
+
+    if not wanted_eids and not reg_id_to_entity and not matched_dev_targets:
+        return [], []
+
+    scanned_files, unscanned = _collect_scan_files(base)
+
+    dev_re: re.Pattern[str] | None = None
+    if matched_dev_targets:
+        ordered_dids = sorted(matched_dev_targets, key=len, reverse=True)
+        dev_re = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(d) for d in ordered_dids) + r")(?![A-Za-z0-9_])")
+
+    eid_locs: dict[str, list[dict[str, Any]]] = {}
+    reg_locs: dict[str, list[dict[str, Any]]] = {}
+    dev_locs: dict[str, list[dict[str, Any]]] = {}
+
+    for rel, kind, text in scanned_files:
+        if not text:
+            continue
+        if wanted_eids:
+            counts: dict[str, int] = {}
+            for m in _ENTITY_ID_RE.finditer(text):
+                eid = m.group(1)
+                if eid in wanted_eids:
+                    counts[eid] = counts.get(eid, 0) + 1
+            for eid, cnt in sorted(counts.items()):
+                eid_locs.setdefault(eid, []).append({"file": rel, "kind": kind, "count": cnt})
+
+        if reg_id_to_entity:
+            rcounts: dict[str, int] = {}
+            for m in _HEX32_RE.finditer(text):
+                hid = m.group(1).lower()
+                if hid in reg_id_to_entity:
+                    rcounts[hid] = rcounts.get(hid, 0) + 1
+            for hid, cnt in sorted(rcounts.items()):
+                reg_locs.setdefault(hid, []).append({"file": rel, "kind": kind, "count": cnt})
+
+        if dev_re is not None:
+            dcounts: dict[str, int] = {}
+            for m in dev_re.finditer(text):
+                did = m.group(1)
+                dcounts[did] = dcounts.get(did, 0) + 1
+            for did, cnt in sorted(dcounts.items()):
+                dev_locs.setdefault(did, []).append({"file": rel, "kind": kind, "count": cnt})
+
+    matches_by_source = matches_by_source or {}
+    cross_by_source = cross_by_source or {}
+    raw_items: list[dict[str, Any]] = []
+
+    def _entity_match_info(eid: str) -> tuple[str, str | None]:
+        if eid in matches_by_source:
+            return "exact", matches_by_source[eid]["target_entity_id"]
+        if eid in cross_by_source:
+            return "cross_domain", cross_by_source[eid]["target_entity_id"]
+        return "unmatched", None
+
+    for eid in sorted(eid_locs):
+        mkind, target_eid = _entity_match_info(eid)
+        raw_items.append({
+            "entity_id": eid,
+            "ref_type": "entity_id",
+            "match_kind": mkind,
+            "target_entity_id": target_eid,
+            "locations": eid_locs[eid],
+        })
+
+    for hid in sorted(reg_locs):
+        se = reg_id_to_entity[hid]
+        mkind, target_eid = _entity_match_info(se.entity_id)
+        raw_items.append({
+            "entity_id": se.entity_id,
+            "registry_id": se.registry_id,
+            "ref_type": "entity_registry_id",
+            "match_kind": mkind,
+            "target_entity_id": target_eid,
+            "locations": reg_locs[hid],
+        })
+
+    for did in sorted(dev_locs):
+        raw_items.append({
+            "entity_id": None,
+            "device_id": did,
+            "target_device_id": matched_dev_targets[did],
+            "ref_type": "device_id",
+            "match_kind": "device",
+            "target_entity_id": None,
+            "locations": dev_locs[did],
+        })
+
+    evaluated, _, _ = evaluate_references_for_options(
+        raw_items,
+        rename_entity_ids=rename_entity_ids,
+        disable_source_entities=disable_source_entities,
+        disable_source_entries=disable_source_entries,
+    )
+    return evaluated, unscanned
 
 
 def scan_references(
@@ -799,77 +1187,25 @@ def scan_references(
     *,
     matches_by_source: Mapping[str, Mapping[str, Any]] | None = None,
     cross_by_source: Mapping[str, Mapping[str, Any]] | None = None,
+    source_entities: Sequence[EntitySnapshot] | None = None,
+    device_matches: Mapping[str, Any] | None = None,
     rename_entity_ids: bool = True,
+    disable_source_entities: bool = True,
+    disable_source_entries: bool = False,
 ) -> list[dict[str, Any]]:
-    """Read-only scan of HA automations, scripts, scenes, and Lovelace dashboards."""
-    base = Path(config_dir)
-    if not base.is_dir():
-        return []
-    wanted = set(source_entity_ids)
-    if not wanted:
-        return []
-
-    scan_targets: list[tuple[Path, str, str]] = [
-        (base / "automations.yaml", "automations.yaml", "automation"),
-        (base / "scripts.yaml", "scripts.yaml", "script"),
-        (base / "scenes.yaml", "scenes.yaml", "scene"),
-    ]
-    storage_dir = base / ".storage"
-    if storage_dir.is_dir():
-        for p in sorted(storage_dir.glob("lovelace*")):
-            if p.is_file():
-                scan_targets.append((p, f".storage/{p.name}", "dashboard"))
-
-    refs: dict[str, list[dict[str, Any]]] = {}
-    for path, rel, kind in scan_targets:
-        if not path.is_file():
-            continue
-        text = _read_text_bounded(path)
-        if not text:
-            continue
-        counts: dict[str, int] = {}
-        for m in _ENTITY_ID_RE.finditer(text):
-            eid = m.group(1)
-            if eid in wanted:
-                counts[eid] = counts.get(eid, 0) + 1
-        for eid, cnt in sorted(counts.items()):
-            refs.setdefault(eid, []).append({"file": rel, "kind": kind, "count": cnt})
-
-    matches_by_source = matches_by_source or {}
-    cross_by_source = cross_by_source or {}
-    out: list[dict[str, Any]] = []
-    for eid in sorted(refs):
-        locs = refs[eid]
-        if eid in matches_by_source and rename_entity_ids:
-            status = "preserved"
-            target_eid = matches_by_source[eid]["target_entity_id"]
-            warning = None
-        elif eid in cross_by_source:
-            status = "rename_warning"
-            target_eid = cross_by_source[eid]["target_entity_id"]
-            warning = (
-                f"{eid} matched cross-domain target {target_eid}; "
-                f"update references manually."
-            )
-        elif eid in matches_by_source:
-            status = "rename_warning"
-            target_eid = matches_by_source[eid]["target_entity_id"]
-            warning = (
-                f"{eid} will not be renamed (rename_entity_ids=False); "
-                f"update references to {target_eid}."
-            )
-        else:
-            status = "rename_warning"
-            target_eid = None
-            warning = f"{eid} has no UniHome match; automations/dashboards may break if disabled."
-        out.append({
-            "entity_id": eid,
-            "status": status,
-            "target_entity_id": target_eid,
-            "warning": warning,
-            "locations": locs,
-        })
-    return out
+    """Read-only scan of HA automations, scripts, scenes, packages, and Lovelace dashboards."""
+    refs, _ = scan_references_report(
+        config_dir,
+        source_entity_ids,
+        matches_by_source=matches_by_source,
+        cross_by_source=cross_by_source,
+        source_entities=source_entities,
+        device_matches=device_matches,
+        rename_entity_ids=rename_entity_ids,
+        disable_source_entities=disable_source_entities,
+        disable_source_entries=disable_source_entries,
+    )
+    return refs
 
 
 # ---------------------------------------------------------------------------
@@ -1196,6 +1532,7 @@ def _load_offline_snapshots(
             entity_id=str(raw.get("entity_id") or ""),
             unique_id=str(raw.get("unique_id") or ""),
             platform=str(raw.get("platform") or ""),
+            registry_id=str(raw["id"]) if raw.get("id") else None,
             config_entry_id=raw.get("config_entry_id"),
             device_id=raw.get("device_id"),
             name=raw.get("name"),
@@ -1277,16 +1614,27 @@ def assemble_migration_plan(
         target_entities,
         dev_matches,
         target_devices_by_id,
+        sources=sources,
     )
 
     matches_by_src = {m["source_entity_id"]: m for m in matches}
     cross_by_src = {m["source_entity_id"]: m for m in cross_domain}
-    references = scan_references(
+    references, unscanned = scan_references_report(
         config_dir,
         [e.entity_id for e in source_entities],
         matches_by_source=matches_by_src,
         cross_by_source=cross_by_src,
+        source_entities=source_entities,
+        device_matches=dev_matches,
         rename_entity_ids=True,
+        disable_source_entities=True,
+        disable_source_entries=False,
+    )
+    _, preserved_refs, manual_refs = evaluate_references_for_options(
+        references,
+        rename_entity_ids=True,
+        disable_source_entities=True,
+        disable_source_entries=False,
     )
 
     by_source: dict[str, dict[str, int]] = {}
@@ -1357,6 +1705,9 @@ def assemble_migration_plan(
         "cross_domain": cross_domain,
         "unmatched": unmatched_ents,
         "references": references,
+        "preserved": preserved_refs,
+        "needs_manual_update": manual_refs,
+        "unscanned": unscanned,
         "warnings": warnings,
         "by_source": by_source,
         "registries": {
@@ -1372,8 +1723,10 @@ def assemble_migration_plan(
             "cross_domain": len(cross_domain),
             "unmatched_entities": len(unmatched_ents),
             "references_total": len(references),
-            "references_preserved": sum(1 for r in references if r["status"] == "preserved"),
-            "references_warn": sum(1 for r in references if r["status"] == "rename_warning"),
+            "references_preserved": len(preserved_refs),
+            "references_warn": len(manual_refs),
+            "references_needs_manual_update": len(manual_refs),
+            "references_unscanned": len(unscanned),
         },
     }
 
@@ -1501,17 +1854,181 @@ def _find_offline_entity_row(
     entity_id: str,
     platform: str | None = None,
     unique_id: str | None = None,
+    *,
+    registry_id: str | None = None,
 ) -> dict[str, Any] | None:
+    """Strictly locate an entity row by ``(platform, unique_id)`` (and ``registry_id`` when recorded)."""
+    if not platform or not unique_id:
+        return None
+    dom = entity_id.split(".", 1)[0] if "." in str(entity_id) else ""
+    for row in rows:
+        eid = str(row.get("entity_id") or "")
+        if row.get("platform") != platform or row.get("unique_id") != unique_id:
+            continue
+        if dom and eid.split(".", 1)[0] != dom:
+            continue
+        if registry_id is not None and row.get("id") != registry_id:
+            return None
+        return row
+    return None
+
+
+def _get_offline_occupant(rows: list[dict[str, Any]], entity_id: str) -> dict[str, Any] | None:
     for row in rows:
         if row.get("entity_id") == entity_id:
             return row
-    if platform and unique_id:
-        dom = entity_id.split(".", 1)[0]
-        for row in rows:
-            eid = str(row.get("entity_id") or "")
-            if eid.split(".", 1)[0] == dom and row.get("platform") == platform and row.get("unique_id") == unique_id:
-                return row
     return None
+
+
+def validate_plan_sources(plan: Mapping[str, Any], sources: Sequence[str] | None) -> None:
+    """Raise ``MigrationStalePlanError`` if explicitly passed ``sources`` differs from the plan."""
+    if sources is None:
+        return
+    plan_sources = plan.get("sources") or ()
+    if set(sources) != set(plan_sources):
+        raise MigrationStalePlanError(
+            f"Migration plan sources {sorted(plan_sources)} do not match requested sources {sorted(sources)}"
+        )
+
+
+def validate_match_record(match: Mapping[str, Any], sources: Sequence[str] | None = None) -> None:
+    """Validate that a plan match contains required identity fields and matching sources."""
+    if not match.get("source_platform") or not match.get("source_unique_id") or not match.get("target_unique_id"):
+        raise MigrationStalePlanError(
+            f"Migration plan match for {match.get('source_entity_id')!r} is missing identity fields; please re-scan."
+        )
+    if sources is not None and match.get("sources") is not None and match.get("sources") != []:
+        if set(sources) != set(match["sources"]):
+            raise MigrationStalePlanError(
+                "Migration plan match sources do not match requested sources; please re-scan."
+            )
+
+
+def classify_match_action(
+    match: Mapping[str, Any],
+    src_found: tuple[str, Any] | None,
+    tgt_found: tuple[str, Any] | None,
+    occ_found: tuple[str, str] | None,
+    *,
+    rename_entity_ids: bool,
+    disable_source_entities: bool,
+) -> tuple[str, dict[str, Any] | None]:
+    """Classify a plan match as ``'apply'``, ``'already_migrated'``, or ``'conflict'``, or raise ``MigrationStalePlanError``."""
+    want_src_eid = str(match["source_entity_id"])
+    want_tgt_eid = str(match["target_entity_id"])
+    if src_found is None or tgt_found is None:
+        raise MigrationStalePlanError(
+            f"Plan entity {want_src_eid} -> {want_tgt_eid} no longer matches current registry identities; please re-scan."
+        )
+
+    src_eid, src_disabled = src_found
+    tgt_eid, tgt_disabled = tgt_found
+
+    if tgt_eid == want_src_eid and tgt_disabled is None and (src_eid != want_src_eid or src_disabled is not None):
+        return "already_migrated", None
+    if (
+        not rename_entity_ids
+        and tgt_eid == want_tgt_eid
+        and tgt_disabled is None
+        and disable_source_entities
+        and src_disabled is not None
+    ):
+        return "already_migrated", None
+
+    if occ_found is not None:
+        occ_plat, occ_uid = occ_found
+        is_src = occ_plat == match.get("source_platform") and occ_uid == match.get("source_unique_id")
+        is_tgt = occ_plat == TARGET_DOMAIN and occ_uid == match.get("target_unique_id")
+        if not is_src and not is_tgt:
+            return "conflict", {
+                "reason": "occupied_by_third_party",
+                "entity_id": want_src_eid,
+                "source_entity_id": want_src_eid,
+                "target_entity_id": want_tgt_eid,
+                "occupant_platform": occ_plat,
+                "occupant_unique_id": occ_uid,
+            }
+
+    if src_eid != want_src_eid and occ_found is None:
+        raise MigrationStalePlanError(
+            f"Source entity {want_src_eid} moved to {src_eid}; please re-scan."
+        )
+    if tgt_eid != want_tgt_eid and tgt_eid != want_src_eid:
+        raise MigrationStalePlanError(
+            f"Target entity {want_tgt_eid} moved to {tgt_eid}; please re-scan."
+        )
+
+    return "apply", None
+
+
+def build_dry_run_result(
+    plan: Mapping[str, Any],
+    *,
+    backup: bool,
+    disable_source_entries: bool,
+    disable_source_entities: bool,
+    rename_entity_ids: bool,
+    copy_metadata: bool,
+    already_migrated: Sequence[str] = (),
+    conflicts: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Assemble a dry-run preview dict with dynamically evaluated reference categories."""
+    matches = list(plan.get("matches") or [])
+    skipped = list(plan.get("cross_domain") or [])
+    handovers = [
+        {
+            "source_entity_id": m["source_entity_id"],
+            "target_entity_id": m["target_entity_id"],
+            "would_rename": bool(rename_entity_ids and m["source_entity_id"] != m["target_entity_id"]),
+            "would_disable_source": bool(disable_source_entities),
+            "would_copy_metadata": bool(copy_metadata),
+        }
+        for m in matches
+    ]
+    entries_to_disable = (
+        [e["entry_id"] for e in (plan.get("source_entries") or []) if e.get("entry_id")]
+        if disable_source_entries
+        else []
+    )
+    eval_refs, preserved_refs, manual_refs = evaluate_references_for_options(
+        plan.get("references") or [],
+        rename_entity_ids=rename_entity_ids,
+        disable_source_entities=disable_source_entities,
+        disable_source_entries=disable_source_entries,
+    )
+    unscanned = list(plan.get("unscanned") or [])
+    return {
+        "applied": False,
+        "dry_run": True,
+        "would_backup": bool(backup),
+        "backup_id": None,
+        "entity_handovers": handovers,
+        "skipped_cross_domain": skipped,
+        "config_entries_to_disable": entries_to_disable,
+        "already_migrated": bool(already_migrated) and len(already_migrated) == len(matches) and not conflicts,
+        "already_migrated_count": len(already_migrated),
+        "conflicts": [dict(c) for c in conflicts],
+        "references": eval_refs,
+        "preserved": preserved_refs,
+        "needs_manual_update": manual_refs,
+        "unscanned": unscanned,
+        "reference_counts": {
+            "total": len(eval_refs),
+            "preserved": len(preserved_refs),
+            "needs_manual_update": len(manual_refs),
+            "unscanned": len(unscanned),
+        },
+        "warnings": list(plan.get("warnings") or []),
+    }
+
+
+def build_snapshot_identities(ent_snaps: Sequence[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    """Return ``{(platform, unique_id)}`` for all entities captured in a backup snapshot."""
+    return {
+        (str(s.get("platform") or ""), str(s.get("unique_id") or ""))
+        for s in ent_snaps
+        if s.get("platform") and s.get("unique_id")
+    }
 
 
 def offline_apply_migration(
@@ -1530,30 +2047,107 @@ def offline_apply_migration(
     snap = _load_offline_snapshots(config_dir, sources)
     if plan is None:
         plan = offline_scan(config_dir, sources)
+    else:
+        validate_plan_sources(plan, sources)
 
     matches = list(plan.get("matches") or [])
     skipped = list(plan.get("cross_domain") or [])
 
+    storage_dir = Path(config_dir) / ".storage"
+    ent_doc = snap["ent_doc"]
+    dev_doc = snap["dev_doc"]
+    cfg_doc = snap["cfg_doc"]
+    ent_rows: list[dict[str, Any]] = ent_doc["data"]["entities"]
+    dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
+    cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
+
+    cfg_by_id = {str(c.get("entry_id") or ""): c for c in cfg_rows if isinstance(c, dict) and c.get("entry_id")}
+    for ce in list(plan.get("source_entries") or []) + list(plan.get("target_entries") or []):
+        cid = ce.get("entry_id")
+        if cid:
+            row = cfg_by_id.get(str(cid))
+            if row is None or (ce.get("domain") and row.get("domain") != ce.get("domain")):
+                raise MigrationStalePlanError(f"Config entry {cid} no longer matches plan; please re-scan.")
+
+    classified: list[tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]]] = []
+    already_migrated: list[str] = []
+    conflicts: list[dict[str, Any]] = []
+
+    for m in matches:
+        validate_match_record(m, sources)
+        src_row = _find_offline_entity_row(
+            ent_rows,
+            m["source_entity_id"],
+            m.get("source_platform"),
+            m.get("source_unique_id"),
+            registry_id=m.get("source_registry_id"),
+        )
+        tgt_row = _find_offline_entity_row(
+            ent_rows,
+            m["target_entity_id"],
+            TARGET_DOMAIN,
+            m.get("target_unique_id"),
+            registry_id=m.get("target_registry_id"),
+        )
+        occ_row = _get_offline_occupant(ent_rows, m["source_entity_id"])
+        src_found = (str(src_row["entity_id"]), src_row.get("disabled_by")) if src_row is not None else None
+        tgt_found = (str(tgt_row["entity_id"]), tgt_row.get("disabled_by")) if tgt_row is not None else None
+        occ_found = (
+            (str(occ_row.get("platform") or ""), str(occ_row.get("unique_id") or ""))
+            if occ_row is not None
+            else None
+        )
+        action, conflict = classify_match_action(
+            m,
+            src_found,
+            tgt_found,
+            occ_found,
+            rename_entity_ids=rename_entity_ids,
+            disable_source_entities=disable_source_entities,
+        )
+        if action == "already_migrated":
+            already_migrated.append(str(m["source_entity_id"]))
+        elif action == "conflict" and conflict is not None:
+            conflicts.append(conflict)
+        elif src_row is not None and tgt_row is not None:
+            classified.append((m, src_row, tgt_row))
+
     if dry_run:
-        handovers = [
-            {
-                "source_entity_id": m["source_entity_id"],
-                "target_entity_id": m["target_entity_id"],
-                "would_rename": bool(rename_entity_ids and m["source_entity_id"] != m["target_entity_id"]),
-                "would_disable_source": bool(disable_source_entities),
-                "would_copy_metadata": bool(copy_metadata),
-            }
-            for m in matches
+        return build_dry_run_result(
+            plan,
+            backup=backup,
+            disable_source_entries=disable_source_entries,
+            disable_source_entities=disable_source_entities,
+            rename_entity_ids=rename_entity_ids,
+            copy_metadata=copy_metadata,
+            already_migrated=already_migrated,
+            conflicts=conflicts,
+        )
+
+    src_entry_ids_to_disable = (
+        [
+            str(e["entry_id"])
+            for e in (plan.get("source_entries") or [])
+            if e.get("entry_id") and cfg_by_id.get(str(e["entry_id"]), {}).get("disabled_by") is None
         ]
-        entries_to_disable = [e["entry_id"] for e in (plan.get("source_entries") or [])] if disable_source_entries else []
+        if disable_source_entries
+        else []
+    )
+
+    if not classified and not src_entry_ids_to_disable:
         return {
             "applied": False,
-            "dry_run": True,
-            "would_backup": bool(backup),
+            "dry_run": False,
+            "already_migrated": bool(already_migrated) and not conflicts,
+            "already_migrated_count": len(already_migrated),
+            "already_migrated_entities": already_migrated,
+            "conflicts": conflicts,
             "backup_id": None,
-            "entity_handovers": handovers,
+            "handed_over": [],
+            "metadata_copied": [],
+            "disabled_entities": [],
+            "disabled_entries": [],
             "skipped_cross_domain": skipped,
-            "config_entries_to_disable": entries_to_disable,
             "warnings": list(plan.get("warnings") or []),
         }
 
@@ -1563,25 +2157,12 @@ def offline_apply_migration(
         backup_id = bkp["backup_id"]
         load_backup_file(config_dir, backup_id)
 
-    storage_dir = Path(config_dir) / ".storage"
-    ent_doc = snap["ent_doc"]
-    dev_doc = snap["dev_doc"]
-    cfg_doc = snap["cfg_doc"]
-    ent_rows: list[dict[str, Any]] = ent_doc["data"]["entities"]
-    dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
-    cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
     existing_eids = {str(r.get("entity_id") or "") for r in ent_rows}
-
     handed_over: list[dict[str, str]] = []
     disabled_entities: list[str] = []
     metadata_copied: list[str] = []
 
-    for m in matches:
-        src_row = _find_offline_entity_row(ent_rows, m["source_entity_id"], m.get("source_platform"), m.get("source_unique_id"))
-        tgt_row = _find_offline_entity_row(ent_rows, m["target_entity_id"], TARGET_DOMAIN, m.get("target_unique_id"))
-        if src_row is None or tgt_row is None:
-            continue
-
+    for _m, src_row, tgt_row in classified:
         orig_src_eid = str(src_row["entity_id"])
         orig_tgt_eid = str(tgt_row["entity_id"])
 
@@ -1619,7 +2200,7 @@ def offline_apply_migration(
             src_row["disabled_by"] = "user"
             disabled_entities.append(orig_src_eid)
 
-    if copy_metadata:
+    if copy_metadata and classified:
         dev_map = {str(d.get("id")): d for d in dev_rows if isinstance(d, dict) and d.get("id")}
         for dm in plan.get("device_matches") or []:
             sd = dev_map.get(dm["source_device_id"])
@@ -1632,10 +2213,10 @@ def offline_apply_migration(
                 td["labels"] = sorted(set(td.get("labels") or []) | set(sd.get("labels") or []))
 
     disabled_entries: list[str] = []
-    if disable_source_entries:
-        src_entry_ids = {e["entry_id"] for e in (plan.get("source_entries") or []) if e.get("entry_id")}
+    if src_entry_ids_to_disable:
+        target_set = set(src_entry_ids_to_disable)
         for cfg in cfg_rows:
-            if cfg.get("entry_id") in src_entry_ids:
+            if cfg.get("entry_id") in target_set:
                 cfg["disabled_by"] = "user"
                 disabled_entries.append(str(cfg["entry_id"]))
 
@@ -1643,9 +2224,14 @@ def offline_apply_migration(
     _atomic_write_json(storage_dir / "core.device_registry", dev_doc)
     _atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
 
+    did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
     return {
-        "applied": True,
+        "applied": did_mutate,
         "dry_run": False,
+        "already_migrated": bool(already_migrated) and not did_mutate and not conflicts,
+        "already_migrated_count": len(already_migrated),
+        "already_migrated_entities": already_migrated,
+        "conflicts": conflicts,
         "backup_id": backup_id,
         "handed_over": handed_over,
         "metadata_copied": metadata_copied,
@@ -1672,6 +2258,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
     dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
     cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
     existing_eids = {str(r.get("entity_id") or "") for r in ent_rows}
+    snapshot_identities = build_snapshot_identities(ent_snaps)
 
     def _restore_row_fields(row: dict[str, Any], s: dict[str, Any]) -> None:
         row["name"] = s.get("name")
@@ -1687,17 +2274,34 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
     target_snaps = [s for s in ent_snaps if s.get("platform") == TARGET_DOMAIN]
     source_snaps = [s for s in ent_snaps if s.get("platform") != TARGET_DOMAIN]
     restored_entities: list[str] = []
+    conflicts: list[dict[str, Any]] = []
 
     for s in target_snaps + source_snaps:
         orig_eid = str(s["entity_id"])
-        row = _find_offline_entity_row(ent_rows, orig_eid, s.get("platform"), s.get("unique_id"))
+        row = _find_offline_entity_row(
+            ent_rows,
+            orig_eid,
+            s.get("platform"),
+            s.get("unique_id"),
+            registry_id=s.get("registry_id"),
+        )
         if row is None:
             continue
         cur_eid = str(row["entity_id"])
         if cur_eid != orig_eid:
-            # Free orig_eid if another entity currently holds it
-            occupant = _find_offline_entity_row(ent_rows, orig_eid)
+            occupant = _get_offline_occupant(ent_rows, orig_eid)
             if occupant is not None and occupant is not row:
+                occ_ident = (str(occupant.get("platform") or ""), str(occupant.get("unique_id") or ""))
+                if occ_ident not in snapshot_identities:
+                    conflicts.append({
+                        "reason": "occupied_by_third_party",
+                        "entity_id": orig_eid,
+                        "expected_platform": s.get("platform"),
+                        "expected_unique_id": s.get("unique_id"),
+                        "occupant_platform": occ_ident[0],
+                        "occupant_unique_id": occ_ident[1],
+                    })
+                    continue
                 parked = next_parked_entity_id(orig_eid, existing_eids)
                 existing_eids.discard(orig_eid)
                 existing_eids.add(parked)
@@ -1735,7 +2339,9 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
     _atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
 
     return {
-        "restored": True,
+        "restored": len(conflicts) == 0,
+        "partial": bool(conflicts and restored_entities),
+        "conflicts": conflicts,
         "backup_id": payload["backup_id"],
         "restored_entities": restored_entities,
         "restored_devices": restored_devices,
