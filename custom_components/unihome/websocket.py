@@ -757,7 +757,90 @@ async def ws_ecosystems(hass: HomeAssistant, connection: Any, msg: dict) -> None
         return
     from .ecosystems import async_build_ecosystems_payload
 
-    connection.send_result(msg["id"], await async_build_ecosystems_payload(hass, rt.esphome, rt.options))
+    built = list(getattr(rt.stack, "platforms", None) or [])
+    connection.send_result(
+        msg["id"],
+        await async_build_ecosystems_payload(hass, rt.esphome, rt.options, built_platforms=built),
+    )
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "unihome/ecosystem_action",
+    vol.Required("protocol"): vol.In(("thread", "zigbee", "aqara", "matter", "homekit", "ble", "lan_iot")),
+    vol.Required("action"): vol.In(("toggle", "save", "probe")),
+    vol.Optional("enabled"): vol.Any(bool, str, None),
+    vol.Optional("config", default=dict): dict,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ecosystem_action(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    """Toggle, configure, or probe a multi-ecosystem protocol on demand."""
+    rt = _need_rt(hass, connection, msg)
+    if rt is None:
+        return
+    from .ecosystems import (
+        apply_aqara_update,
+        async_build_ecosystems_payload,
+        async_probe_protocol,
+        normalize_ecosystems_config,
+        validate_protocol_config,
+    )
+
+    protocol = str(msg["protocol"])
+    action = str(msg["action"])
+    raw_cfg = dict(msg.get("config") or {})
+    built = list(getattr(rt.stack, "platforms", None) or [])
+
+    if action == "probe":
+        if "enabled" in msg and msg["enabled"] is not None:
+            raw_cfg["enabled"] = msg["enabled"]
+        cur_cfg = normalize_ecosystems_config(rt.options).get(protocol, {})
+        cand_enabled = raw_cfg.get("enabled", cur_cfg.get("enabled", True))
+        disabled = (cand_enabled == "off" or cand_enabled is False) if protocol == "aqara" else not bool(cand_enabled)
+        if disabled:
+            connection.send_error(msg["id"], "protocol_disabled", f"{protocol} is disabled")
+            return
+        try:
+            res = await async_probe_protocol(hass, protocol, raw_cfg, rt.options)
+        except ValueError as err:
+            connection.send_error(msg["id"], "invalid_args", str(err))
+            return
+        if res.get("error") == "protocol_disabled":
+            connection.send_error(msg["id"], "protocol_disabled", f"{protocol} is disabled")
+            return
+        connection.send_result(msg["id"], res)
+        return
+
+    try:
+        if protocol == "aqara":
+            next_aq = apply_aqara_update(
+                rt.option("aqara"),
+                raw_cfg,
+                enabled_override=msg.get("enabled"),
+                has_enabled_override=("enabled" in msg),
+            )
+            next_opts = {**rt.entry.options, "aqara": next_aq}
+            hass.config_entries.async_update_entry(rt.entry, options=next_opts)
+        else:
+            if "enabled" in msg and msg["enabled"] is not None:
+                raw_cfg["enabled"] = bool(msg["enabled"])
+            validated = validate_protocol_config(protocol, raw_cfg, rt.options)
+            eco_all = dict(rt.option("ecosystems") or {})
+            eco_all[protocol] = validated
+            next_opts = {**rt.entry.options, "ecosystems": eco_all}
+            hass.config_entries.async_update_entry(rt.entry, options=next_opts)
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_args", str(err))
+        return
+
+    if hasattr(rt, "options") and isinstance(rt.options, dict):
+        full_opts = {**rt.options, **next_opts}
+    else:
+        full_opts = next_opts
+    connection.send_result(
+        msg["id"],
+        await async_build_ecosystems_payload(hass, rt.esphome, full_opts, built_platforms=built),
+    )
 
 
 @websocket_api.websocket_command({
@@ -1166,7 +1249,7 @@ COMMANDS = (
     ws_spec_refresh, ws_display_set, ws_gateway_control,
     ws_central_ssh_probe, ws_central_ssh_save, ws_central_ssh_clear,
     ws_central_host_save, ws_central_host_clear,
-    ws_ecosystems, ws_esphome_action,
+    ws_ecosystems, ws_ecosystem_action, ws_esphome_action,
     ws_sgcc_status, ws_sgcc_save, ws_sgcc_sync,
     ws_haier_probe, ws_haier_save,
     ws_customizes_get, ws_customizes_search, ws_customizes_set,

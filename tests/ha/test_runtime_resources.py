@@ -115,9 +115,10 @@ async def test_poll_once_backs_off_failing_device_and_resets_on_recovery(hass, h
     assert set(refreshed) == {"1001", "1002"}
     assert rt._poll_backoff["1001"] == (1, 150.0)
 
-    # _on_prop also clears backoff.
+    # _on_prop also clears backoff and updates last_seen; age last_seen so recovery poll runs.
     rt._on_prop(PropValue(PropKey("1001", 2, 1), True, source=TransportKind.CLOUD_HTTP))
     assert "1001" not in rt._poll_backoff
+    rt.last_seen["1001"] -= 60.0
 
     # Once 1001 recovers on poll, both succeed and backoff stays clear.
     fail_1001[0] = False

@@ -24,6 +24,9 @@
   "device_class": {
     "temperature": "mdi:thermometer",
     "humidity": "mdi:water-percent",
+    "illuminance": "mdi:brightness-6",
+    "moisture": "mdi:water-percent",
+    "presence": "mdi:radar",
     "motion": "mdi:motion-sensor",
     "occupancy": "mdi:motion-sensor",
     "door": "mdi:door-open",

@@ -100,6 +100,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "transports": {k: {"enabled": None} for k in TRANSPORT_KINDS},
     "cloud_region": "cn",
     "poll_interval": 60,
+    "poll_only_if_no_local": False,
     "xiaomihub": {"host": "", "mqtt_port": 0},   # empty host / 0 port = auto
     "central_hosts": [],                        # filled by HA zeroconf discovery (browse only)
     "central_ssh": {                            # optional SSH fast-link to hardware central hub
@@ -143,12 +144,13 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     },
     "haier": {"enabled": False, "devices": []},
     "customizes": {},                           # per-model user customizes rules (device_customizes)
+    "ecosystems": {},                           # zero-overhead protocol hub config (Thread/Zigbee/Matter/etc.)
     "platforms": {},                            # raw build_stack platform options (plugins)
 }
 
 # changing only these keys does not rebuild the stack (applied live)
 CONF_CENTRAL_CLIENT_ID = "central_client_id"   # persistent hub client id (P0-9)
-LIVE_KEYS = frozenset({"pins", "filters", "display", "esphome", "sgcc", "customizes", CONF_CENTRAL_CLIENT_ID})
+LIVE_KEYS = frozenset({"pins", "filters", "display", "esphome", "sgcc", "customizes", "ecosystems", CONF_CENTRAL_CLIENT_ID})
 SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password", "central_ssh_password", "sgcc_password", "haier_key")
 
 LOG_BUFFER = 500

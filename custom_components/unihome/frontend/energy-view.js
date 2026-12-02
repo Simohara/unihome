@@ -80,27 +80,36 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   const accts = (data.accounts || []).length
     ? `<div class="grid gd">${data.accounts.map((a) => {
       const m = a.month || {};
+      const balNum = a.balance != null ? Number(a.balance) : NaN;
+      const balPill = Number.isFinite(balNum)
+        ? `<span class="pill num ${balNum >= 0 ? "ok" : "err"}"><span class="dot" aria-hidden="true"></span>¥${balNum.toFixed(2)}</span>`
+        : "";
+      const meta = [a.org_name || "95598", m.tariff].filter(Boolean).map(esc).join(" · ");
+      const statIds = [a.statistic_usage_id, a.statistic_cost_id].filter(Boolean).map((id) => `<code>${esc(id)}</code>`).join(", ");
       return `<article class="card">
-        <h2>${icon("flash", 20)}<span>${esc(a.tag)}</span><span class="sp"></span>
-        ${a.balance != null ? `<span class="pill ${Number(a.balance) >= 0 ? "ok" : "err"}">¥${Number(a.balance).toFixed(2)}</span>` : ""}</h2>
-        <div class="muted" style="font-size:12px;margin-bottom:8px">${esc(a.org_name || "95598")} · ${esc(m.tariff || "")}</div>
-        <div class="kv">
-          <span>${esc(s.month_kwh)}</span><span class="num">${m.usage ?? "–"} kWh</span>
-          <span>${esc(s.month_cost)}</span><span class="num">¥${m.cost ?? "–"}</span>
-          <span>${esc(s.projected)}</span><span class="num">${m.projected_usage ?? "–"} kWh · ¥${m.projected_cost ?? "–"}</span>
-          <span>${esc(s.tier)}</span><span>${esc(m.tier_name || "–")}</span>
-          <span>${esc(s.last_day)}</span><span class="num">${a.last_day_usage ?? "–"} kWh (${esc(a.last_day_date || "–")})</span>
+        <h2>${icon("flash", 20)}<span>${esc(a.tag || "–")}</span><span class="sp"></span>${balPill}</h2>
+        ${meta ? `<div class="meta-line">${meta}</div>` : ""}
+        <div class="kv-rows">
+          <div class="kv"><span>${esc(s.month_kwh)}</span><span class="num">${esc(m.usage ?? "–")} kWh</span></div>
+          <div class="kv"><span>${esc(s.month_cost)}</span><span class="num">¥${esc(m.cost ?? "–")}</span></div>
+          <div class="kv"><span>${esc(s.projected)}</span><span class="num">${esc(m.projected_usage ?? "–")} kWh · ¥${esc(m.projected_cost ?? "–")}</span></div>
+          <div class="kv"><span>${esc(s.tier)}</span><span>${esc(m.tier_name || "–")}</span></div>
+          <div class="kv"><span>${esc(s.last_day)}</span><span class="num">${esc(a.last_day_usage ?? "–")} kWh (${esc(a.last_day_date || "–")})</span></div>
         </div>
-        <div class="muted" style="font-size:11px;margin-top:8px">${esc(s.stat_ids)}: <code>${esc(a.statistic_usage_id)}</code>, <code>${esc(a.statistic_cost_id)}</code></div>
+        ${statIds ? `<div class="stat-foot">${esc(s.stat_ids)}: ${statIds}</div>` : ""}
       </article>`;
     }).join("")}</div>`
-    : `<p class="muted">${esc(s.no_accts)}</p>`;
+    : `<article class="card"><div class="empty" style="padding:28px 16px">${icon("flash", 36)}<p>${esc(s.no_accts)}</p></div></article>`;
 
+  const rem = Number(b.remaining ?? 0);
+  const bud = Number(b.budget ?? 2);
   return `
 <article class="card" style="margin-bottom:16px">
-  <h2>${icon("flash", 20)}${esc(s.title)}<span class="sp"></span>
-    <span class="pill pri num">${esc(s.budget)}: ${b.remaining ?? 0}/${b.budget ?? 2}</span>
-    <button type="button" class="btn sm pri" data-a="lazy" data-mod="energy" data-fn="sync" ${isBusy ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("refresh", 14)}${esc(s.sync)}</button>
+  <h2>${icon("flash", 20)}<span>${esc(s.title)}</span><span class="sp"></span>
+    <span class="acts">
+      <span class="pill ${rem > 0 ? "pri" : "warn"} num">${esc(s.budget)}: ${Number.isFinite(rem) ? rem : 0}/${Number.isFinite(bud) ? bud : 2}</span>
+      <button type="button" class="btn sm pri" data-a="lazy" data-mod="energy" data-fn="sync" ${isBusy ? "disabled" : ""}>${icon("refresh", 14, isBusy ? "spin" : "")}${esc(s.sync)}</button>
+    </span>
   </h2>
   <p class="muted" style="margin:0 0 14px;font-size:13px">${esc(s.hint)}</p>
   ${data.last_error ? `<div class="banner err" style="margin-bottom:12px">${icon("alert-circle-outline", 16)}<div>${esc(data.last_error)}</div></div>` : ""}
@@ -124,9 +133,9 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   </div>
   <div class="card-foot">
     <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-bind="lazy.energy.enabled" ${enabled ? "checked" : ""}><span>${esc(s.enabled)}</span></label>
-    <span class="muted" style="font-size:12px">${esc(s.last_sync)}: ${esc(fmtTs(data.last_sync_at))}</span>
+    <span class="muted num" style="font-size:12px">${esc(s.last_sync)}: ${esc(fmtTs(data.last_sync_at))}</span>
     <span class="sp"></span>
-    <button type="button" class="btn sm pri" data-a="lazy" data-mod="energy" data-fn="save">${esc(s.save)}</button>
+    <button type="button" class="btn sm pri" data-a="lazy" data-mod="energy" data-fn="save">${icon("check", 15)}${esc(s.save)}</button>
   </div>
 </article>
 ${accts}`;

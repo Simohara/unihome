@@ -161,11 +161,30 @@ const HANDLERS = {
   "unihome/central_host_save": (m) => ({ ok: true, central_hosts: [{ host: m.host, port: m.port || 18883, name: m.host, manual: true }] }),
   "unihome/central_host_clear": () => ({ ok: true, central_hosts: [] }),
   "unihome/ecosystems": () => ({
-    esphome: { yaml_dir: "", idle_ttl_s: 120, nodes: [{ node_id: "strip-demo", name: "strip-demo", friendly_name: "Demo Power Strip", host: "10.0.0.51", port: 6053, connected: false, metrics: {}, switches: [], ha_entities: [], ha_entity_count: 0 }] },
+    esphome: { enabled: true, yaml_dir: "", idle_ttl_s: 120, persistent: true, nodes: [{ node_id: "strip-demo", name: "strip-demo", friendly_name: "Demo Power Strip", host: "10.0.0.51", port: 6053, connected: false, metrics: {}, switches: [], ha_entities: [], ha_entity_count: 0 }] },
+    protocols: {
+      thread: { id: "thread", enabled: true, ha_detected: true, ha_entries: [{ entry_id: "t1", domain: "otbr", title: "OpenThread BR", label: "OpenThread BR" }], config: { enabled: true, otbr_url: "http://10.0.0.2:8081", dataset_name: "HomeThread" }, hints: {}, devices: [], device_count: 0 },
+      zigbee: { id: "zigbee", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true, backend: "auto", z2m_url: "", mqtt_topic: "zigbee2mqtt" }, hints: {}, devices: [], device_count: 0 },
+      aqara: { id: "aqara", enabled: true, ha_detected: true, ha_entries: [{ entry_id: "aq1", domain: "aqara_gateway", title: "Aqara G2H", label: "Aqara Gateway" }], config: { enabled: "auto", hosts: ["10.0.0.6"], has_password: false }, hints: {}, devices: [], device_count: 0, hubs: [{ host: "10.0.0.6", name: "Aqara Hub", model: "lumi.gateway.aqcn02", source: "manual", paths: ["lan"], running: true, needs: "" }] },
+      matter: { id: "matter", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true, server_url: "" }, hints: {}, devices: [], device_count: 0 },
+      homekit: { id: "homekit", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true, include_bridges: true }, hints: {}, devices: [], device_count: 0 },
+      ble: { id: "ble", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true }, hints: {}, devices: [], device_count: 0 },
+      lan_iot: { id: "lan_iot", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true, mqtt_host: "", mqtt_port: 1883 }, hints: {}, devices: [], device_count: 0 },
+    },
     appliances: [{ id: "app1", name: "Heat Pump Water Heater", brand: "Haier", manufacturer: "Haier", model: "LHPA200-1.0HU1", entity_count: 2, entities: [{ name: "Current Temp", state: "48", unit: "°C" }] }],
     cameras: [{ id: "cam1", name: "Aqara G2H Camera", brand: "Aqara", manufacturer: "Aqara", model: "G2H", entity_count: 1, entities: [] }],
-    counts: { esphome: 1, esphome_connected: 0, appliances: 1, cameras: 1 },
+    counts: { esphome: 1, esphome_connected: 0, appliances: 1, cameras: 1, thread: 0, zigbee: 0, aqara: 1, matter: 0, homekit: 0, ble: 0, lan_iot: 0 },
   }),
+  "unihome/ecosystem_action": (m) => {
+    if (m.action === "probe") return { protocol: m.protocol, reachable: true, rtt_ms: 4.2, detail: `${m.protocol} demo ok`, error: "" };
+    const base = HANDLERS["unihome/ecosystems"]();
+    const p = base.protocols[m.protocol];
+    if (p) {
+      if (m.enabled !== undefined) p.enabled = m.protocol === "aqara" ? m.enabled !== "off" : !!m.enabled;
+      p.config = { ...p.config, ...(m.config || {}) };
+    }
+    return base;
+  },
   "unihome/esphome_action": (m) => {
     if (m.action === "save_config") {
       const base = HANDLERS["unihome/ecosystems"]();

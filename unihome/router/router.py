@@ -3,12 +3,15 @@
 Semantics callers can rely on:
 
 * Candidates for a device are the transports whose ``can_reach(did)`` is true,
-  ordered by priority (``DEFAULT_PRIORITY`` unless overridden), separately for each
-  operation (read / write / action). A lower-priority path is moved ahead only when its
-  circuit is closed and its measured latency for that operation is more than
-  ``faster_ratio`` (2x) lower. Latency comes from the most specific window with
-  ``min_samples``: (path, device, op), (path, op), (path, device), path.
-* Reads go first to paths that pushed state for the device within ``push_fresh_s``.
+  ordered local-first then by priority (``DEFAULT_PRIORITY`` unless overridden), separately
+  for each operation (read / write / action). A lower-priority path is moved ahead only when
+  its circuit is closed and its measured latency for that operation is more than
+  ``faster_ratio`` (2x) lower; unless explicitly pinned, a cloud path never overtakes a
+  healthy, non-demoted local path via latency, priority or push freshness. Latency comes
+  from the most specific window with ``min_samples``: (path, device, op), (path, op),
+  (path, device), path.
+* Reads go first to healthy local paths that pushed state for the device within
+  ``push_fresh_s`` (and among cloud fallbacks, push-fresh cloud before other cloud).
   A path whose recent attempts for (device, op) fail ``demote_fail_rate`` or more goes
   after the working paths until the failures are ``failure_memory`` seconds old.
   Every ``explore_every``-th read tries an unmeasured or stale local path first.
@@ -359,9 +362,10 @@ class TransportRouter:
     def candidates(self, did: str, op: str = "read") -> list[Transport]:
         """Ordered paths for ``did`` and ``op`` (read / write / action).
 
-        Pinned path first (unless its circuit is open), then working paths by priority
-        with the 2x latency rule on the op's own latency, then demoted paths (recent
-        failure rate >= ``demote_fail_rate``), then open circuits.
+        Pinned path first (unless its circuit is open), then healthy local paths before
+        healthy cloud paths (each ordered by push freshness on reads, then priority with the
+        2x latency rule on the op's own latency), then demoted/stalled/guarded paths, then
+        open circuits.
         """
         return [t for t, _ in self._order(did, op, None)]
 
@@ -374,13 +378,15 @@ class TransportRouter:
             t = reach[0]
             return [(t, self._breaker(t, did).state)]
         idx = {id(t): i for i, t in enumerate(self._transports)}
-        reach.sort(key=lambda t: (self._priority(t), idx[id(t)]))
+        reach.sort(key=lambda t: (is_cloud(t.kind), self._priority(t), idx[id(t)]))
 
         sts = {id(t): self._breaker(t, did).state for t in reach}
         pin = self._pins.get(did)
         pinned: list[Transport] = []
-        pushy: list[Transport] = []
-        usable: list[Transport] = []
+        local_pushy: list[Transport] = []
+        local_usable: list[Transport] = []
+        cloud_pushy: list[Transport] = []
+        cloud_usable: list[Transport] = []
         demoted: list[Transport] = []
         stalled: list[Transport] = []
         guarded: list[Transport] = []
@@ -389,6 +395,7 @@ class TransportRouter:
         check_stall = bool(self._stall or self._inflight)
         for t in reach:
             st = sts[id(t)]
+            cloud = is_cloud(t.kind)
             if st is BreakerState.OPEN:
                 (blocked.insert(0, t) if pin is not None and self.name_of(t) == pin
                  else blocked.append(t))
@@ -398,10 +405,6 @@ class TransportRouter:
                 pinned.append(t)
                 if why is not None:
                     why[id(t)].append("pinned")
-            elif op == "read" and self._push_fresh(t, did):
-                pushy.append(t)
-                if why is not None:
-                    why[id(t)].append("push_fresh")
             elif guards and self.name_of(t) in guards:
                 guarded.append(t)               # writes skip it (``_route``); shown last
                 if why is not None:
@@ -414,13 +417,23 @@ class TransportRouter:
                 demoted.append(t)
                 if why is not None:
                     why[id(t)].append("demoted_failures")
+            elif op == "read" and st is BreakerState.CLOSED and self._push_fresh(t, did):
+                (cloud_pushy if cloud else local_pushy).append(t)
+                if why is not None:
+                    why[id(t)].append("push_fresh")
             else:
-                usable.append(t)
+                (cloud_usable if cloud else local_usable).append(t)
 
-        ordered = pinned + self._by_latency(pushy, did, op, sts, why) \
-            + self._by_latency(usable, did, op, sts, why) \
-            + self._by_latency(demoted, did, op, sts, why) \
-            + self._by_latency(stalled, did, op, sts, why) + guarded
+        ordered = (
+            pinned
+            + self._by_latency(local_pushy, did, op, sts, why)
+            + self._by_latency(local_usable, did, op, sts, why)
+            + self._by_latency(cloud_pushy, did, op, sts, why)
+            + self._by_latency(cloud_usable, did, op, sts, why)
+            + self._by_latency(demoted, did, op, sts, why)
+            + self._by_latency(stalled, did, op, sts, why)
+            + guarded
+        )
         return [(t, sts[id(t)]) for t in ordered + blocked]
 
     def _stalled(self, t: Transport, did: str) -> bool:
@@ -460,8 +473,8 @@ class TransportRouter:
     def _by_latency(self, group: list[Transport], did: str, op: str,
                     sts: dict[int, BreakerState], why: dict[int, list[str]] | None) -> list[Transport]:
         """Priority order; a later path moves ahead only when its circuit is closed and its
-        measured latency for ``op`` is more than ``faster_ratio`` lower. A lower-priority
-        cloud path never overtakes a healthy local path on latency alone."""
+        measured latency for ``op`` is more than ``faster_ratio`` lower. A cloud path never
+        overtakes any preceding local path on latency."""
         if len(group) < 2:
             return list(group)
         ratio = self.config.faster_ratio
@@ -471,10 +484,14 @@ class TransportRouter:
         while len(remaining) > 1:
             best = remaining[0]
             rb = lat[id(best)]
+            saw_local = not is_cloud(best.kind)
             for c in remaining[1:]:
                 rc = lat[id(c)]
+                c_cloud = is_cloud(c.kind)
+                if not c_cloud:
+                    saw_local = True
                 if (rb is not None and rc is not None and sts[id(c)] is BreakerState.CLOSED
-                        and not (is_cloud(c.kind) and not is_cloud(best.kind))
+                        and not (c_cloud and saw_local)
                         and rc * ratio < rb):
                     best, rb = c, rc
             if why is not None and best is not remaining[0]:
@@ -544,7 +561,7 @@ class TransportRouter:
         c = self.config
         if c.hedge_tail_ratio <= 0:
             return True
-        ps = self._op_stats.get((self.name_of(t), did, "read"))
+        ps = self._op_stats.get((self.stats_name(t), did, "read"))
         if ps is None or ps.samples < c.timeout_min_samples:
             return True
         p50, p99 = ps.p50() or 0.0, ps.p99() or 0.0
@@ -656,7 +673,10 @@ class TransportRouter:
                         del self._inflight[name]
         now = self._clock()
         ms = (now - t0) * 1000.0
+        recovered = br.state is not BreakerState.CLOSED
         br.record_success()
+        if recovered:
+            self._clear_demotion(t, did)
         if self._stall:
             self._stall.pop(name, None)
         if self._guards:
@@ -669,6 +689,14 @@ class TransportRouter:
             s.add_latency(ms)
         self._ostats(sname, did, op).add_outcome(True, now)
         return res
+
+    def _clear_demotion(self, t: Transport, did: str) -> None:
+        """Drop pre-outage failure outcomes once an open/half-open circuit recovers."""
+        prefix = self.name_of(t)
+        for (sn, d, _), ps in self._op_stats.items():
+            if d == did and (sn == prefix or sn.startswith(prefix + "@")):
+                ps.outcomes.clear()
+                ps.last_fail = None
 
     def _end_name(self, t: Transport, start: str) -> str:
         """Stats key for a finished attempt: the channel that answered (a transport may switch
@@ -721,8 +749,16 @@ class TransportRouter:
                 self._bump(t, did, "skipped_open", op=kind_op)
             return None
 
-        if hedge and (not any(self._may_hedge(t) for t in cands[1:])
-                      or not self._has_tail(cands[0], did)):
+        def has_usable_next() -> bool:
+            return any(self._breaker(q, did).state is not BreakerState.OPEN for q in queue)
+
+        if hedge and (
+            not any(
+                self._may_hedge(t) and self._breaker(t, did).state is not BreakerState.OPEN
+                for t in cands[1:]
+            )
+            or not self._has_tail(cands[0], did)
+        ):
             hedge = False                    # nothing to hedge into / no tail: cheap path
         if not hedge:
             # perf H3: without hedging only one attempt runs at a time, so await it inline
@@ -732,7 +768,7 @@ class TransportRouter:
                 if t is None:
                     break
                 try:
-                    to = self.attempt_timeout(t, did, kind_op, bool(queue))
+                    to = self.attempt_timeout(t, did, kind_op, has_usable_next())
                     return await self._attempt(t, did, fn, kind_op, to), t
                 except asyncio.CancelledError:
                     self._bump(t, did, "cancelled", op=kind_op)
@@ -752,7 +788,7 @@ class TransportRouter:
         running: dict[asyncio.Task, tuple[Transport, bool]] = {}
 
         def launch(t: Transport, is_hedge: bool) -> None:
-            to = self.attempt_timeout(t, did, kind_op, bool(queue))
+            to = self.attempt_timeout(t, did, kind_op, has_usable_next())
             task = asyncio.ensure_future(self._attempt(t, did, fn, kind_op, to))
             running[task] = (t, is_hedge)
 
@@ -762,7 +798,13 @@ class TransportRouter:
         try:
             while running:
                 done: set[asyncio.Task]
-                if hedge and len(running) == 1 and queue and self._may_hedge(queue[0]):
+                if (
+                    hedge
+                    and len(running) == 1
+                    and queue
+                    and self._may_hedge(queue[0])
+                    and self._breaker(queue[0], did).state is not BreakerState.OPEN
+                ):
                     (only_t, _), = running.values()
                     done, _ = await asyncio.wait(running, timeout=self._hedge_delay(only_t, did, kind_op),
                                                  return_when=asyncio.FIRST_COMPLETED)
@@ -877,7 +919,8 @@ class TransportRouter:
                     break
                 if not self._breaker(nxt, did).acquire():
                     continue
-                to = self.attempt_timeout(nxt, did, "read", i + 1 < len(rest))
+                has_more = any(self._breaker(r, did).state is not BreakerState.OPEN for r in rest[i + 1:])
+                to = self.attempt_timeout(nxt, did, "read", has_more)
                 try:
                     sub_res = await self._attempt(
                         nxt, did, lambda tr, ks=list(missing): tr.get_props(ks), "read", to,
@@ -1101,7 +1144,10 @@ class TransportRouter:
                 continue
             br = self._breaker(t, did)
             if online:
+                recovered = br.state is not BreakerState.CLOSED
                 br.record_success()
+                if recovered:
+                    self._clear_demotion(t, did)
             else:
                 br.force_open()
 
@@ -1225,7 +1271,7 @@ class TransportRouter:
                     codes.append("priority")
                 if src == "none":
                     codes.append("unmeasured")
-                has_next = rank < len(order) - 1
+                has_next = rank + 1 < len(order) and order[rank + 1][1] is not BreakerState.OPEN
                 to, to_src = self._timeout_src(t, did, op, has_next)
                 hedge = (self._hedge_delay(t, did, op)
                          if op == "read" and c.hedge_reads and has_next
@@ -1372,15 +1418,18 @@ def _reason(op: str | None, main: dict[str, Any] | None, ops: dict[str, Any] | N
         code, en, z = "all_down", f"Every path is failing; next try {name}", f"所有路径都失败,下次尝试{zh}"
     elif "demoted_failures" in why:
         code, en, z = "fallback", f"{name}; better paths failed recently", f"{zh}(更优路径近期失败)"
-    elif "faster" in why:
+    elif main["local"] and "faster" in why:
         code, en, z = "faster", f"{name} is the fastest measured", f"{zh}实测最快"
-    elif "push_fresh" in why:
+    elif main["local"] and "push_fresh" in why:
         code, en, z = "push", f"{name} pushes state for this device", f"{zh}实时推送状态"
     elif main["local"]:
         code, en, z = "local_first", f"Local path {name}", f"本地路径{zh}"
     else:
         code, en, z = "cloud_only", f"No local path works, using {name}", f"没有可用的本地路径,使用{zh}"
-    down = [p["name"] for p in rest if p["local"] and set(p["why"]) & {"circuit_open", "demoted_failures"}]
+    down = [
+        p["name"] for p in rest
+        if p["local"] and set(p["why"]) & {"circuit_open", "demoted_failures", "stalled"}
+    ]
     if not main["local"] and down:
         en += f" (local {', '.join(down)} failing)"
         z += f"(本地 {', '.join(down)} 故障)"

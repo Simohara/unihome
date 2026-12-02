@@ -1,19 +1,22 @@
-// Lazy-loaded view for ESPHome on-demand management + multi-ecosystem appliances/cameras.
+// Lazy-loaded view for Zero-Overhead Multi-Protocol Hub + ESPHome + Appliances + Cameras.
 
 const L = {
   zh: {
-    esp_title: "ESPHome 节点管理",
-    esp_hint: "保持长连接实时同步 280+ 实体（完全替代独立 ESPHome），支持在线 OTA 刷机与核心升级。",
-    esp_enabled: "启用内置 ESPHome 节点管理（关闭后零连接/零占用，适合低配 ARM 盒子或独立 ESPHome 用户）",
-    esp_disabled_hint: "内置 ESPHome 已关闭：UniHome 不建立任何 ESPHome 连接、不扫描 YAML、不调用 ESPHome CLI，适合低内存 ARM 盒子（N1 / 树莓派等）或继续使用独立 ESPHome。",
-    esp_arm_hint: "提示：轻量长连接控制（aioesphomeapi）在 ARM 盒子上可低占用运行；但本机 OTA 固件编译较耗内存，1GB 以下 ARM 盒子建议仅做控制或关闭此项。",
-    disabled_badge: "已关闭",
-    yaml_dir: "YAML 配置目录",
-    yaml_ph: "例如配置文件夹下 esphome/config",
-    idle_ttl: "休眠阈值(秒)",
-    persistent: "保持持续连接（开启后替代独立 ESPHome）",
-    ota_update: "OTA 升级",
-    upgrade_core: "升级 ESPHome 核心",
+    zero_banner: "零常驻架构：所有外部协议复用 HA 内存注册表（零后台轮询 / 零额外常驻端口），关闭即零开销，仅点击「探测」时发起 2.5s 内单次校验。",
+    tab_all: "全部生态",
+    tab_protocols: "协议中心",
+    tab_esphome: "ESPHome",
+    tab_appliances: "大家电",
+    tab_cameras: "安防摄像",
+    proto_title: "多协议零开销接入中心",
+    proto_hint: "统一纳管 Thread / Zigbee / Aqara / Matter / HomeKit / BLE / 局域网开放协议，按需配置、即时生效、不重启 MIoT 主栈。",
+    enabled_on: "已启用",
+    enabled_off: "已关闭",
+    ha_detected: "已接入 HA",
+    not_configured: "待配置 / 未发现",
+    proto_disabled_msg: "已关闭：零扫描、零聚合、零资源占用。",
+    config_btn: "配置与按需探测",
+    probe: "即时探测",
     save: "保存",
     refresh: "刷新",
     connect: "连接",
@@ -22,6 +25,25 @@ const L = {
     idle: "未连接",
     turn_on: "打开电源",
     turn_off: "关闭电源",
+    disabled_badge: "已关闭",
+    entities: "项实体",
+    devices: "台设备",
+    more_devices: "展开其余设备",
+    probe_ok: "连通正常",
+    probe_fail: "未连通 / 未发现",
+    hubs_discovered: "已发现网关",
+    running: "运行中",
+    esp_title: "ESPHome 节点管理",
+    esp_hint: "保持长连接实时同步 280+ 实体（完全替代独立 ESPHome），支持在线 OTA 刷机与核心升级。",
+    esp_enabled: "启用内置 ESPHome 节点管理（关闭后零连接/零占用，适合低配 ARM 盒子或独立 ESPHome 用户）",
+    esp_disabled_hint: "内置 ESPHome 已关闭：UniHome 不建立任何 ESPHome 连接、不扫描 YAML、不调用 ESPHome CLI，适合低内存 ARM 盒子（N1 / 树莓派等）或继续使用独立 ESPHome。",
+    esp_arm_hint: "提示：轻量长连接控制（aioesphomeapi）在 ARM 盒子上可低占用运行；但本机 OTA 固件编译较耗内存，1GB 以下 ARM 盒子建议仅做控制或关闭此项。",
+    yaml_dir: "YAML 配置目录",
+    yaml_ph: "例如配置文件夹下 esphome/config",
+    idle_ttl: "休眠阈值(秒)",
+    persistent: "保持持续连接（开启后替代独立 ESPHome）",
+    ota_update: "OTA 升级",
+    upgrade_core: "升级 ESPHome 核心",
     no_esp: "未发现 ESPHome 节点，可在下方填写 YAML 目录。",
     appliances_title: "大家电生态（博世 / 三星 / 海尔）",
     ble_title: "蓝牙生态（BTHome / Xiaomi BLE）",
@@ -38,7 +60,33 @@ const L = {
     no_appliances: "暂无已接入大家电（支持 Home Connect / SmartThings / Haier）。",
     cameras_title: "安防摄像（绿米 G2H / HomeKit / ONVIF）",
     no_cameras: "暂无已接入摄像头（支持 Aqara / HomeKit / ONVIF）。",
-    entities: "项实体",
+    protos: {
+      thread: { name: "Thread / OTBR", desc: "OpenThread 边界路由器与 Mesh 凭证协同（复用 HA Thread/OTBR 集成）。" },
+      zigbee: { name: "Zigbee (ZHA / Z2M / deCONZ)", desc: "统一纳管 ZHA 协调器、Zigbee2MQTT 与 deCONZ 子设备。" },
+      aqara: { name: "Aqara 原生协议", desc: "支持 Lumi LAN / 已 Root 网关回环 MQTT / aqara_gateway 零延迟接入。" },
+      matter: { name: "Matter over Thread/Wi-Fi", desc: "聚合 HA Matter 设备并支持 Matter Server 端口按需连通校验。" },
+      homekit: { name: "HomeKit 本地控制", desc: "纳管 HomeKit Controller 与桥接实体，零额外 HAP 连接开销。" },
+      ble: { name: "蓝牙低功耗 (BTHome / BLE)", desc: "汇聚 BTHome / SwitchBot / Govee / Inkbird，UniHome 原生解析 MiBeacon。" },
+      lan_iot: { name: "通用局域网 (MQTT / Hue / Shelly / Tuya)", desc: "零轮询汇聚 MQTT / Hue / Shelly / WLED / LocalTuya / KNX / Modbus。" },
+    },
+    fields: {
+      otbr_url: "OTBR REST 地址",
+      dataset_name: "Thread 网络名称（可选）",
+      zigbee_backend: "偏好后端",
+      zigbee_z2m_url: "Zigbee2MQTT 前端地址（可选）",
+      zigbee_topic: "MQTT 根主题",
+      aqara_mode: "启用模式",
+      aqara_hosts: "网关 IP（逗号分隔）",
+      aqara_password: "LAN 密码（留空保留已存）",
+      matter_url: "Matter Server 地址（可选）",
+      homekit_bridges: "包含 HomeKit 桥接端设备",
+      lan_mqtt_host: "MQTT Broker 地址（可选）",
+      lan_mqtt_port: "MQTT 端口",
+      tri_auto: "自动（发现时启用）",
+      tri_on: "强制开启",
+      tri_off: "关闭（零占用）",
+      z_auto: "自动识别",
+    },
     metrics: {
       power: "功率", voltage: "电压", current: "电流",
       energy_today: "今日用电", energy_total: "累计用电",
@@ -46,18 +94,21 @@ const L = {
     },
   },
   en: {
-    esp_title: "ESPHome Manager",
-    esp_hint: "Persistent ReconnectLogic sync (replaces standalone ESPHome) or idle sleep, plus OTA & core upgrades.",
-    esp_enabled: "Enable built-in ESPHome manager (zero connections & zero overhead when off; ideal for low-RAM ARM boxes or standalone ESPHome)",
-    esp_disabled_hint: "Built-in ESPHome is disabled: UniHome opens no ESPHome connections, skips YAML scans, and runs no ESPHome CLI. Recommended for low-RAM ARM boxes (RPi / N1) or standalone ESPHome.",
-    esp_arm_hint: "Tip: persistent aioesphomeapi control is lightweight on ARM boxes, whereas local OTA firmware builds need 1-2 GB+ RAM; keep OTA for stronger hosts or toggle off.",
-    disabled_badge: "Disabled",
-    yaml_dir: "YAML directory",
-    yaml_ph: "Path to esphome YAML configs",
-    idle_ttl: "Idle TTL (s)",
-    persistent: "Keep persistent connections (replaces standalone ESPHome)",
-    ota_update: "OTA Update",
-    upgrade_core: "Upgrade Core",
+    zero_banner: "Zero-overhead architecture: reuses HA registries with zero background polling, zero persistent sockets, and instant stack-free config saves. Probes only run on explicit click (<=2.5s).",
+    tab_all: "All",
+    tab_protocols: "Protocol Hub",
+    tab_esphome: "ESPHome",
+    tab_appliances: "Appliances",
+    tab_cameras: "Cameras",
+    proto_title: "Multi-Protocol Zero-Overhead Hub",
+    proto_hint: "Configure Thread, Zigbee, Aqara, Matter, HomeKit, BLE, and Local LAN protocols with zero idle overhead.",
+    enabled_on: "Enabled",
+    enabled_off: "Disabled",
+    ha_detected: "Detected in HA",
+    not_configured: "Unconfigured / Idle",
+    proto_disabled_msg: "Disabled: zero collection, zero probes, zero resource overhead.",
+    config_btn: "Configure & Probe",
+    probe: "Probe",
     save: "Save",
     refresh: "Refresh",
     connect: "Connect",
@@ -66,6 +117,25 @@ const L = {
     idle: "Idle",
     turn_on: "Turn on",
     turn_off: "Turn off",
+    disabled_badge: "Disabled",
+    entities: "entities",
+    devices: "devices",
+    more_devices: "More devices",
+    probe_ok: "Reachable",
+    probe_fail: "Unreachable / Not Found",
+    hubs_discovered: "Discovered Hubs",
+    running: "Active",
+    esp_title: "ESPHome Manager",
+    esp_hint: "Persistent ReconnectLogic sync (replaces standalone ESPHome) or idle sleep, plus OTA & core upgrades.",
+    esp_enabled: "Enable built-in ESPHome manager (zero connections & zero overhead when off; ideal for low-RAM ARM boxes or standalone ESPHome)",
+    esp_disabled_hint: "Built-in ESPHome is disabled: UniHome opens no ESPHome connections, skips YAML scans, and runs no ESPHome CLI. Recommended for low-RAM ARM boxes (RPi / N1) or standalone ESPHome.",
+    esp_arm_hint: "Tip: persistent aioesphomeapi control is lightweight on ARM boxes, whereas local OTA firmware builds need 1-2 GB+ RAM; keep OTA for stronger hosts or toggle off.",
+    yaml_dir: "YAML directory",
+    yaml_ph: "Path to esphome YAML configs",
+    idle_ttl: "Idle TTL (s)",
+    persistent: "Keep persistent connections (replaces standalone ESPHome)",
+    ota_update: "OTA Update",
+    upgrade_core: "Upgrade Core",
     no_esp: "No ESPHome nodes found. Configure a YAML folder below.",
     appliances_title: "Appliances (Bosch / Samsung / Haier)",
     ble_title: "Bluetooth Ecosystem (BTHome / Xiaomi BLE)",
@@ -82,7 +152,33 @@ const L = {
     no_appliances: "No appliances found yet (supports Home Connect / SmartThings / Haier).",
     cameras_title: "Cameras (Aqara G2H / HomeKit / ONVIF)",
     no_cameras: "No cameras found yet (supports Aqara / HomeKit / ONVIF).",
-    entities: "entities",
+    protos: {
+      thread: { name: "Thread / OTBR", desc: "OpenThread Border Router state and Mesh integration via HA Thread/OTBR." },
+      zigbee: { name: "Zigbee (ZHA / Z2M / deCONZ)", desc: "Unified view & on-demand check for ZHA, Zigbee2MQTT, and deCONZ." },
+      aqara: { name: "Aqara Native Hub", desc: "Zero-latency Lumi LAN, rooted gateway MQTT, and aqara_gateway integration." },
+      matter: { name: "Matter over Thread/Wi-Fi", desc: "Aggregates HA Matter nodes with optional Matter Server reachability check." },
+      homekit: { name: "HomeKit Local", desc: "Aggregates HomeKit Controller & bridge accessories without extra HAP sockets." },
+      ble: { name: "BLE (BTHome / SwitchBot)", desc: "Collects BTHome, SwitchBot, Govee & Inkbird alongside native MiBeacon." },
+      lan_iot: { name: "Local LAN (MQTT / Hue / Shelly)", desc: "Passive aggregation for MQTT, Hue, Shelly, WLED, LocalTuya, KNX & Modbus." },
+    },
+    fields: {
+      otbr_url: "OTBR REST URL",
+      dataset_name: "Thread Dataset Name (optional)",
+      zigbee_backend: "Preferred Backend",
+      zigbee_z2m_url: "Zigbee2MQTT Frontend URL (optional)",
+      zigbee_topic: "MQTT Base Topic",
+      aqara_mode: "Mode",
+      aqara_hosts: "Hub IPs (comma separated)",
+      aqara_password: "LAN Password (blank keeps saved)",
+      matter_url: "Matter Server URL (optional)",
+      homekit_bridges: "Include HomeKit bridge devices",
+      lan_mqtt_host: "MQTT Broker Host (optional)",
+      lan_mqtt_port: "MQTT Port",
+      tri_auto: "Auto (on when detected)",
+      tri_on: "Always On",
+      tri_off: "Off (Zero Overhead)",
+      z_auto: "Auto Detect",
+    },
     metrics: {
       power: "Power", voltage: "Voltage", current: "Current",
       energy_today: "Today", energy_total: "Total",
@@ -91,12 +187,25 @@ const L = {
   },
 };
 
+const PROTO_ICONS = {
+  thread: "access-point-network",
+  zigbee: "hub",
+  aqara: "router-wireless",
+  matter: "devices",
+  homekit: "home-automation",
+  ble: "bluetooth",
+  lan_iot: "lan-connect",
+};
+
+const PROTO_ORDER = ["thread", "zigbee", "aqara", "matter", "homekit", "ble", "lan_iot"];
+
 function loc(lang) {
   if (lang && lang.startsWith("zh")) return L.zh;
   return L.en;
 }
 
 function fmtUptime(sec) {
+  if (sec == null) return "–";
   const s = Number(sec);
   if (!Number.isFinite(s)) return String(sec);
   if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
@@ -104,21 +213,146 @@ function fmtUptime(sec) {
   return `${Math.round(s)}s`;
 }
 
-function renderHaCards(items, emptyMsg, iconName, { esc, icon }) {
+function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
   if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(emptyMsg)}</p>`;
   return `<div class="grid gd">${items.map((d) => {
     const ents = (d.entities || []).slice(0, 6).map((e) =>
-      `<div class="kv"><span>${esc(e.name)}</span><span class="num">${esc(e.state)}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`
+      `<div class="kv"><span>${esc(e.name || "–")}</span><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`
     ).join("");
+    const meta = [
+      d.manufacturer ? esc(d.manufacturer) : "",
+      d.model ? `<code>${esc(d.model)}</code>` : "",
+      d.entity_count ? `<span class="num">${esc(d.entity_count)} ${esc(s.entities)}</span>` : "",
+    ].filter(Boolean).join(" · ");
     return `<article class="card">
-      <h2>${icon(iconName, 20)}<span>${esc(d.name)}</span><span class="sp"></span><span class="pill">${esc(d.brand || d.domain)}</span></h2>
-      <div class="muted" style="font-size:12px;margin-bottom:8px">${esc(d.manufacturer || "")}${d.model ? ` · <code>${esc(d.model)}</code>` : ""}${d.entity_count ? ` · ${d.entity_count}` : ""}</div>
-      ${ents}
+      <h2>${icon(iconName, 20)}<span>${esc(d.name || "–")}</span><span class="sp"></span><span class="pill pri">${esc(d.brand || d.domain || "–")}</span></h2>
+      ${meta ? `<div class="meta-line">${meta}</div>` : ""}
+      ${ents ? `<div class="kv-rows">${ents}</div>` : ""}
     </article>`;
   }).join("")}</div>`;
 }
 
-export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft, haierProbe }) {
+function protoFields(pid, cfg, hints, d, s, esc) {
+  const fld = s.fields;
+  const val = (k, fallback) => (d[k] !== undefined ? d[k] : (fallback ?? ""));
+  switch (pid) {
+    case "thread": {
+      const url = val("thread_otbr_url", cfg.otbr_url || hints.otbr_url || "");
+      const ds = val("thread_dataset", cfg.dataset_name || "");
+      return `<div class="form-grid">
+        <label class="field span2"><span>${esc(fld.otbr_url)}</span><input data-bind="lazy.ecosystems.thread_otbr_url" value="${esc(url)}" placeholder="${esc(hints.otbr_url || "http://homeassistant.local:8081")}" spellcheck="false" autocomplete="off"></label>
+        <label class="field span2"><span>${esc(fld.dataset_name)}</span><input data-bind="lazy.ecosystems.thread_dataset" value="${esc(ds)}" placeholder="MyThreadNetwork" autocomplete="off"></label>
+      </div>`;
+    }
+    case "zigbee": {
+      const bk = val("zigbee_backend", cfg.backend || "auto");
+      const z2m = val("zigbee_z2m_url", cfg.z2m_url || "");
+      const topic = val("zigbee_mqtt_topic", cfg.mqtt_topic || "zigbee2mqtt");
+      return `<div class="form-grid">
+        <label class="field"><span>${esc(fld.zigbee_backend)}</span><select data-bind="lazy.ecosystems.zigbee_backend">
+          <option value="auto" ${bk === "auto" ? "selected" : ""}>${esc(fld.z_auto)}</option>
+          <option value="zha" ${bk === "zha" ? "selected" : ""}>ZHA</option>
+          <option value="zigbee2mqtt" ${bk === "zigbee2mqtt" ? "selected" : ""}>Zigbee2MQTT</option>
+          <option value="deconz" ${bk === "deconz" ? "selected" : ""}>deCONZ</option>
+        </select></label>
+        <label class="field"><span>${esc(fld.zigbee_topic)}</span><input data-bind="lazy.ecosystems.zigbee_mqtt_topic" value="${esc(topic)}" placeholder="zigbee2mqtt" spellcheck="false" autocomplete="off"></label>
+        <label class="field span2"><span>${esc(fld.zigbee_z2m_url)}</span><input data-bind="lazy.ecosystems.zigbee_z2m_url" value="${esc(z2m)}" placeholder="http://10.0.0.10:8080" spellcheck="false" autocomplete="off"></label>
+      </div>`;
+    }
+    case "aqara": {
+      const mode = val("aqara_enabled", cfg.enabled || "auto");
+      const hosts = val("aqara_hosts", (cfg.hosts || []).join(", "));
+      const pw = val("aqara_password", "");
+      return `<div class="form-grid">
+        <label class="field"><span>${esc(fld.aqara_mode)}</span><select data-bind="lazy.ecosystems.aqara_enabled">
+          <option value="auto" ${mode === "auto" ? "selected" : ""}>${esc(fld.tri_auto)}</option>
+          <option value="on" ${mode === "on" ? "selected" : ""}>${esc(fld.tri_on)}</option>
+          <option value="off" ${mode === "off" ? "selected" : ""}>${esc(fld.tri_off)}</option>
+        </select></label>
+        <label class="field"><span>${esc(fld.aqara_password)}</span><input type="password" data-bind="lazy.ecosystems.aqara_password" value="${esc(pw)}" placeholder="${cfg.has_password ? "***" : ""}" autocomplete="new-password"></label>
+        <label class="field span2"><span>${esc(fld.aqara_hosts)}</span><input data-bind="lazy.ecosystems.aqara_hosts" value="${esc(hosts)}" placeholder="10.0.0.6, 10.0.0.7" spellcheck="false" autocomplete="off"></label>
+      </div>`;
+    }
+    case "matter": {
+      const srv = val("matter_server_url", cfg.server_url || hints.server_url || "");
+      return `<div class="form-grid">
+        <label class="field span2"><span>${esc(fld.matter_url)}</span><input data-bind="lazy.ecosystems.matter_server_url" value="${esc(srv)}" placeholder="${esc(hints.server_url || "ws://10.0.0.10:5580/ws")}" spellcheck="false" autocomplete="off"></label>
+      </div>`;
+    }
+    case "homekit": {
+      const bridges = d.homekit_bridges !== undefined ? !!d.homekit_bridges : (cfg.include_bridges !== false);
+      return `<label class="tog-row"><input type="checkbox" class="sw" role="switch" data-bind="lazy.ecosystems.homekit_bridges" ${bridges ? "checked" : ""}><span>${esc(fld.homekit_bridges)}</span></label>`;
+    }
+    case "ble":
+      return "";
+    case "lan_iot": {
+      const mh = val("lan_mqtt_host", cfg.mqtt_host || hints.mqtt_host || "");
+      const mp = val("lan_mqtt_port", cfg.mqtt_port || hints.mqtt_port || 1883);
+      return `<div class="form-grid">
+        <label class="field"><span>${esc(fld.lan_mqtt_host)}</span><input data-bind="lazy.ecosystems.lan_mqtt_host" value="${esc(mh)}" placeholder="${esc(hints.mqtt_host || "10.0.0.10")}" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
+        <label class="field"><span>${esc(fld.lan_mqtt_port)}</span><input type="number" data-bind="lazy.ecosystems.lan_mqtt_port" value="${esc(mp)}" min="1" max="65535" inputmode="numeric"></label>
+      </div>`;
+    }
+    default:
+      return "";
+  }
+}
+
+function renderProtocolCard(pid, proto, s, { busy, draft, protoProbe, esc, icon }) {
+  const tProto = (s.protos && s.protos[pid]) || { name: pid, desc: "" };
+  const isOn = !!proto.enabled;
+  const isBusy = busy && busy.has(`proto:${pid}`);
+  const cfg = proto.config || {};
+  const hints = proto.hints || {};
+  const entries = proto.ha_entries || [];
+  const devs = proto.devices || [];
+  const hubs = proto.hubs || [];
+  const count = proto.device_count || devs.length || hubs.length;
+  const openKey = `open_${pid}`;
+  const isOpen = !!(draft && draft[openKey]);
+  const pr = protoProbe && protoProbe[pid];
+
+  const devRow = (dv) => {
+    const sub = [dv.brand || dv.domain, dv.model ? `<code>${esc(dv.model)}</code>` : ""].filter(Boolean).join(" · ");
+    return `<div class="kv"><span>${esc(dv.name || "–")}${sub ? ` <small class="muted">(${sub})</small>` : ""}</span><span class="num muted">${dv.entity_count ? `${esc(dv.entity_count)} ${esc(s.entities)}` : "–"}</span></div>`;
+  };
+
+  const headList = devs.slice(0, 4).map(devRow).join("");
+  const tailList = devs.slice(4);
+  const hubPills = hubs.length
+    ? `<div class="meta-line" style="margin-top:2px"><span>${esc(s.hubs_discovered)}:</span>${hubs.map((h) => `<span class="pill ${h.running ? "ok" : ""}"><code>${esc(h.host)}</code>${h.name ? ` · ${esc(h.name)}` : ""}${h.running ? ` (${esc(s.running)})` : ""}</span>`).join("")}</div>`
+    : "";
+  const entryPills = entries.length
+    ? `<div class="meta-line" style="margin-top:2px">${entries.slice(0, 4).map((e) => `<span class="pill">${esc(e.label || e.domain)}: ${esc(e.title)}</span>`).join("")}</div>`
+    : "";
+
+  const fieldsHtml = protoFields(pid, cfg, hints, draft || {}, s, esc);
+  return `<article class="card" style="display:flex;flex-direction:column;gap:8px">
+    <h2>${icon(PROTO_ICONS[pid] || "hub", 20)}<span>${esc(tProto.name)}</span>
+      <span class="sp"></span>
+      <span class="pill ${isOn ? (proto.ha_detected ? "ok" : "pri") : ""}"><span class="dot" aria-hidden="true"></span>${esc(isOn ? (proto.ha_detected ? s.ha_detected : s.enabled_on) : s.enabled_off)}</span>
+      ${count ? `<span class="pill pri num">${esc(count)}</span>` : ""}
+      <button type="button" class="tog ${isOn ? "on" : ""}" aria-pressed="${isOn}" data-a="lazy" data-mod="ecosystems" data-fn="proto_toggle" data-proto="${esc(pid)}" data-next="${isOn ? "0" : "1"}" ${isBusy ? "disabled" : ""} title="${esc(isOn ? s.enabled_on : s.enabled_off)}"></button>
+    </h2>
+    <p class="muted" style="margin:0;font-size:12.5px">${esc(isOn ? tProto.desc : s.proto_disabled_msg)}</p>
+    ${isOn ? `${entryPills}${hubPills}${headList ? `<div class="kv-rows">${headList}</div>` : ""}${tailList.length ? `<details class="sub-card" style="margin:0"><summary><span>${esc(s.more_devices)} (${tailList.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div class="kv-rows">${tailList.map(devRow).join("")}</div></div></details>` : ""}` : ""}
+    ${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:2px 0 0">${icon(pr.reachable ? "check" : "alert-circle-outline", 16)}<div><b>${esc(pr.reachable ? s.probe_ok : s.probe_fail)}</b>${pr.rtt_ms != null ? ` · <span class="num">${esc(pr.rtt_ms)} ms</span>` : ""}${pr.detail ? ` · ${esc(pr.detail)}` : ""}${!pr.reachable && pr.error ? ` (${esc(pr.error)})` : ""}</div></div>` : ""}
+    <div style="margin-top:auto">
+      <details class="sub-card" style="margin:0" data-bind="lazy.ecosystems.${openKey}" ${isOpen ? "open" : ""}>
+        <summary>${icon("shield-key-outline", 15)}<span>${esc(s.config_btn)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary>
+        <div class="sub-card-body">
+          ${fieldsHtml}
+          <div class="card-foot" style="margin-top:0;padding-top:8px">
+            <button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="proto_probe" data-proto="${esc(pid)}" ${isBusy || !isOn ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("magnify", 15)}${esc(s.probe)}</button>
+            ${fieldsHtml ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="proto_save" data-proto="${esc(pid)}" ${isBusy ? "disabled" : ""}>${icon("check", 15)}${esc(s.save)}</button>` : ""}
+          </div>
+        </div>
+      </details>
+    </div>
+  </article>`;
+}
+
+export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft, haierProbe, protoProbe, ecoTab }) {
   const s = loc(lang);
   if (!data) {
     return `<div class="empty">${icon("refresh", 40, "spin")}<p>Loading…</p></div>`;
@@ -139,70 +373,94 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
   const hKey = hd.h_key !== undefined ? hd.h_key : "";
   const hModel = hd.h_model !== undefined ? hd.h_model : (savedHaier.model || "LHPA200-1.0HU1");
   const hBusy = busy && busy.has("haier_lan");
+  const counts = data.counts || {};
+  const protos = data.protocols || {};
+  const tab = ecoTab || "";
+  const show = (k) => !tab || tab === k;
+  const protoTotal = (counts.thread || 0) + (counts.zigbee || 0) + (counts.aqara || 0) + (counts.matter || 0) + (counts.homekit || 0) + (counts.ble || 0) + (counts.lan_iot || 0);
+
+  const tabBtn = (val, label, cnt) => `<button type="button" class="chip ${tab === val ? "on" : ""}" aria-pressed="${tab === val}" data-a="lazy" data-mod="ecosystems" data-fn="eco_tab" data-tab="${esc(val)}">${esc(label)}${cnt != null ? ` <span class="num">${esc(cnt)}</span>` : ""}</button>`;
+
+  const protoCards = Object.keys(protos).length ? `
+<article class="card">
+  <h2>${icon("hub", 20)}<span>${esc(s.proto_title)}</span><span class="sp"></span><span class="pill pri num">${esc(protoTotal)} ${esc(s.devices)}</span></h2>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">${esc(s.proto_hint)}</p>
+  <div class="grid g2">${PROTO_ORDER.filter((pid) => protos[pid]).map((pid) => renderProtocolCard(pid, protos[pid], s, { busy, draft: hd, protoProbe, esc, icon })).join("")}</div>
+</article>` : "";
 
   const nodeCards = nodes.length ? `<div class="grid gd">${nodes.map((n) => {
     const isBusy = busy && busy.has(`esp:${n.node_id}`);
     const ms = Object.entries(n.metrics || {}).map(([k, m]) => {
-      const label = s.metrics[k] || m.name || k;
-      const val = k === "uptime" ? fmtUptime(m.value) : `${m.value}${m.unit ? ` ${m.unit}` : ""}`;
+      const label = s.metrics[k] || (m && m.name) || k;
+      const raw = m && m.value !== undefined ? m.value : null;
+      const val = k === "uptime" ? fmtUptime(raw) : `${raw ?? "–"}${m && m.unit ? ` ${m.unit}` : ""}`;
       return `<div class="kv"><span>${esc(label)}</span><span class="num">${esc(val)}</span></div>`;
     }).join("");
     const sws = (n.switches || []).map((sw) =>
-      `<button class="btn sm ${sw.state ? "pri" : ""}" data-a="esp_switch" data-node="${esc(n.node_id)}" data-ent="${esc(sw.name)}" data-next="${sw.state ? "0" : "1"}" ${isBusy ? "disabled" : ""}>${icon("power-socket-eu", 15)}${sw.state ? s.turn_off : s.turn_on}</button>`
+      `<button type="button" class="btn sm ${sw.state ? "pri" : ""}" data-a="esp_switch" data-node="${esc(n.node_id)}" data-ent="${esc(sw.name)}" data-next="${sw.state ? "0" : "1"}" ${isBusy ? "disabled" : ""}>${icon("power-socket-eu", 15)}${esc(sw.state ? s.turn_off : s.turn_on)}</button>`
     ).join("");
     const haFallback = !ms && (n.ha_entities || []).length
-      ? n.ha_entities.slice(0, 6).map((e) => `<div class="kv"><span>${esc(e.name)}</span><span class="num">${esc(e.state)}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`).join("")
+      ? n.ha_entities.slice(0, 6).map((e) => `<div class="kv"><span>${esc(e.name || "–")}</span><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`).join("")
       : "";
+    const meta = [
+      n.host ? `<code>${esc(n.host)}${n.port != null ? `:${esc(n.port)}` : ""}</code>` : "",
+      n.project ? esc(n.project) : "",
+      n.ha_entity_count ? `<span class="num">${esc(n.ha_entity_count)} ${esc(s.entities)}</span>` : "",
+    ].filter(Boolean).join(" · ");
+    const rows = ms || haFallback;
     return `<article class="card">
-      <h2>${icon("power-socket-eu", 20)}<span>${esc(n.friendly_name || n.name)}</span><span class="sp"></span>
-      ${n.esphome_version ? `<span class="pill">v${esc(n.esphome_version)}</span>` : ""}
-      <span class="pill ${n.connected ? "ok" : ""}"><span class="dot" aria-hidden="true"></span>${n.connected ? s.connected : s.idle}</span></h2>
-      <div class="muted" style="font-size:12px;margin-bottom:8px"><code>${esc(n.host)}:${n.port}</code>${n.project ? ` · ${esc(n.project)}` : ""}${n.ha_entity_count ? ` · ${n.ha_entity_count} ${esc(s.entities)}` : ""}</div>
-      ${n.last_error ? `<div class="banner err" style="margin:6px 0">${icon("alert-circle-outline", 16)}<div>${esc(n.last_error)}</div></div>` : ""}
-      ${ms || haFallback}
+      <h2>${icon("power-socket-eu", 20)}<span>${esc(n.friendly_name || n.name || "–")}</span><span class="sp"></span>
+      ${n.esphome_version ? `<span class="pill num">v${esc(n.esphome_version)}</span>` : ""}
+      <span class="pill ${n.connected ? "ok" : ""}"><span class="dot" aria-hidden="true"></span>${esc(n.connected ? s.connected : s.idle)}</span></h2>
+      ${meta ? `<div class="meta-line">${meta}</div>` : ""}
+      ${n.last_error ? `<div class="banner err" style="margin:6px 0 8px">${icon("alert-circle-outline", 16)}<div>${esc(n.last_error)}</div></div>` : ""}
+      ${rows ? `<div class="kv-rows">${rows}</div>` : ""}
       <div class="card-foot">
         ${n.connected
-          ? `<button type="button" class="btn sm" data-a="esp_disconnect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${s.disconnect}</button>`
-          : `<button type="button" class="btn sm pri" data-a="esp_connect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("lan-connect", 14)}${s.connect}</button>`}
+          ? `<button type="button" class="btn sm" data-a="esp_disconnect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${icon("lan-disconnect", 14)}${esc(s.disconnect)}</button>`
+          : `<button type="button" class="btn sm pri" data-a="esp_connect" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("lan-connect", 14)}${esc(s.connect)}</button>`}
         ${sws}
         ${n.yaml_path ? `<button type="button" class="btn sm" data-a="esp_ota_update" data-node="${esc(n.node_id)}" ${isBusy ? "disabled" : ""}>${esc(s.ota_update)}</button>` : ""}
       </div>
     </article>`;
   }).join("")}</div>` : `<p class="muted">${esc(s.no_esp)}</p>`;
 
-  const counts = data.counts || {};
-  return `
-<article class="card mt" style="margin-top:0">
-  <h2>${icon("power-socket-eu", 20)}${esc(s.esp_title)}
+  const espCard = show("esphome") ? `
+<article class="card ${tab ? "" : "mt"}">
+  <h2>${icon("power-socket-eu", 20)}<span>${esc(s.esp_title)}</span>
     ${enabled
       ? `<span class="pill pri num">${counts.esphome_connected || 0} / ${counts.esphome || 0}</span>`
-      : `<span class="pill">${esc(s.disabled_badge)}</span>`}
-    ${enabled && vers.cli_version ? `<span class="pill">CLI ${esc(vers.cli_version)}</span>` : ""}
-    ${enabled && vers.api_version ? `<span class="pill">API ${esc(vers.api_version)}</span>` : ""}
+      : `<span class="pill warn"><span class="dot" aria-hidden="true"></span>${esc(s.disabled_badge)}</span>`}
+    ${enabled && vers.cli_version ? `<span class="pill num">CLI ${esc(vers.cli_version)}</span>` : ""}
+    ${enabled && vers.api_version ? `<span class="pill num">API ${esc(vers.api_version)}</span>` : ""}
     <span class="sp"></span>
-    ${enabled ? `<button type="button" class="btn sm" data-a="esp_upgrade_core" ${coreBusy ? "disabled" : ""}>${coreBusy ? icon("refresh", 14, "spin") : ""}${esc(s.upgrade_core)}</button>` : ""}
-    <button type="button" class="btn sm" data-a="esp_refresh">${icon("refresh", 15)}${esc(s.refresh)}</button>
+    <span class="acts">
+      ${enabled ? `<button type="button" class="btn sm" data-a="esp_upgrade_core" ${coreBusy ? "disabled" : ""}>${coreBusy ? icon("refresh", 14, "spin") : ""}${esc(s.upgrade_core)}</button>` : ""}
+      <button type="button" class="btn sm" data-a="esp_refresh">${icon("refresh", 15)}${esc(s.refresh)}</button>
+    </span>
   </h2>
   <p class="muted" style="margin:0 0 12px;font-size:13px">${esc(s.esp_hint)}</p>
   <div class="form-grid" style="margin-bottom:12px">
-    <label class="field span2" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" class="sw" role="switch" data-bind="esp.enabled" ${enabled ? "checked" : ""}><span>${esc(s.esp_enabled)}</span></label>
+    <div class="field span2"><label class="tog-row"><input type="checkbox" class="sw" role="switch" data-bind="esp.enabled" ${enabled ? "checked" : ""}><span>${esc(s.esp_enabled)}</span></label></div>
     ${enabled ? `
     <label class="field"><span>${esc(s.yaml_dir)}</span><input data-bind="esp.yaml_dir" value="${esc(yamlDir)}" placeholder="${esc(s.yaml_ph)}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none"></label>
     <label class="field"><span>${esc(s.idle_ttl)}</span><input type="number" data-bind="esp.idle_ttl_s" value="${esc(idleTtl)}" min="10" max="3600" inputmode="numeric"></label>
-    <label class="field span2" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" class="sw" role="switch" data-bind="esp.persistent" ${persistent ? "checked" : ""}><span>${esc(s.persistent)}</span></label>` : ""}
+    <div class="field span2"><label class="tog-row"><input type="checkbox" class="sw" role="switch" data-bind="esp.persistent" ${persistent ? "checked" : ""}><span>${esc(s.persistent)}</span></label></div>` : ""}
   </div>
   ${enabled ? `<p class="muted" style="margin:0 0 12px;font-size:12px">${esc(s.esp_arm_hint)}</p>` : `<p class="muted" style="margin:0 0 12px;font-size:13px">${esc(s.esp_disabled_hint)}</p>`}
   <div class="card-foot" style="margin-bottom:${enabled ? "14px" : "0"}">
-    <button type="button" class="btn sm pri" data-a="esp_save">${esc(s.save)}</button>
+    <button type="button" class="btn sm pri" data-a="esp_save">${icon("check", 15)}${esc(s.save)}</button>
   </div>
   ${enabled ? nodeCards : ""}
-</article>
+</article>` : "";
+
+  const appCard = show("appliances") ? `
 <article class="card mt">
-  <h2>${icon("home-automation", 20)}${esc(s.appliances_title)} <span class="pill pri num">${(data.appliances || []).length}</span></h2>
-  ${renderHaCards(data.appliances || [], s.no_appliances, "home-automation", { esc, icon })}
+  <h2>${icon("home-automation", 20)}<span>${esc(s.appliances_title)}</span><span class="sp"></span><span class="pill pri num">${(data.appliances || []).length}</span></h2>
+  ${renderHaCards(data.appliances || [], s.no_appliances, "home-automation", s, { esc, icon })}
   <fieldset class="fg-fs" style="margin:16px 0 0;padding-top:14px;border-top:1px solid var(--uh-div)">
     <legend style="display:flex;align-items:center;gap:8px;width:100%;font-size:14px;color:var(--primary-text-color)">${icon("lan-connect", 16)}<span>${esc(s.haier_lan_title)}</span><span class="sp"></span>
-      ${savedHaier.host ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span><code>${esc(savedHaier.host)}:${savedHaier.port}</code>${savedHaier.has_key ? " · 🔐" : ""}</span>` : ""}</legend>
+      ${savedHaier.host ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span><code>${esc(savedHaier.host)}:${esc(savedHaier.port ?? 56800)}</code>${savedHaier.has_key ? " · 🔐" : ""}</span>` : ""}</legend>
     <div class="form-grid" style="margin-bottom:10px">
       <label class="field"><span>${esc(s.haier_host)}</span><input data-bind="lazy.ecosystems.h_host" value="${esc(hHost)}" placeholder="10.0.0.8" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="decimal"></label>
       <label class="field"><span>${esc(s.haier_port)}</span><input type="number" data-bind="lazy.ecosystems.h_port" value="${esc(hPort)}" min="1" max="65535" inputmode="numeric"></label>
@@ -210,28 +468,129 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
       <label class="field"><span>${esc(s.haier_mac)}</span><input data-bind="lazy.ecosystems.h_mac" value="${esc(hMac)}" placeholder="001122334455" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
       <label class="field span2"><span>${esc(s.haier_key)}</span><input type="password" data-bind="lazy.ecosystems.h_key" value="${esc(hKey)}" autocomplete="new-password"></label>
     </div>
-    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "ok" : "err"}" style="margin:0 0 10px">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model)}</code>` : esc(haierProbe.error || "failed")}</div></div>` : ""}
+    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "ok" : "err"}" style="margin:0 0 10px">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model || "–")}</code>` : esc(haierProbe.error || "failed")}</div></div>` : ""}
     <div class="card-foot">
-      <button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="haier_probe" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_probe)}</button>
-      <button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="haier_save" ${hBusy || !hHost ? "disabled" : ""}>${esc(s.haier_save)}</button>
+      <button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="haier_probe" ${hBusy || !hHost ? "disabled" : ""}>${hBusy ? icon("refresh", 14, "spin") : icon("magnify", 15)}${esc(s.haier_probe)}</button>
+      <button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="haier_save" ${hBusy || !hHost ? "disabled" : ""}>${icon("check", 15)}${esc(s.haier_save)}</button>
     </div>
   </fieldset>
-</article>
+</article>` : "";
+
+  const camCard = show("cameras") ? `
 <article class="card mt">
-  <h2>${icon("camera-outline", 20)}${esc(s.cameras_title)} <span class="pill pri num">${(data.cameras || []).length}</span></h2>
-  ${renderHaCards(data.cameras || [], s.no_cameras, "camera-outline", { esc, icon })}
-</article>${(data.ble || []).length ? `
+  <h2>${icon("camera-outline", 20)}<span>${esc(s.cameras_title)}</span><span class="sp"></span><span class="pill pri num">${(data.cameras || []).length}</span></h2>
+  ${renderHaCards(data.cameras || [], s.no_cameras, "camera-outline", s, { esc, icon })}
+</article>${!Object.keys(protos).length && (data.ble || []).length ? `
 <article class="card mt">
-  <h2>${icon("bluetooth", 20)}${esc(s.ble_title)} <span class="pill pri num">${data.ble.length}</span></h2>
-  ${renderHaCards(data.ble, s.no_ble, "bluetooth", { esc, icon })}
-</article>` : ""}`;
+  <h2>${icon("bluetooth", 20)}<span>${esc(s.ble_title)}</span><span class="sp"></span><span class="pill pri num">${data.ble.length}</span></h2>
+  ${renderHaCards(data.ble, s.no_ble, "bluetooth", s, { esc, icon })}
+</article>` : ""}` : "";
+
+  return `<div class="banner">${icon("information-outline")}<div>${esc(s.zero_banner)}</div></div>
+<div class="chips rooms">${tabBtn("", s.tab_all, null)}${protoCards ? tabBtn("protocols", s.tab_protocols, protoTotal) : ""}${tabBtn("esphome", s.tab_esphome, counts.esphome || 0)}${tabBtn("appliances", s.tab_appliances, counts.appliances || 0)}${tabBtn("cameras", s.tab_cameras, counts.cameras || 0)}</div>
+${show("protocols") ? protoCards : ""}
+${espCard}
+${appCard}
+${camCard}`;
 }
 
-export async function handleAction({ fn, panel, WS }) {
+function collectProtoConfig(pid, panel) {
   const s = panel._s;
+  const d = (s.lazyDraft && s.lazyDraft.ecosystems) || {};
+  const proto = (s.eco && s.eco.protocols && s.eco.protocols[pid]) || {};
+  const cfg = proto.config || {};
+  const hints = proto.hints || {};
+  switch (pid) {
+    case "thread":
+      return {
+        otbr_url: String(d.thread_otbr_url !== undefined ? d.thread_otbr_url : (cfg.otbr_url || hints.otbr_url || "")).trim(),
+        dataset_name: String(d.thread_dataset !== undefined ? d.thread_dataset : (cfg.dataset_name || "")).trim(),
+      };
+    case "zigbee":
+      return {
+        backend: d.zigbee_backend !== undefined ? d.zigbee_backend : (cfg.backend || "auto"),
+        z2m_url: String(d.zigbee_z2m_url !== undefined ? d.zigbee_z2m_url : (cfg.z2m_url || "")).trim(),
+        mqtt_topic: String(d.zigbee_mqtt_topic !== undefined ? d.zigbee_mqtt_topic : (cfg.mqtt_topic || "zigbee2mqtt")).trim(),
+      };
+    case "aqara":
+      return {
+        enabled: d.aqara_enabled !== undefined ? d.aqara_enabled : (cfg.enabled || "auto"),
+        hosts: String(d.aqara_hosts !== undefined ? d.aqara_hosts : (cfg.hosts || []).join(", ")).trim(),
+        lan_password: d.aqara_password !== undefined ? d.aqara_password : "",
+        keep_password: !(d.aqara_password && d.aqara_password.length),
+      };
+    case "matter":
+      return {
+        server_url: String(d.matter_server_url !== undefined ? d.matter_server_url : (cfg.server_url || hints.server_url || "")).trim(),
+      };
+    case "homekit":
+      return {
+        include_bridges: d.homekit_bridges !== undefined ? !!d.homekit_bridges : (cfg.include_bridges !== false),
+      };
+    case "ble":
+      return {};
+    case "lan_iot":
+      return {
+        mqtt_host: String(d.lan_mqtt_host !== undefined ? d.lan_mqtt_host : (cfg.mqtt_host || hints.mqtt_host || "")).trim(),
+        mqtt_port: Number(d.lan_mqtt_port !== undefined ? d.lan_mqtt_port : (cfg.mqtt_port || hints.mqtt_port || 1883)),
+      };
+    default:
+      return {};
+  }
+}
+
+export async function handleAction({ fn, el, ds, panel, WS }) {
+  const s = panel._s;
+  const d = (s.lazyDraft && s.lazyDraft.ecosystems) || {};
+  if (fn === "eco_tab") {
+    s.ecoTab = (ds && ds.tab) || "";
+    return panel._render();
+  }
+  if (fn === "proto_toggle" || fn === "proto_save" || fn === "proto_probe") {
+    const pid = (ds && ds.proto) || (el && el.dataset && el.dataset.proto) || "";
+    if (!pid) return;
+    panel._busy.add(`proto:${pid}`);
+    panel._render();
+    try {
+      if (fn === "proto_toggle") {
+        const nextOn = ds.next === "1";
+        const enabledVal = pid === "aqara" ? (nextOn ? "auto" : "off") : nextOn;
+        if (pid === "aqara") {
+          ((s.lazyDraft = s.lazyDraft || {}).ecosystems = s.lazyDraft.ecosystems || {}).aqara_enabled = enabledVal;
+        }
+        const res = await panel._ws(WS.ECOSYSTEM_ACTION, {
+          protocol: pid,
+          action: "toggle",
+          enabled: enabledVal,
+          config: collectProtoConfig(pid, panel),
+        });
+        if (res) s.eco = res;
+        panel._toast(panel.t.saved);
+      } else if (fn === "proto_save") {
+        const cfg = collectProtoConfig(pid, panel);
+        const payload = { protocol: pid, action: "save", config: cfg };
+        if (pid === "aqara" && cfg.enabled !== undefined) payload.enabled = cfg.enabled;
+        const res = await panel._ws(WS.ECOSYSTEM_ACTION, payload);
+        if (res) {
+          s.eco = res;
+          if (pid === "aqara" && s.lazyDraft && s.lazyDraft.ecosystems) {
+            delete s.lazyDraft.ecosystems.aqara_password;
+          }
+        }
+        panel._toast(panel.t.saved);
+      } else if (fn === "proto_probe") {
+        const cfg = collectProtoConfig(pid, panel);
+        const res = await panel._ws(WS.ECOSYSTEM_ACTION, { protocol: pid, action: "probe", config: cfg });
+        (s.protoProbe = s.protoProbe || {})[pid] = res;
+      }
+    } finally {
+      panel._busy.delete(`proto:${pid}`);
+    }
+    return panel._render();
+  }
+
   const eco = s.eco || {};
   const saved = (eco.haier_lan && eco.haier_lan[0]) || {};
-  const d = (s.lazyDraft && s.lazyDraft.ecosystems) || {};
   const host = (d.h_host !== undefined ? d.h_host : (saved.host || "")).trim();
   const payload = {
     host,

@@ -24,7 +24,7 @@ WS_COMMANDS = {
     "unihome/filters_get", "unihome/filters_preview", "unihome/filters_set", "unihome/spec_refresh", "unihome/display_set",
     "unihome/gateway_control", "unihome/central_ssh_probe", "unihome/central_ssh_save", "unihome/central_ssh_clear",
     "unihome/central_host_save", "unihome/central_host_clear",
-    "unihome/ecosystems", "unihome/esphome_action",
+    "unihome/ecosystems", "unihome/ecosystem_action", "unihome/esphome_action",
     "unihome/sgcc_status", "unihome/sgcc_save", "unihome/sgcc_sync",
     "unihome/haier_probe", "unihome/haier_save",
     "unihome/customizes_get", "unihome/customizes_search", "unihome/customizes_set",

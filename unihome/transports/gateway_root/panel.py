@@ -87,7 +87,7 @@ async def detect(
         try:
             info = await fetcher(host) or {}
         except Exception as exc:  # detection must never raise into the panel
-            _LOG.info("detect: info_fetcher failed for %s: %s", host, exc)
+            _LOG.debug("detect: info_fetcher failed for %s: %s", host, exc)
             info = {}
     resolved_model = model or info.get("model") or ""
     resolved_did = did or info.get("did") or f"gwroot:{host}"

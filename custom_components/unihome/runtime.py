@@ -24,6 +24,7 @@ from .supervisor import ISSUE_LOGIN, Supervisor
 
 HISTORY = 60                 # latency samples kept per path (panel sparkline)
 SAMPLE_S = 10.0              # how often a latency sample is taken while the panel is open
+LOCAL_KINDS = frozenset({"xiaomihub", "gateway_root", "central_mips", "miio_lan", "ble"})
 
 _LOG = logging.getLogger(__name__)
 
@@ -312,19 +313,35 @@ class UniHomeRuntime:
     async def async_poll_once(self) -> int:
         push: set[str] = set()
         per_device: dict[str, Any] = {}     # kind -> transport with per-device push (miio LAN sub)
+        local_transports: list[Any] = []
         for t in self.stack.transports:
+            kind = sa.kind_str(t.kind)
+            if kind in LOCAL_KINDS:
+                local_transports.append(t)
             if not getattr(t, "supports_push", False):
                 continue
             if callable(getattr(t, "has_push", None)):
-                per_device[sa.kind_str(t.kind)] = t
+                per_device[kind] = t
             else:
-                push.add(sa.kind_str(t.kind))
+                push.add(kind)
         fresh = getattr(getattr(self.stack, "router", None), "push_sources", None)
         poll_backoff = getattr(self, "_poll_backoff", None)
         if poll_backoff is None:
             poll_backoff = self._poll_backoff = {}
         poll_interval = int(getattr(self, "_poll_interval", 0) or 0)
+        poll_fresh_s = max(float(poll_interval or 0), 30.0)
+        last_seen_map = getattr(self, "last_seen", None)
+        if not isinstance(last_seen_map, Mapping):
+            last_seen_map = {}
+        poll_only_if_no_local = False
+        opt_fn = getattr(self, "option", None)
+        if callable(opt_fn):
+            try:
+                poll_only_if_no_local = bool(opt_fn("poll_only_if_no_local", False))
+            except AttributeError:
+                poll_only_if_no_local = False
         now = time.monotonic()
+        now_wall = time.time()
         eligible: list[str] = []
         for did in list(self.hub.devices):
             srcs = {sa.kind_str(s) for s in self.hub.sources(did)}
@@ -334,6 +351,12 @@ class UniHomeRuntime:
                 continue      # LAN push live for this device; polling resumes if it lapses
             if callable(fresh) and self._pushed_recently(fresh, did):
                 continue      # e.g. BLE or a second hub pushed it within push_fresh_s
+            if poll_only_if_no_local and self._has_local_reach(local_transports, did):
+                continue
+            if poll_interval > 0:
+                last_ts = float(last_seen_map.get(did, 0.0) or 0.0)
+                if last_ts > 0.0 and (now_wall - last_ts) < poll_fresh_s * 0.85:
+                    continue
             backoff = poll_backoff.get(did)
             if backoff is not None and now < backoff[1]:
                 continue
@@ -360,6 +383,18 @@ class UniHomeRuntime:
 
         results = await asyncio.gather(*(_poll_one(did) for did in eligible))
         return sum(results)
+
+    @staticmethod
+    def _has_local_reach(local_transports: list[Any], did: str) -> bool:
+        for t in local_transports:
+            can_reach = getattr(t, "can_reach", None)
+            if callable(can_reach):
+                try:
+                    if can_reach(did):
+                        return True
+                except Exception:
+                    continue
+        return False
 
     @staticmethod
     def _pushed_recently(fresh: Any, did: str) -> bool:

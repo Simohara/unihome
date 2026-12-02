@@ -125,6 +125,10 @@ SCHEMA: list[dict[str, Any]] = [
       for k, (lab, sec) in _TRANSPORT_LABELS.items() if sec != "hubs"),
     _field("poll_interval", "int", 60, "paths", _l("轮询间隔(秒)", "Poll interval (s)"),
            _l("只轮询没有推送的设备;0 = 关闭", "Only devices without push; 0 = off"), min=0, max=3600),
+    _field("poll_only_if_no_local", "bool", False, "paths",
+           _l("仅在无本地连接时轮询", "Poll only when no local path"),
+           _l("有本地通道可达的设备不再定时轮询,仅轮询纯云端无推送设备",
+              "Skip scheduled polling for locally reachable devices; poll cloud-only non-push devices")),
     _field("cloud_region", "select", "cn", "cloud", _l("云端区域", "Cloud region"),
            options=list(CLOUD_REGIONS)),
     _field("ble_local_radio", "bool", False, "ble", _l("使用本机蓝牙", "Use this host's Bluetooth"),
@@ -156,7 +160,14 @@ def flat_options(stored: dict[str, Any] | None) -> dict[str, Any]:
         out[key] = _TRI_NAME.get((o["transports"].get(kind) or {}).get("enabled"), "auto")
     out["xiaomihub_host"] = str(o["xiaomihub"].get("host") or "")
     out["xiaomihub_port"] = int(o["xiaomihub"].get("mqtt_port") or 0)
-    for k in ("poll_interval", "cloud_region", "ble_local_radio", "hide_non_standard", "log_level"):
+    for k in (
+        "poll_interval",
+        "poll_only_if_no_local",
+        "cloud_region",
+        "ble_local_radio",
+        "hide_non_standard",
+        "log_level",
+    ):
         out[k] = o[k]
     aq = o.get("aqara") if isinstance(o.get("aqara"), dict) else {}
     out["aqara_enabled"] = _TRI_NAME.get(aq.get("enabled"), "auto")
@@ -306,7 +317,7 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
             if v not in CLOUD_REGIONS:
                 raise SettingsError("invalid region")
             out[k] = v
-        elif k in ("ble_local_radio", "hide_non_standard"):
+        elif k in ("poll_only_if_no_local", "ble_local_radio", "hide_non_standard"):
             out[k] = _bool(v, k)
         elif k == "log_level":
             if v not in LOG_LEVELS:

@@ -61,17 +61,20 @@ function escHtml(v) {
 
 const asCsv = (v) => (Array.isArray(v) ? v.join(", ") : v ? String(v) : "");
 
-function renderRow(m, s, esc) {
-  const title = m.name ? `${esc(m.name)}${m.count ? ` <span class="muted num">×${m.count}</span>` : ""}` : `<code>${esc(m.model)}</code>`;
-  const sub = [
-    m.spec_url ? `<a class="speclnk" href="${esc(m.spec_url)}" target="_blank" rel="noopener noreferrer"><code>${esc(m.model)}</code> · ${esc(s.spec)}</a>` : `<code>${esc(m.model)}</code>`,
-    m.category ? esc(m.category) : "",
-  ].filter(Boolean).join(" · ");
-  return `<div class="row">
-    <div class="name"><b>${title}</b><small>${sub}</small></div>
-    ${m.has_shipped ? `<span class="pill ok">shipped</span>` : ""}
-    ${m.has_user ? `<span class="pill pri">custom</span>` : ""}
-    <button type="button" class="btn sm" data-a="lazy" data-mod="customizes" data-fn="pick" data-model="${esc(m.model)}">${esc(s.edit)}</button>
+function renderRow(m, s, esc, selModel) {
+  const title = m.name ? `${esc(m.name)}${m.count ? ` <span class="muted num">×${esc(m.count)}</span>` : ""}` : `<code>${esc(m.model)}</code>`;
+  const spec = m.spec_url
+    ? `<a class="speclnk" href="${esc(m.spec_url)}" target="_blank" rel="noopener noreferrer"><code>${esc(m.model)}</code> · ${esc(s.spec)}</a>`
+    : `<code>${esc(m.model)}</code>`;
+  const cat = m.category ? ` <span class="cat-tag">${esc(m.category)}</span>` : "";
+  const isSel = !!selModel && m.model === selModel;
+  return `<div class="row${isSel ? " sel" : ""}">
+    <div class="name"><b>${title}</b><small>${spec}${cat}</small></div>
+    <div class="acts">
+      ${m.has_shipped ? `<span class="pill ok">shipped</span>` : ""}
+      ${m.has_user ? `<span class="pill pri">custom</span>` : ""}
+      <button type="button" class="btn sm${isSel ? " pri" : ""}" data-a="lazy" data-mod="customizes" data-fn="pick" data-model="${esc(m.model)}">${esc(s.edit)}</button>
+    </div>
   </div>`;
 }
 
@@ -99,20 +102,20 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   let listHtml;
   if (scope === "market") {
     if (!searchRes) {
-      listHtml = `<p class="muted">${esc(s.search_hint)}</p>`;
+      listHtml = `<div class="empty" style="padding:28px 16px">${icon("magnify", 34)}<p>${esc(s.search_hint)}</p></div>`;
     } else if (marketItems.length) {
-      listHtml = `<div class="muted num" style="margin-bottom:8px;font-size:12px">${esc(s.matches)}: ${marketItems.length} / ${searchRes.total ?? marketItems.length}</div>`
-        + marketItems.map((m) => renderRow(m, s, esc)).join("");
+      listHtml = `<div class="meta-line num" style="margin:0 0 8px">${esc(s.matches)}: ${marketItems.length} / ${searchRes.total ?? marketItems.length}</div>`
+        + marketItems.map((m) => renderRow(m, s, esc, selModel)).join("");
     } else {
-      listHtml = `<p class="muted">${esc(s.no_models)}</p>`;
+      listHtml = `<div class="empty" style="padding:28px 16px"><p>${esc(s.no_models)}</p></div>`;
     }
   } else {
-    listHtml = loaded.length ? loaded.map((m) => renderRow(m, s, esc)).join("") : `<p class="muted">${esc(s.no_models)}</p>`;
+    listHtml = loaded.length ? loaded.map((m) => renderRow(m, s, esc, selModel)).join("") : `<div class="empty" style="padding:28px 16px"><p>${esc(s.no_models)}</p></div>`;
   }
 
   return `
 <article class="card" style="margin-bottom:16px">
-  <h2>${icon("tune", 20)}${esc(s.title)}<span class="sp"></span>
+  <h2>${icon("tune", 20)}<span>${esc(s.title)}</span><span class="sp"></span>
     ${mk.model_count ? `<span class="pill pri num">${esc(s.market)}: ${mk.model_count}</span>` : ""}
     <span class="pill num">${esc(s.shipped)}: ${sh.model_count || 0}</span>
     <span class="pill num">${esc(s.user_rules)}: ${Object.keys(user).length}</span>
@@ -126,22 +129,25 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
     <label class="field span2"><span>${esc(s.extra_json)}</span><input data-bind="lazy.customizes.extra" value="${esc(extraVal)}" placeholder='{"chunk_properties": 1}' autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
   </div>
   <div class="card-foot">
-    <button type="button" class="btn sm pri" data-a="lazy" data-mod="customizes" data-fn="save" ${isBusy || !selModel ? "disabled" : ""}>${esc(s.save)}</button>
+    <button type="button" class="btn sm pri" data-a="lazy" data-mod="customizes" data-fn="save" ${isBusy || !selModel ? "disabled" : ""}>${isBusy ? icon("refresh", 14, "spin") : icon("check", 15)}${esc(s.save)}</button>
     <button type="button" class="btn sm danger-ghost" data-a="lazy" data-mod="customizes" data-fn="remove" ${isBusy || !selModel || !(selModel in user) ? "disabled" : ""}>${esc(s.reset)}</button>
   </div>
 </article>
 <article class="card">
   <div class="toolbar">
-    <button type="button" class="btn sm ${scope === "home" ? "pri" : ""}" data-a="lazy" data-mod="customizes" data-fn="scope" data-scope="home">${esc(s.tab_home)} (${(data.loaded_models || []).length})</button>
-    <button type="button" class="btn sm ${scope === "market" ? "pri" : ""}" data-a="lazy" data-mod="customizes" data-fn="scope" data-scope="market">${esc(s.tab_market)}${mk.model_count ? ` (${mk.model_count})` : ""}</button>
-    <div class="search" style="flex:1;min-width:200px">${icon("magnify")}<input type="search" data-bind="lazy.customizes.q" value="${esc(d.q || "")}" placeholder="${esc(scope === "market" ? s.search_market : s.search)}"></div>
-    ${scope === "market" ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="customizes" data-fn="search" ${isSearching ? "disabled" : ""}>${esc(s.search_btn)}</button>` : ""}
+    <div class="seg" role="tablist">
+      <button type="button" role="tab" aria-selected="${scope === "home"}" class="${scope === "home" ? "on" : ""}" data-a="lazy" data-mod="customizes" data-fn="scope" data-scope="home">${esc(s.tab_home)}<span class="cnt">${(data.loaded_models || []).length}</span></button>
+      <button type="button" role="tab" aria-selected="${scope === "market"}" class="${scope === "market" ? "on" : ""}" data-a="lazy" data-mod="customizes" data-fn="scope" data-scope="market">${esc(s.tab_market)}${mk.model_count ? `<span class="cnt">${mk.model_count}</span>` : ""}</button>
+    </div>
+    <div class="search" style="flex:1;min-width:200px">${icon("magnify")}<input type="search" data-bind="lazy.customizes.q"${scope === "market" ? ' data-enter="lazy" data-mod="customizes" data-fn="search" enterkeyhint="search"' : ""} value="${esc(d.q || "")}" placeholder="${esc(scope === "market" ? s.search_market : s.search)}"></div>
+    ${scope === "market" ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="customizes" data-fn="search" ${isSearching ? "disabled" : ""}>${isSearching ? icon("refresh", 14, "spin") : icon("magnify", 15)}${esc(s.search_btn)}</button>` : ""}
   </div>
   ${listHtml}
 </article>`;
 }
 
 async function runSearch(panel, WS, d) {
+  if (panel._busy.has("customizes_search")) return;
   panel._busy.add("customizes_search");
   panel._render();
   try {

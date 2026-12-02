@@ -28,7 +28,8 @@ class RouterConfig:
     priority: dict[TransportKind, int] = field(default_factory=lambda: dict(DEFAULT_PRIORITY))
     # per-instance override by router name ("gateway_root#2"); wins over ``priority``
     transport_priority: dict[str, int] = field(default_factory=dict)
-    faster_ratio: float = 2.0           # lower-priority path wins only if > ratio x faster
+    # lower-priority path wins only if > ratio x faster (never promotes cloud over healthy local)
+    faster_ratio: float = 2.0
     min_samples: int = 3                # samples before a path's own latency is trusted
 
     # demotion: a path whose recent attempts for (device, op) fail this often goes after
@@ -37,8 +38,9 @@ class RouterConfig:
     demote_min_attempts: int = 5
     failure_memory: float = 60.0
 
-    # push: reads go first to paths that pushed state for the device within push_fresh_s,
-    # since their cache is current and a read there costs no device traffic
+    # push: reads go first to healthy local paths that pushed state for the device within
+    # push_fresh_s, since their cache is current and a read there costs no device traffic
+    # (cloud push never overtakes a healthy local path)
     prefer_push_reads: bool = True
     push_fresh_s: float = 600.0
     event_dup_window: float = 2.0       # same event from two paths within this = one event

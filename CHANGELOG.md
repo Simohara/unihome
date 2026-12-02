@@ -5,6 +5,35 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.5] - 2026-12-02
+
+### Added
+
+* Zero-overhead Multi-Ecosystem Protocol Hub in the Ecosystems panel covering Thread/OTBR, Zigbee
+  (`ZHA` / `Zigbee2MQTT` / `deCONZ`), Aqara (`aqara_gateway` + native LAN/rooted hubs), Matter,
+  HomeKit, BLE (`BTHome` / `SwitchBot` / `Govee` / `Inkbird`), and Local LAN IoT (`MQTT` / `Hue` /
+  `Shelly` / `WLED` / `Tuya` / `KNX` / `Modbus`), with `unihome/ecosystem_action` on-demand probes,
+  stack-free live config updates (`LIVE_KEYS["ecosystems"]`), and zero idle sockets or polling loops.
+* Smart polling suppression (`poll_only_if_no_local` option and fresh `last_seen` suppression in
+  `runtime.py`) plus stale device removal (`async_remove_config_entry_device`).
+
+### Fixed
+
+* Local Mesh control failover across `LinkedXiaomiHubTransport` and `CentralMipsTransport`: reject
+  or fail over on read-only (`-4003` / `-4004`) and hub-timeout (`-10006`) write responses instead of
+  blackholing commands, ensuring automatic local fallback to the primary Xiaomi central hub or LAN.
+* Enforced local-first latency routing invariants in `TransportRouter` and added long-offline
+  exponential backoff caps and log rate-limiting in `CentralMipsTransport` and `GatewayRootTransport`.
+* Ensured Home Assistant stub `conftest.py` availability in `tests/platforms/` regardless of pytest
+  test collection ordering.
+
+### Changed
+
+* Redesigned the UniHome Devices grid into unified Apple Home / HomeKit equal-height tiles with
+  circular category-tinted iconography (`illuminance`, `moisture`, `presence`, ceiling/strip/floor
+  lighting, router, pump, cooker), right-aligned primary controls, smart room sorting, and 13-language
+  wireless switch/button translations.
+
 ## [0.1.4] - 2026-12-02
 
 ### Added

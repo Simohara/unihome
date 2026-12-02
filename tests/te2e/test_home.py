@@ -297,7 +297,8 @@ async def test_hedged_read_answers_when_the_first_path_stalls(hass, home):
     entry = await home.boot()
     rt = entry.runtime_data
     key = [PropKey("1001", 2, 1)]
-    for _ in range(25):                               # learn the hub's p95 (~2 ms)
+    for i in range(25):                              # learn the hub's p95 (~2 ms) + heavy tail
+        home.paths["xiaomihub"].delay = 0.025 if i >= 23 else 0.002
         await rt.hub.get_props(key)
     home.paths["xiaomihub"].delay = 0.250             # stalls, but still answers
     ms = await timed(rt.hub.get_props(key))

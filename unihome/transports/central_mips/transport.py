@@ -137,6 +137,7 @@ class CentralMipsTransport(Transport):
         self._ever_connected: bool = False
         self._initial_setup: bool = False
         self._local_bus: bool = False
+        self._consec_fails: int = 0
         self.idle_hub: bool = False
         self.endpoint: tuple[str, int] | None = None
 
@@ -159,6 +160,19 @@ class CentralMipsTransport(Transport):
         # True only after session setup (subscriptions + device list) finished.
         return self.state == "connected" and self._mqtt is not None and self._mqtt.connected
 
+    def _on_connect_success(self) -> None:
+        if self._consec_fails >= 3:
+            _LOG.info("central_mips recovered after %d consecutive failures", self._consec_fails)
+        self._consec_fails = 0
+
+    def _on_connect_failure(self, context: str, exc: Exception) -> None:
+        self._consec_fails += 1
+        n = self._consec_fails
+        if n <= 3 or n % 10 == 0:
+            _LOG.warning("central_mips %s (%d): %s", context, n, exc)
+        else:
+            _LOG.debug("central_mips %s (%d): %s", context, n, exc)
+
     async def start(self) -> None:
         """Make one connection attempt, then keep the link up in the background."""
         self._stopping = False
@@ -167,8 +181,9 @@ class CentralMipsTransport(Transport):
             return
         try:
             await self._connect_once()
+            self._on_connect_success()
         except TransportError as exc:
-            _LOG.warning("central_mips first connect failed: %s", exc)
+            self._on_connect_failure("first connect failed", exc)
         self._supervisor = asyncio.create_task(self._supervise(), name="central-mips-supervisor")
 
     async def stop(self) -> None:
@@ -193,8 +208,9 @@ class CentralMipsTransport(Transport):
                     self.state = "idle"
                     try:
                         await self._connect_once()
+                        self._on_connect_success()
                     except TransportError as exc:
-                        _LOG.info("central_mips reconnect with renewed cert failed: %s", exc)
+                        self._on_connect_failure("reconnect with renewed cert failed", exc)
                     continue
                 backoff.reset()
                 continue
@@ -221,12 +237,17 @@ class CentralMipsTransport(Transport):
                     else:
                         await asyncio.sleep(wait)
                 else:
-                    await asyncio.sleep(backoff.current())
+                    wait = backoff.current()
+                    if self._rmax >= 10.0 and self._consec_fails >= 5:
+                        cap = min(300.0, self._rmax * 5)
+                        wait = min(cap, max(wait, self._rmax * (2 ** min(3, self._consec_fails - 5))))
+                    await asyncio.sleep(wait)
             try:
                 await self._connect_once()
                 backoff.reset()
+                self._on_connect_success()
             except TransportError as exc:
-                _LOG.info("central_mips reconnect failed: %s", exc)
+                self._on_connect_failure("reconnect failed", exc)
                 backoff.failed()
 
     async def _wait_lost_or_cert(self) -> bool:
@@ -708,8 +729,10 @@ class CentralMipsTransport(Transport):
             return PropValue(key=k, value=v.value, code=_set_code(res, k.did), source=self.kind)
 
         out = list(await asyncio.gather(*(one(v) for v in values)))
-        if all(o.code == CODE_TIMEOUT for o in out):
-            raise TransportError("set_props failed: no reply from the hub")
+        if out and all(o.code == -4004 for o in out):
+            raise NotSupported("central_mips: device not bound to hub")
+        if out and all(o.code in (CODE_TIMEOUT, P.CODE_HUB_TIMEOUT) for o in out):
+            raise TransportError("set_props failed: hub could not reach device")
         return out
 
     async def call_action(self, call: ActionCall) -> dict:

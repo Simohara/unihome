@@ -321,3 +321,23 @@ async def test_esphome_disabled_skips_sync_versions_and_closes_manager(tmp_path:
     )
     assert errors == [(2, "esphome_disabled", "ESPHome integration is disabled")]
     await mgr.async_close()
+
+
+def test_sync_esphome_specs_skips_ignored_disabled_and_hostless_entries() -> None:
+    from custom_components.unihome.ecosystems import sync_esphome_specs
+
+    entries = [
+        SimpleNamespace(entry_id="ign1", domain="esphome", source="ignore", disabled_by=None, title="3D打印机插线板 (3d-printer-strip)", data={}),
+        SimpleNamespace(entry_id="dis1", domain="esphome", source="user", disabled_by="user", title="Disabled Strip", data={"host": "10.0.0.99"}),
+        SimpleNamespace(entry_id="nohost", domain="esphome", source="zeroconf", disabled_by=None, title="No Host", data={}),
+        SimpleNamespace(entry_id="real1", domain="esphome", source="user", disabled_by=None, title="Real Strip", data={"host": "10.0.0.52", "device_name": "real-strip"}),
+    ]
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(
+            async_entries=lambda dom=None: entries if dom == "esphome" else [],
+        )
+    )
+    mgr = EspHomeManager(client_factory=lambda s: _FakeClient([], []))
+    specs = sync_esphome_specs(hass, mgr, yaml_specs=[], options={})
+    assert [s.node_id for s in specs] == ["real-strip"]
+    assert specs[0].host == "10.0.0.52"

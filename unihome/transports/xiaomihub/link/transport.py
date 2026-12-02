@@ -579,6 +579,11 @@ class LinkedXiaomiHubTransport(Transport):
                 code = codes[j] if isinstance(codes, list) and j < len(codes) and isinstance(codes[j], int) \
                     else P.ERR_TIMEOUT
                 out[i] = PropValue(vals[i].key, vals[i].value, code, source=self.kind)
+            sent_codes = [out[i].code for i in idx if out[i] is not None]
+            if sent_codes and all(c in (-4003, -4004) for c in sent_codes):
+                raise NotSupported("xiaomihub: device not writable")
+            if sent_codes and all(c < 0 for c in sent_codes):
+                raise TransportError(f"xiaomihub: write failed ({sent_codes[0]})")
         return [o for o in out if o is not None]
 
     async def call_action(self, call: ActionCall) -> dict:
@@ -595,6 +600,8 @@ class LinkedXiaomiHubTransport(Transport):
             res = await client.request(C.ACTION, [self._wire_did(real), call.siid, call.aiid, list(call.params)[:16]],
                                        self.link_cfg.request_timeout_s)
         except LinkRemoteError as exc:
+            if "read-only" in str(exc).lower():
+                raise NotSupported(str(exc)) from exc
             raise TransportError(str(exc)) from exc
         except C.CodecError as exc:
             raise TransportError(f"invalid action: {exc}") from exc
@@ -607,5 +614,9 @@ class LinkedXiaomiHubTransport(Transport):
         if not isinstance(res, dict):
             raise TransportError("bad action result")
         code = res.get("code")
+        if code in (-4003, -4004):
+            raise NotSupported(f"xiaomihub: action not writable ({code})")
+        if isinstance(code, int) and code < 0:
+            raise TransportError(f"xiaomihub: action failed ({code})")
         return {"code": code if isinstance(code, int) else -1, "out": res.get("out") if isinstance(
             res.get("out"), list) else []}

@@ -148,8 +148,13 @@ class MqttBridge:
 
     async def _reconnect(self, restore: list[str]) -> None:
         backoff = Backoff(self.config.reconnect_min, self.config.reconnect_max, jitter="spread")
+        fails = 0
         while not self._stopping:
-            await asyncio.sleep(backoff.current())
+            wait = backoff.current()
+            if self.config.reconnect_max >= 10.0 and fails >= 5:
+                cap = min(300.0, self.config.reconnect_max * 5)
+                wait = min(cap, max(wait, self.config.reconnect_max * (2 ** min(3, fails - 5))))
+            await asyncio.sleep(wait)
             if self._stopping:
                 return
             try:
@@ -159,7 +164,11 @@ class MqttBridge:
             try:
                 await self._open()
             except Exception as exc:
-                _LOG.info("gateway_root reconnect failed: %s", type(exc).__name__)
+                fails += 1
+                if fails <= 3 or fails % 10 == 0:
+                    _LOG.info("gateway_root reconnect failed (%d): %s", fails, type(exc).__name__)
+                else:
+                    _LOG.debug("gateway_root reconnect failed (%d): %s", fails, type(exc).__name__)
                 backoff.failed()
                 continue
             self.reconnects += 1
@@ -168,7 +177,11 @@ class MqttBridge:
                 if dev is not None and dev.online is not True:
                     dev.online = True
                     self.bus.publish(AVAILABILITY, (did, True, TransportKind.GATEWAY_ROOT))
-            _LOG.info("gateway_root broker reconnected")
+            if fails >= 3:
+                _LOG.info("gateway_root broker reconnected after %d failed attempts", fails)
+            else:
+                _LOG.info("gateway_root broker reconnected")
+            fails = 0
             return
 
     async def publish(self, topic: str, payload: bytes) -> None:

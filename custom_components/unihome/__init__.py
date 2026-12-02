@@ -186,3 +186,33 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         async_unregister_panel(hass)
     return ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device_entry: Any
+) -> bool:
+    """Allow removing stale UniHome devices that are no longer active."""
+    rt: UniHomeRuntime | None = getattr(entry, "runtime_data", None)
+    if rt is None:
+        return True
+    active_esphome: set[str] = set()
+    for nid in rt.esphome.node_ids():
+        active_esphome.add(str(nid).strip().upper())
+        snap = rt.esphome.snapshot_node(nid) or {}
+        mac = str(snap.get("mac") or "").strip().upper()
+        if mac:
+            active_esphome.add(mac)
+    active_dids = set(getattr(rt.stack, "devices", {}) or ())
+    for item in getattr(device_entry, "identifiers", ()) or ():
+        if not isinstance(item, (tuple, list)) or len(item) < 2:
+            continue
+        ns, ident = item[0], item[1]
+        if ns != DOMAIN:
+            continue
+        s = str(ident)
+        if s.startswith("esphome:"):
+            if s.split(":", 1)[1].strip().upper() in active_esphome:
+                return False
+        elif s in active_dids:
+            return False
+    return True
