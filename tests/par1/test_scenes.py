@@ -109,7 +109,7 @@ async def test_ha_scene_entities_setup_activate_and_refresh(hass, harness):
     }
     harness.add(TransportKind.XIAOMIHUB, [])
     harness.probe_open.add(("127.0.0.1", 1883))
-    entry = await harness.setup()
+    entry = await harness.setup(mode="cloud")
     rt = entry.runtime_data
     acc = harness.account
     assert acc.summary()["scenes"] == 2

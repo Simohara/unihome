@@ -36,7 +36,7 @@ async def test_nothing_found_still_loads(hass, harness):
     rows = {r["kind"]: r for r in rt.status()["transports"]}
     assert rows["xiaomihub"]["enabled"] is False
     assert "nothing listening" in rows["xiaomihub"]["reason"]
-    assert rows["cloud_http"]["reason"] == "not logged in to the cloud"
+    assert rows["cloud_http"]["reason"] == "switched off"
     assert rows["central_mips"]["reason"] == "no central hub announced on the network"
 
 

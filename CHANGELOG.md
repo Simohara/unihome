@@ -5,6 +5,27 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.7] - 2026-12-03
+
+### Fixed & Hardened
+
+* **Idempotent Migration, Third-Party Conflict Protection & Non-Blocking I/O (`migration.py`, `migrate_cmd.py`, `migration-view.js`)**:
+  - Identity-first lookup by `(platform, unique_id)` and registry ID across online HA and offline CLI; re-applying the same plan is a safe idempotent no-op instead of disabling UniHome entities, stale source selections return `stale_plan`, and restoring or applying over third-party entities returns structured conflicts without touching third-party state.
+  - Full split-YAML (`!include*`, `packages/`, `automations/`, `scripts/`, `scenes/`) and Lovelace scanner detecting text `entity_id`, 32-hex entity `id`, and source `device_id` references with option-aware `preserved` / `needs_manual_update` / `unscanned` classification.
+  - Offloaded YAML scanning and backup `fsync` I/O onto HA executor threads while keeping registry snapshots on the event loop; UI clears stale plans on source switch and auto-refreshes after apply/restore.
+* **Non-Idempotent Action Safety, Value-Matched Write Confirmations & Multi-Hub Isolation (`router.py`, `xiaomihub/transport.py`, `central_mips`, `mqtt_bridge.py`, `miio_lan`, `bus.py`, `hub.py`)**:
+  - Post-send action ACK timeouts and ambiguous codes (`-10006`, `-4020`, `-704220043`, `-704030013`, `-704040002`, `-705201013`) raise `AmbiguousTransportError` and stop redundant backup retries, while unsupported/pre-send errors still fail over.
+  - `XiaomiHubTransport` matches MQTT confirmation reports per waiter by expected value (with strict bool-vs-int rules and spec step rounding) and returns `WRITE_ACCEPTED` (`1`) when confirmation timeout is disabled; `Hub.set_props` respects fresher concurrent push updates.
+  - `AvailEvent` and `DevicesEvent` carry per-instance `.origin` so one offline `central_mips` or `gateway_root` hub isolates only its own circuit breaker while sibling hubs continue routing cleanly.
+* **Per-Hub Certificate Pinning, Service RBAC & Local-Mode Cloud Quarantine (`stack.py`, `account_providers.py`, `services.py`, `cloud.py`, `__init__.py`, `runtime.py`)**:
+  - Multi-hub `central_mips` setups create per-hub `PinningCertProvider` instances, persist `"central_pins"` cleanly in HA entry options (`LIVE_KEYS`), detect leaf SHA-256 changes (`CertPinMismatchError`), and support explicit `retrust` via `unihome/central_host_clear`.
+  - Entity-scoped HA authorization checks (`read` / `control`) enforced before device routing in `services.py` (`set_property`, `get_property`, `call_action`, `intelligent_speaker`), preserving system/automation contexts.
+  - Quarantined cloud HTTP/MQTT sessions when upgrading legacy `MODE_LOCAL` entries while preserving local tokens, BLE bindkeys, and central certificates.
+  - Fixed active device removal check (`rt.hub.devices`), customizes rule deletion live rebuild, and platform unload rollback guard.
+* **HA 2024.7 Compatibility, Daemon Reliability, ZIP Licensing & Entity-Indexed Cameras (`alarm_control_panel.py`, `daemon/`, `cli/main.py`, `build_release_zip.py`, `ecosystems.py`, `ecosystems-view.js`)**:
+  - Added HA `< 2024.11` `AlarmControlPanelState` fallback; daemon MQTT reconnect now refreshes all known devices, requeues failed publish batches, and honors `code == 1` (`WRITE_ACCEPTED`) consistently across MQTT bridge, HTTP API, and CLI.
+  - Bundled `LICENSE` and `third_party/{miot,xg3}/{LICENSE*,NOTICE*}` inside `unihome.zip`; upgraded camera discovery to index enabled `camera.*` lenses and gateway subdevices with click-to-stream native HA player (`hass-more-info`) and HomeKit/G2H/go2rtc setup notes.
+
 ## [0.1.6] - 2026-12-03
 
 ### Added

@@ -732,11 +732,12 @@ def ws_central_host_save(hass: HomeAssistant, connection: Any, msg: dict) -> Non
 @websocket_api.websocket_command({
     vol.Required("type"): "unihome/central_host_clear",
     vol.Optional("host"): str,
+    vol.Optional("retrust", default=False): bool,
 })
 @websocket_api.require_admin
 @callback
 def ws_central_host_clear(hass: HomeAssistant, connection: Any, msg: dict) -> None:
-    """Remove saved central hub host entries (all or one)."""
+    """Remove saved central hub host entries and optionally clear stored TLS pins for re-trust."""
     rt = _need_rt(hass, connection, msg)
     if rt is None:
         return
@@ -745,8 +746,27 @@ def ws_central_host_clear(hass: HomeAssistant, connection: Any, msg: dict) -> No
         hosts = [dict(h) for h in (rt.option("central_hosts") or []) if isinstance(h, dict) and h.get("host") != target]
     else:
         hosts = []
-    hass.config_entries.async_update_entry(rt.entry, options={**rt.entry.options, "central_hosts": hosts})
-    connection.send_result(msg["id"], {"ok": True, "central_hosts": hosts})
+    next_opts: dict[str, Any] = {**rt.entry.options, "central_hosts": hosts}
+    retrust_cleared = False
+    if msg.get("retrust"):
+        pins = dict(rt.option("central_pins") or {})
+        if target:
+            for k in list(pins):
+                if k == target or k.startswith(f"{target}:") or target in str(k):
+                    pins.pop(k, None)
+                    retrust_cleared = True
+        else:
+            retrust_cleared = bool(pins)
+            pins = {}
+        next_opts["central_pins"] = pins
+        if isinstance(getattr(rt, "applied_options", None), dict):
+            rt.applied_options["central_pins"] = dict(pins)
+        for _name, t in getattr(rt, "_router_transports", lambda: ())():
+            cp = getattr(t, "cert_provider", None) or getattr(t, "_cert_provider", None)
+            if cp is not None and callable(getattr(cp, "retrust", None)):
+                cp.retrust(target or None)
+    hass.config_entries.async_update_entry(rt.entry, options=next_opts)
+    connection.send_result(msg["id"], {"ok": True, "central_hosts": hosts, "retrust_cleared": retrust_cleared})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "unihome/ecosystems"})
@@ -1326,7 +1346,7 @@ async def ws_migration_apply(hass: HomeAssistant, connection: Any, msg: dict) ->
     """Preview (dry_run) or apply lossless UniHome migration takeover."""
     if _need_rt(hass, connection, msg) is None:
         return
-    from .migration import MigrationError, async_apply_migration, async_scan_migration
+    from .migration import MigrationError, MigrationStalePlanError, async_apply_migration, async_scan_migration
 
     try:
         plan = msg.get("plan")
@@ -1342,7 +1362,11 @@ async def ws_migration_apply(hass: HomeAssistant, connection: Any, msg: dict) ->
             copy_metadata=bool(msg.get("copy_metadata", True)),
             dry_run=bool(msg.get("dry_run", False)),
             tag=msg.get("tag"),
+            sources=msg.get("sources"),
         )
+    except MigrationStalePlanError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
     except MigrationError as err:
         connection.send_error(msg["id"], "migration_failed", str(err))
         return

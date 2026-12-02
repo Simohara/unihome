@@ -239,19 +239,19 @@ async def _authorize_device_call(
         return
     user = await hass.auth.async_get_user(user_id)
     if user is None:
-        raise Unauthorized()
+        raise Unauthorized(context=call.context, user_id=user_id)
     if user.is_admin:
         return
     perms = getattr(user, "permissions", None)
     check_entity = getattr(perms, "check_entity", None)
+    perm = "read" if mode == "read" else "control"
     if not callable(check_entity):
-        raise Unauthorized()
+        raise Unauthorized(context=call.context, user_id=user_id, permission=perm)
     eids = _matching_entity_ids(hass, rt, did, siid=siid, piid=piid, aiid=aiid)
     if not eids:
-        raise Unauthorized("admin required for raw device call")
-    perm = "read" if mode == "read" else "control"
+        raise Unauthorized(context=call.context, user_id=user_id, permission=perm)
     if not any(bool(check_entity(eid, perm)) for eid in eids):
-        raise Unauthorized()
+        raise Unauthorized(context=call.context, user_id=user_id, entity_id=eids[0], permission=perm)
 
 
 def mask_secret(v: str) -> str:

@@ -7,4 +7,5 @@ secrets*
 .DS_Store
 docs/OPT100H.md
 docs/lanes/
+docs/review/AUDIT_*.md
 .coverage

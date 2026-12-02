@@ -172,7 +172,7 @@ const HANDLERS = {
       lan_iot: { id: "lan_iot", enabled: true, ha_detected: false, ha_entries: [], config: { enabled: true, mqtt_host: "", mqtt_port: 1883 }, hints: {}, devices: [], device_count: 0 },
     },
     appliances: [{ id: "app1", name: "Heat Pump Water Heater", brand: "Haier", manufacturer: "Haier", model: "LHPA200-1.0HU1", entity_count: 2, entities: [{ name: "Current Temp", state: "48", unit: "°C" }] }],
-    cameras: [{ id: "cam1", name: "Aqara G2H Camera", brand: "Aqara", manufacturer: "Aqara", model: "G2H", entity_count: 1, entities: [] }],
+    cameras: [{ id: "cam1", entity_id: "camera.aqara_g2h_pro", name: "Aqara G2H Pro", brand: "HomeKit", domain: "homekit_controller", manufacturer: "Aqara", model: "G2H Pro", state: "streaming", entity_count: 2, streams: [{ entity_id: "camera.aqara_g2h_pro", name: "Main Stream", state: "streaming" }], subdevices: [{ name: "Front Door Sensor", model: "lumi.sensor_magnet.aq2" }], entities: [{ name: "Stream", state: "streaming" }] }],
     counts: { esphome: 1, esphome_connected: 0, appliances: 1, cameras: 1, thread: 0, zigbee: 0, aqara: 1, matter: 0, homekit: 0, ble: 0, lan_iot: 0 },
   }),
   "unihome/ecosystem_action": (m) => {
