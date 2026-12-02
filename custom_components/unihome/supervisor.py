@@ -123,10 +123,20 @@ class ReadScheduler:
         self._pending_boot: set[str] = set()
         self.boot_read: dict[str, float] = {}      # last successful initial read
         self._handle: asyncio.TimerHandle | None = None
+        self._stopped = False
         self._next_silence = clock() + SILENCE_CHECK_S
         self.reads = 0
         self.skipped = 0
         self._sem = asyncio.Semaphore(READ_CONCURRENCY)
+
+    def forget(self, did: str) -> None:
+        """Drop per-DID read and push-gap state when a device is excluded or removed."""
+        self.last_read.pop(did, None)
+        self._last_push.pop(did, None)
+        self._gaps.pop(did, None)
+        self._pending.discard(did)
+        self._pending_boot.discard(did)
+        self.boot_read.pop(did, None)
 
     # -- input
 
@@ -158,12 +168,16 @@ class ReadScheduler:
                 boot: bool = False) -> None:
         """Queue one read per device. ``boot``: a path's first connect, which a recent
         initial read already covers."""
+        if self._stopped:
+            return
         (self._pending_boot if boot else self._pending).update(dids)
         if (self._pending or self._pending_boot) and self._handle is None:
             self._handle = self.rt.hass.loop.call_later(delay, self._fire)
 
     def _fire(self) -> None:
         self._handle = None
+        if self._stopped:
+            return
         # pick the devices here, so a batch that turns out empty (a path's boot connect right
         # after the initial reads) costs no task and no extra loop wakeups
         todo = self._take()
@@ -236,6 +250,9 @@ class ReadScheduler:
         return quiet
 
     def cancel(self) -> None:
+        self._stopped = True
+        self._pending.clear()
+        self._pending_boot.clear()
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
@@ -377,12 +394,16 @@ class Supervisor:
         self.events = EventGate(self.watch, clock)
         self.issues = IssueTracker(rt.hass, domain)
         self._handle: asyncio.TimerHandle | None = None
+        self._stopped = False
         self.cert_error: str = ""             # set by report_cert_renewal()
 
     def start(self) -> None:
+        self._stopped = False
+        self.reads._stopped = False
         self.tick()
 
     def stop(self) -> None:
+        self._stopped = True
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
@@ -390,11 +411,14 @@ class Supervisor:
 
     def tick(self) -> None:
         self._handle = None
+        if self._stopped:
+            return
         try:
             self._tick()
         except Exception:
             _LOG.exception("supervisor tick failed")
-        self._handle = self.rt.hass.loop.call_later(TICK_S, self.tick)
+        if not self._stopped:
+            self._handle = self.rt.hass.loop.call_later(TICK_S, self.tick)
 
     def _tick(self) -> None:
         rt = self.rt
@@ -420,19 +444,26 @@ class Supervisor:
             self.issues.raise_issue(ISSUE_CERT, {"error": cert})
         else:
             self.issues.clear(ISSUE_CERT)
-        self.reads.check_silence(self._push_dids(paths))
+        if self.clock() >= self.reads._next_silence:
+            self.reads.check_silence(self._push_dids(paths))
 
     def _push_dids(self, paths: list[tuple[str, Any]]) -> list[str]:
         push = {kind_str(t.kind) for _, t in paths if getattr(t, "supports_push", False)}
+        excluded = getattr(self.rt, "excluded", ())
         out = []
         for did in self.rt.hub.devices:
+            if did in excluded:
+                continue
             if {kind_str(s) for s in self.rt.hub.sources(did)} & push:
                 out.append(did)
         return out
 
     def on_path_back(self, t: Any, *, boot: bool = False) -> None:
+        excluded = getattr(self.rt, "excluded", ())
         dids = []
         for did in self.rt.hub.devices:
+            if did in excluded:
+                continue
             try:
                 if t.can_reach(did):
                     dids.append(did)

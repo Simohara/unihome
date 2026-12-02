@@ -66,6 +66,7 @@ class DeviceNotices:
         self._dirty = False
         self._first_change: float | None = None
         self._handle: asyncio.TimerHandle | None = None
+        self._stopped = False
         self.notified = 0                              # notifications shown (diagnostics)
 
     # ------------------------------------------------------------ lifecycle
@@ -106,6 +107,7 @@ class DeviceNotices:
             self._schedule()
 
     async def async_stop(self) -> None:
+        self._stopped = True
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
@@ -115,6 +117,8 @@ class DeviceNotices:
     # ------------------------------------------------------------ input
     def on_devices(self, payload: Any) -> None:
         """Bus ``DEVICES`` subscriber: ``(kind, [DeviceInfo])``, the kind's full list."""
+        if self._stopped:
+            return
         if not self.loaded:
             self._buffer.append(payload)
             return
@@ -195,6 +199,8 @@ class DeviceNotices:
         return kinds.count(kind) > 1
 
     def _schedule(self) -> None:
+        if self._stopped:
+            return
         now = self._clock()
         if self._first_change is None:
             self._first_change = now
@@ -205,6 +211,8 @@ class DeviceNotices:
 
     def _fire_flush(self) -> None:
         self._handle = None
+        if self._stopped:
+            return
         t = self.hass.async_create_task(self._flush())
         tasks = getattr(self.rt, "_tasks", None)
         if isinstance(tasks, set):

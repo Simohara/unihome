@@ -61,12 +61,11 @@ class UniHomeVacuum(UniHomeEntity, StateVacuumEntity):
 
     @property
     def fan_speed_list(self) -> list[str]:
-        return [d for _, d in self.vlist("fan_level")]
+        return self.vlist_descriptions("fan_level")
 
     @property
     def fan_speed(self) -> str | None:
-        v = self.pv("fan_level")
-        return None if v is None else self.describe("fan_level", v)
+        return self.pv_describe("fan_level")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

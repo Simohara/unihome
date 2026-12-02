@@ -180,3 +180,108 @@ async def test_shipped_customizes_reload_uses_executor_after_trim(hass, harness,
     await rt.manager._raw_descriptions("1001")
     assert "_shipped" in exec_targets
     assert customizes_store._shipped.cache_info().currsize == 1
+
+
+async def test_async_drop_device_prunes_all_per_did_state(hass, harness):
+    harness.add(TransportKind.XIAOMIHUB, [light_info(), plug_info()])
+    harness.probe_open.add(("127.0.0.1", 1883))
+    entry = await harness.setup()
+    rt = entry.runtime_data
+
+    rt._poll_backoff["1001"] = (2, 999.0)
+    rt._refresh_failed_at["1001"] = 123.0
+    rt._refreshed.add("1001")
+    rt._refreshing.add("1001")
+    rt._dirty.add("1001")
+    rt.last_seen["1001"] = 456.0
+    rt.pending_pins["1001"] = "xiaomihub"
+    rt.supervisor.reads.note_push("1001")
+    rt.supervisor.reads.mark_read("1001")
+
+    dropped = await rt.async_drop_device("1001")
+    assert dropped >= 1
+    assert "1001" not in rt._poll_backoff
+    assert "1001" not in rt._refresh_failed_at
+    assert "1001" not in rt._refreshed
+    assert "1001" not in rt._refreshing
+    assert "1001" not in rt._dirty
+    assert "1001" not in rt.last_seen
+    assert "1001" not in rt.pending_pins
+    assert "1001" not in rt._listeners
+    assert "1001" not in rt.supervisor.reads.boot_read
+    assert "1001" not in rt.supervisor.reads._last_push
+
+
+async def test_poll_once_falls_back_to_polling_when_push_transport_disconnected(hass, harness, monkeypatch):
+    harness.add(TransportKind.XIAOMIHUB, [plug_info()], push=True)
+    harness.probe_open.add(("127.0.0.1", 1883))
+    entry = await harness.setup()
+    rt = entry.runtime_data
+    t = harness.transports[TransportKind.XIAOMIHUB]
+
+    refreshed: list[str] = []
+
+    async def fake_refresh(did: str) -> None:
+        refreshed.append(did)
+
+    monkeypatch.setattr(rt.hub, "refresh", fake_refresh)
+
+    # Push transport connected -> not polled
+    assert await rt.async_poll_once() == 0
+    assert refreshed == []
+
+    # Push transport disconnected -> falls back to polling
+    t.health.connected = False
+    assert await rt.async_poll_once() == 1
+    assert refreshed == ["1002"]
+
+    # Push transport recovers -> polling suppressed again
+    refreshed.clear()
+    t.health.connected = True
+    assert await rt.async_poll_once() == 0
+    assert refreshed == []
+
+
+async def test_unsubscribe_prunes_empty_listeners_and_panel_timers(hass, harness):
+    harness.add(TransportKind.XIAOMIHUB, [light_info()])
+    harness.probe_open.add(("127.0.0.1", 1883))
+    entry = await harness.setup()
+    rt = entry.runtime_data
+
+    unsub_dev = rt.subscribe("9999", lambda *_a: None)
+    assert "9999" in rt._listeners
+    unsub_dev()
+    assert "9999" not in rt._listeners
+
+    unsub_panel = rt.panel_subscribe(lambda _msg: None)
+    assert rt._sample_handle is not None
+    unsub_panel()
+    assert rt._sample_handle is None
+    assert rt._flush_handle is None
+
+
+def test_option_avoids_full_dict_eq_when_unchanged_and_returns_copies():
+    class _CountingEq:
+        def __init__(self, val):
+            self.val = val
+            self.eq_calls = 0
+
+        def __eq__(self, other):
+            self.eq_calls += 1
+            return isinstance(other, _CountingEq) and self.val == other.val
+
+    heavy = _CountingEq("untouched")
+    opts = {"link_stats": True, "heavy": heavy, "pins": {"1001": "xiaomihub"}}
+    rt = rt_mod.UniHomeRuntime.__new__(rt_mod.UniHomeRuntime)
+    rt.entry = type("_E", (), {"options": opts})()
+
+    assert rt.option("link_stats") is True
+    baseline_eq = heavy.eq_calls
+    for _ in range(25):
+        assert rt.option("link_stats") is True
+    # Reading unrelated key 'link_stats' must not compare 'heavy' when options dict is same object.
+    assert heavy.eq_calls == baseline_eq
+
+    got_pins = rt.option("pins")
+    got_pins["1002"] = "cloud_http"
+    assert rt.option("pins") == {"1001": "xiaomihub"}

@@ -15,8 +15,7 @@ class UniHomeSwitch(UniHomeEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        v = self.pv(self._role)
-        return None if v is None else bool(v)
+        return self.pv_bool(self._role)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.async_set_roles({self._role: True})
@@ -26,7 +25,4 @@ class UniHomeSwitch(UniHomeEntity, SwitchEntity):
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "switch", UniHomeSwitch)
-    from .esphome_bridge import async_setup_esphome_entities
-
-    await async_setup_esphome_entities(hass, entry, async_add_entities, "switch")
+    await async_setup_platform_entities(hass, entry, async_add_entities, "switch", UniHomeSwitch, esphome=True)

@@ -22,8 +22,7 @@ class UniHomeNumber(UniHomeEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        v = self.pv()
-        return None if v is None else float(v)
+        return self.pv_float()
 
     async def async_set_native_value(self, value: float) -> None:
         out: Any = int(round(value)) if self._int else value
@@ -31,7 +30,4 @@ class UniHomeNumber(UniHomeEntity, NumberEntity):
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "number", UniHomeNumber)
-    from .esphome_bridge import async_setup_esphome_entities
-
-    await async_setup_esphome_entities(hass, entry, async_add_entities, "number")
+    await async_setup_platform_entities(hass, entry, async_add_entities, "number", UniHomeNumber, esphome=True)

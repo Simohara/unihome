@@ -175,6 +175,12 @@ class _UniHomeEspEntity(Entity):
     def _raw_state(self) -> Any:
         return self._bridge.manager.raw_states(self._node_id).get(self._key)
 
+    def _valid_state(self) -> Any:
+        st = self._raw_state()
+        if st is None or bool(getattr(st, "missing_state", False)):
+            return None
+        return getattr(st, "state", None)
+
     @property
     def available(self) -> bool:
         if not self._bridge.is_node_connected(self._node_id):
@@ -212,10 +218,9 @@ class UniHomeEspSensor(_UniHomeEspEntity, SensorEntity):
 
     @property
     def native_value(self) -> Any:
-        st = self._raw_state()
-        if st is None or bool(getattr(st, "missing_state", False)):
+        val = self._valid_state()
+        if val is None:
             return None
-        val = getattr(st, "state", None)
         if isinstance(val, float) and math.isnan(val):
             return None
         if isinstance(val, str) and len(val) > 255:
@@ -240,10 +245,7 @@ class UniHomeEspBinarySensor(_UniHomeEspEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
-        st = self._raw_state()
-        if st is None or bool(getattr(st, "missing_state", False)):
-            return None
-        val = getattr(st, "state", None)
+        val = self._valid_state()
         return None if val is None else bool(val)
 
 
@@ -258,10 +260,7 @@ class UniHomeEspSwitch(_UniHomeEspEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        st = self._raw_state()
-        if st is None or bool(getattr(st, "missing_state", False)):
-            return None
-        val = getattr(st, "state", None)
+        val = self._valid_state()
         return None if val is None else bool(val)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -293,10 +292,7 @@ class UniHomeEspNumber(_UniHomeEspEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        st = self._raw_state()
-        if st is None or bool(getattr(st, "missing_state", False)):
-            return None
-        val = getattr(st, "state", None)
+        val = self._valid_state()
         if val is None:
             return None
         fval = float(val)
@@ -331,10 +327,7 @@ class UniHomeEspSelect(_UniHomeEspEntity, SelectEntity):
 
     @property
     def current_option(self) -> str | None:
-        st = self._raw_state()
-        if st is None or bool(getattr(st, "missing_state", False)):
-            return None
-        val = getattr(st, "state", None)
+        val = self._valid_state()
         return None if val is None else str(val)
 
     async def async_select_option(self, option: str) -> None:
@@ -671,6 +664,10 @@ class EspHomeHaBridge:
         self._unsub_state()
         self._unsub_node()
         self._adders.clear()
+        self._added_uids.clear()
+        self._entities_by_key.clear()
+        self._entities_by_node.clear()
+        self._update_entities.clear()
 
 
 async def async_setup_esphome_entities(

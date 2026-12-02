@@ -25,27 +25,23 @@ class UniHomeHumidifier(UniHomeEntity, HumidifierEntity):
 
     @property
     def is_on(self) -> bool | None:
-        v = self.pv("on")
-        return None if v is None else bool(v)
+        return self.pv_bool("on")
 
     @property
     def target_humidity(self) -> float | None:
-        v = self.pv("target_humidity")
-        return None if v is None else float(v)
+        return self.pv_float("target_humidity")
 
     @property
     def current_humidity(self) -> float | None:
-        v = self.pv("current_humidity")
-        return None if v is None else float(v)
+        return self.pv_float("current_humidity")
 
     @property
     def available_modes(self) -> list[str] | None:
-        return [d for _, d in self.vlist("mode")] or None
+        return self.vlist_descriptions("mode") or None
 
     @property
     def mode(self) -> str | None:
-        v = self.pv("mode")
-        return None if v is None else self.describe("mode", v)
+        return self.pv_describe("mode")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.async_set_roles({"on": True})
