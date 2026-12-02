@@ -22,6 +22,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from ._util import accepts_kw as _accepts_kw
+from ._util import close_obj as _close_obj
 from .redact import MASK, mask_middle
 
 _LOG = logging.getLogger(__name__)
@@ -57,17 +59,6 @@ QR_MAX_BYTES = 256 * 1024
 QR_TIMEOUT_S = 10.0
 MAX_ACTIVE_LOGINS = 16
 MAX_DONE_LOGINS = 32
-
-
-async def _close_obj(obj: Any) -> None:
-    close = getattr(obj, "close", None)
-    if callable(close):
-        try:
-            res = close()
-            if inspect.isawaitable(res):
-                await res
-        except Exception:
-            pass
 
 _DEVICE_FIELDS = ("did", "model", "name", "ip", "token", "mac", "parent_did", "protocol", "urn")
 
@@ -237,14 +228,6 @@ async def _default_sync(api: Any, region: str, client_id: str = "", want_central
     return await sync_account(api, region=region, **kw)
 
 
-def _accepts_kw(fn: Any, name: str) -> bool:
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    return name in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
-
-
 def _accepts_client_id(fn: Any) -> bool:
     return _accepts_kw(fn, "client_id")
 
@@ -319,6 +302,7 @@ class CloudAccountManager:
         self.api: Any = None
         self._allow_session: bool = True
         self._logins: dict[str, tuple[Any, str]] = {}    # flow id -> (manager, region)
+        self._syncing: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
         self._done: dict[str, dict[str, Any]] = {}
         # set by the runtime: called once per failure streak when the session is rejected
         self.on_auth_error: Callable[[BaseException], None] | None = None
@@ -332,7 +316,9 @@ class CloudAccountManager:
         self._allow_session = bool(allow_session)
         self.data = dict(await self._snap_store.async_load() or {})
         if not allow_session:
-            self.api = None
+            old, self.api = self.api, None
+            if old is not None:
+                await _close_obj(old)
             if self.data and self.hass is not None:
                 await self._dedupe_active_xiaomi_home_identity()
             return
@@ -479,8 +465,14 @@ class CloudAccountManager:
                 _LOG.exception("auth ok listener failed")
 
     async def async_logout(self) -> None:
+        if self._renewer is not None:
+            await self._renewer.stop()
+            self._renewer = None
         old = self.api
         self.data, self.api = {}, None
+        self.auth_failed = False
+        self._done.clear()
+        self._syncing.clear()
         await _close_obj(old)
         await self._snap_store.async_save({})
         await self.token_store.clear()
@@ -709,6 +701,9 @@ class CloudAccountManager:
         except Exception as exc:
             await _close_obj(mgr)
             raise LoginError(f"{method} login could not start: {type(exc).__name__}") from exc
+        if start.flow_id in self._logins:
+            old_mgr, _ = self._logins.pop(start.flow_id)
+            await _close_obj(old_mgr)
         while len(self._logins) >= MAX_ACTIVE_LOGINS:
             oldest = next(iter(self._logins))
             old_mgr, _ = self._logins.pop(oldest)
@@ -725,16 +720,87 @@ class CloudAccountManager:
                 "qr_image_url": qr if method == "qr" else "",
                 "expires_in": getattr(start, "expires_in", 0)}
 
+    async def _finalize_login(
+        self,
+        flow_id: str,
+        method: str,
+        mgr: Any,
+        region: str,
+        *,
+        mint_client_id: bool = False,
+        preserve_ca: bool = False,
+    ) -> dict[str, Any]:
+        fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._syncing[flow_id] = (method, fut)
+        self._logins.pop(flow_id, None)
+        res: dict[str, Any] = {"flow_id": flow_id, "method": method, "state": "error", "error": "account sync failed"}
+        try:
+            api = mgr.take_api(flow_id)
+            await _close_obj(mgr)
+            if mint_client_id and not self.client_id:
+                from unihome.transports.cloud.account import new_client_id
+
+                self.client_id = new_client_id()
+            old_central = dict(self.data.get("central") or {}) if preserve_ca else {}
+            try:
+                snap = await self._run_sync(api, region)
+            except Exception as exc:
+                await _close_obj(api)
+                _LOG.warning("%s account sync failed: %s", method, type(exc).__name__)
+                res = {
+                    "flow_id": flow_id,
+                    "method": method,
+                    "state": "error",
+                    "error": f"account sync failed: {type(exc).__name__}",
+                }
+                return res
+            merged = snapshot_to_dict(snap)
+            if (
+                preserve_ca
+                and isinstance(merged.get("central"), dict)
+                and not merged["central"].get("ca_pem")
+                and old_central.get("ca_pem")
+            ):
+                merged["central"]["ca_pem"] = old_central["ca_pem"]
+            self._allow_session = True
+            self.data = merged
+            old, self.api = self.api, api
+            await self._snap_store.async_save(self.data)
+            if old is not None and old is not api:
+                await _close_obj(old)
+            self._auth_restored()
+            res = {"flow_id": flow_id, "method": method, "state": "done", "error": ""}
+            while len(self._done) >= MAX_DONE_LOGINS:
+                self._done.pop(next(iter(self._done)))
+            self._done[flow_id] = res
+            _LOG.info(
+                "%s login done: %d device(s), central_cert=%s",
+                method,
+                len(self.data["devices"]),
+                bool(self.data.get("central")),
+            )
+            return res
+        finally:
+            self._syncing.pop(flow_id, None)
+            if not fut.done():
+                fut.set_result(res)
+
     async def async_login_poll(self, flow_id: str) -> dict[str, Any]:
         """``{flow_id, method, state, error}`` with state ``pending|done|error|expired``."""
         if flow_id in self._done:
             return self._done[flow_id]
+        if flow_id in self._syncing:
+            return {"flow_id": flow_id, "method": self._syncing[flow_id][0], "state": "pending", "error": ""}
         entry = self._logins.get(flow_id)
         if entry is None:
             return {"flow_id": flow_id, "method": "", "state": "expired", "error": "unknown or expired login"}
         mgr, region = entry
         st = await mgr.poll(flow_id)
+        if flow_id in self._done:
+            return self._done[flow_id]
         method = str(getattr(st, "method", "") or "qr")
+        if flow_id in self._syncing:
+            return {"flow_id": flow_id, "method": method, "state": "pending", "error": ""}
         if st.state == "pending":
             return {"flow_id": flow_id, "method": method, "state": "pending", "error": ""}
         if st.state != "done":
@@ -742,29 +808,9 @@ class CloudAccountManager:
             await _close_obj(mgr)
             state = st.state if st.state in ("expired", "error") else "error"
             return {"flow_id": flow_id, "method": method, "state": state, "error": str(st.error or st.state)[:200]}
-        api = mgr.take_api(flow_id)
-        self._logins.pop(flow_id, None)
-        await _close_obj(mgr)
-        try:
-            snap = await self._run_sync(api, region)
-        except Exception as exc:
-            await _close_obj(api)
-            _LOG.warning("cloud account sync failed: %s", type(exc).__name__)
-            return {"flow_id": flow_id, "method": method, "state": "error",
-                    "error": f"account sync failed: {type(exc).__name__}"}
-        self._allow_session = True
-        self.data = snapshot_to_dict(snap)
-        old, self.api = self.api, api
-        await self._snap_store.async_save(self.data)
-        if old is not None and old is not api:
-            await _close_obj(old)
-        self._auth_restored()
-        res = {"flow_id": flow_id, "method": method, "state": "done", "error": ""}
-        while len(self._done) >= MAX_DONE_LOGINS:
-            self._done.pop(next(iter(self._done)))
-        self._done[flow_id] = res
-        _LOG.info("cloud login done: %d device(s)", len(self.data["devices"]))
-        return res
+        if flow_id not in self._logins:
+            return {"flow_id": flow_id, "method": "", "state": "expired", "error": "unknown or expired login"}
+        return await self._finalize_login(flow_id, method, mgr, region)
 
     @staticmethod
     def _parse_oauth_input(code_or_url: str, state: str = "") -> tuple[str, str]:
@@ -783,6 +829,8 @@ class CloudAccountManager:
         """Complete an OAuth2 login flow from a pasted callback URL or raw ``code``."""
         if flow_id in self._done:
             return self._done[flow_id]
+        if flow_id in self._syncing:
+            return await asyncio.shield(self._syncing[flow_id][1])
         entry = self._logins.get(flow_id)
         if entry is None:
             return {"flow_id": flow_id, "method": "oauth", "state": "expired", "error": "unknown or expired login"}
@@ -798,40 +846,18 @@ class CloudAccountManager:
         except Exception as exc:
             _LOG.warning("OAuth code submit failed: %s", type(exc).__name__)
             return {"flow_id": flow_id, "method": "oauth", "state": "error", "error": str(exc)[:200]}
+        if flow_id in self._done:
+            return self._done[flow_id]
+        if flow_id in self._syncing:
+            return await asyncio.shield(self._syncing[flow_id][1])
         if st.state != "done":
+            if st.state == "expired":
+                self._logins.pop(flow_id, None)
+                await _close_obj(mgr)
             return {"flow_id": flow_id, "method": "oauth", "state": st.state, "error": str(st.error or st.state)[:200]}
-        api = mgr.take_api(flow_id)
-        self._logins.pop(flow_id, None)
-        await _close_obj(mgr)
-        if not self.client_id:
-            from unihome.transports.cloud.account import new_client_id
-
-            self.client_id = new_client_id()
-        old_central = dict(self.data.get("central") or {})
-        try:
-            snap = await self._run_sync(api, region)
-        except Exception as exc:
-            await _close_obj(api)
-            _LOG.warning("OAuth account sync failed: %s", type(exc).__name__)
-            return {"flow_id": flow_id, "method": "oauth", "state": "error",
-                    "error": f"account sync failed: {type(exc).__name__}"}
-        merged = snapshot_to_dict(snap)
-        if isinstance(merged.get("central"), dict) and not merged["central"].get("ca_pem") and old_central.get("ca_pem"):
-            merged["central"]["ca_pem"] = old_central["ca_pem"]
-        self._allow_session = True
-        self.data = merged
-        old, self.api = self.api, api
-        await self._snap_store.async_save(self.data)
-        if old is not None and old is not api:
-            await _close_obj(old)
-        self._auth_restored()
-        res = {"flow_id": flow_id, "method": "oauth", "state": "done", "error": ""}
-        while len(self._done) >= MAX_DONE_LOGINS:
-            self._done.pop(next(iter(self._done)))
-        self._done[flow_id] = res
-        _LOG.info("OAuth login done: %d device(s), central_cert=%s",
-                  len(self.data["devices"]), bool(self.data.get("central")))
-        return res
+        if flow_id not in self._logins:
+            return {"flow_id": flow_id, "method": "oauth", "state": "expired", "error": "unknown or expired login"}
+        return await self._finalize_login(flow_id, "oauth", mgr, region, mint_client_id=True, preserve_ca=True)
 
     async def async_renew(self) -> dict[str, Any]:
         """Fetch devices, rooms, tokens and keys again with the saved session."""
@@ -867,9 +893,11 @@ class CloudAccountManager:
     async def async_close(self) -> None:
         if self._renewer is not None:
             await self._renewer.stop()
+            self._renewer = None
         for mgr, _ in list(self._logins.values()):
             await _close_obj(mgr)
         self._logins.clear()
+        self._syncing.clear()
         await _close_obj(self.api)
 
 

@@ -358,8 +358,9 @@ async def _renew_devices(hass: HomeAssistant, call: ServiceCall) -> dict[str, An
     except Exception as e:
         raise HomeAssistantError(f"UniHome: {e}" if type(e).__name__ == "LoginError"
                                  else f"device sync failed: {type(e).__name__}") from e
-    rt.reload_scheduled = True
-    hass.async_create_task(hass.config_entries.async_reload(rt.entry.entry_id))
+    if not rt.reload_scheduled:
+        rt.reload_scheduled = True
+        hass.async_create_task(hass.config_entries.async_reload(rt.entry.entry_id))
     return {"devices": summary.get("devices", 0), "with_token": summary.get("with_token", 0),
             "bindkeys": summary.get("bindkeys", 0), "rooms": summary.get("rooms", [])}
 

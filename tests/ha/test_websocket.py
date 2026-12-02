@@ -496,3 +496,67 @@ def test_command_set_matches_panel():
     js = (Path(__file__).parents[2] / "custom_components/unihome/frontend/unihome-panel.js").read_text()
     panel = set(re.findall(r'"(unihome/[a-z_]+)"', js))
     assert panel == {c._ws_command for c in COMMANDS}
+
+
+async def test_cloud_login_poll_concurrent_sync_returns_pending_not_expired(hass):
+    from custom_components.unihome.cloud import CloudAccountManager
+    from tests.ha.conftest import MemStore
+
+    gate = asyncio.Event()
+    sync_started = asyncio.Event()
+
+    class _DoneLogin:
+        async def start(self, method="qr"):
+            return _Start("f-race", method, "https://account.example/qr-login")
+
+        async def poll(self, fid):
+            return _Status(fid, "qr", "done")
+
+        def take_api(self, fid):
+            return FakeCloudApi()
+
+        async def close(self):
+            pass
+
+    async def slow_sync(_api, region):
+        sync_started.set()
+        await gate.wait()
+        return fake_snapshot(region)
+
+    mem: dict = {}
+    acc = CloudAccountManager(
+        hass,
+        store_factory=lambda k: MemStore(mem, k),
+        login_factory=lambda r, s: _DoneLogin(),
+        sync=slow_sync,
+    )
+    await acc.async_login_start("cn", "qr")
+    t1 = asyncio.create_task(acc.async_login_poll("f-race"))
+    await sync_started.wait()
+    # Second poll while sync is in flight must return pending, never expired
+    mid_res = await acc.async_login_poll("f-race")
+    assert mid_res["state"] == "pending"
+    gate.set()
+    res1 = await t1
+    assert res1["state"] == "done"
+    # Logout stops renewer and clears cached done/auth state
+    stopped = []
+
+    class _FakeRenewer:
+        async def stop(self):
+            stopped.append(True)
+
+    acc._renewer = _FakeRenewer()
+    acc.auth_failed = True
+    await acc.async_logout()
+    assert stopped == [True]
+    assert acc.auth_failed is False
+    assert (await acc.async_login_poll("f-race"))["state"] == "expired"
+    await acc.async_close()
+
+
+async def test_ws_haier_probe_and_esphome_reject_invalid_numeric_inputs(hass, loaded, ws):
+    _, _, err_port = await ws("unihome/haier_probe", host="192.0.2.10", port=0)
+    assert err_port[0] == "invalid_args"
+    _, _, err_ttl = await ws("unihome/esphome_action", action="save_config", idle_ttl_s=float("nan"))
+    assert err_ttl[0] == "invalid_args"

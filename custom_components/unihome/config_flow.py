@@ -122,7 +122,13 @@ class UniHomeConfigFlow(CloudLoginSteps, ReauthSteps, ConfigFlow, domain=DOMAIN)
             return self.async_abort(reason="no_host")
         for entry in self._async_current_entries():
             hosts = list(entry.options.get("central_hosts") or [])
-            if central not in hosts:
+            already = any(
+                isinstance(h, dict)
+                and h.get("host") == central["host"]
+                and int(h.get("port") or 8883) == central["port"]
+                for h in hosts
+            )
+            if not already:
                 hosts.append(central)
                 self.hass.config_entries.async_update_entry(
                     entry, options={**entry.options, "central_hosts": hosts})

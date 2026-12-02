@@ -8,10 +8,11 @@ integration touches is imported here, lazily, so a missing package gives
 from __future__ import annotations
 
 import contextlib
-import inspect
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any
+
+from ._util import maybe_await
 
 _LOG = logging.getLogger(__name__)
 
@@ -46,12 +47,6 @@ def prop_key(did: str, siid: int, piid: int) -> Any:
     return PropKey(did, siid, piid)
 
 
-async def maybe_await(v: Any) -> Any:
-    if inspect.isawaitable(v):
-        return await v
-    return v
-
-
 # ------------------------------------------------------------------ options
 
 def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
@@ -59,17 +54,12 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
     from unihome.stack import DEFAULT_XIAOMIHUB_HOST, DEFAULT_XIAOMIHUB_PORT
 
     from .aqara import platform_options
-    from .const import CONF_MODE, MODE_LOCAL
     from .settings import router_overrides
 
     transports: dict[str, Any] = {}
     for kind, body in (options.get("transports") or {}).items():
         enabled = body.get("enabled") if isinstance(body, Mapping) else None
         transports[kind] = {"enabled": enabled if isinstance(enabled, bool) else None}
-    if options.get(CONF_MODE) == MODE_LOCAL:
-        for k in ("cloud_http", "cloud_mqtt"):
-            if transports.get(k, {}).get("enabled") is not True:
-                transports[k] = {**transports.get(k, {}), "enabled": False}
     # P1-4: miio LAN push subscription, subscriber id = the persistent install id
     lan = transports.setdefault("miio_lan", {"enabled": None})
     lan["options"] = {"subscribe": bool(options.get("lan_subscribe", True))}
