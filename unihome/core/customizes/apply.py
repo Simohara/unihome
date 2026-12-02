@@ -17,6 +17,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from unihome.core.customizes.importer import _split as _as_list
 from unihome.core.customizes.names import (
     first_prop,
     match_actions,
@@ -141,14 +142,6 @@ def _force_props(
             rep.forced[key] = platform.value
         elif not quiet:
             rep.notes.append(f"{label or platform.value}: {p.siid}.{p.piid} {p.name} not usable as {platform.value}")
-
-
-def _as_list(v: Any) -> list[str]:
-    if isinstance(v, str):
-        return [x.strip() for x in v.split(",") if x.strip()]
-    if isinstance(v, (list, tuple)):
-        return [str(x) for x in v]
-    return []
 
 
 def _plan_globals(spec: DeviceSpec, cz: Customizes, plan: _Plan, rep: Report) -> None:
@@ -316,11 +309,7 @@ def _apply_entity_options(ent: EntityDesc, opts: Mapping[str, Any]) -> None:
             ent.device_class = v
         elif k == "unit_of_measurement":
             ent.unit = v
-        elif k in ("state_class", "icon", "value_ratio", "reverse_state", "with_properties"):
-            ent.options[k] = v
-        elif k == "entity_category":
-            ent.options["entity_category"] = v
-        elif k in _ENTITY_OPTION_FIELDS:
+        elif k in _ENTITY_OPTION_FIELDS or k == "with_properties":
             ent.options[k] = v
         else:
             ent.options.setdefault("upstream", {})[k] = v
@@ -368,9 +357,11 @@ def _post(spec: DeviceSpec, model: str, cz: Customizes, plan: _Plan, ents: list[
     # categories, descriptions
     for ent in ents:
         refs = _entity_refs(ent)
-        for ref, cat in plan.categories.items():
-            if ref in refs and (not ent.primary or ent.props.get("value") is not None):
-                ent.options.setdefault("entity_category", cat)
+        if not ent.primary or ent.props.get("value") is not None:
+            for ref in refs:
+                cat = plan.categories.get(ref)
+                if cat is not None:
+                    ent.options.setdefault("entity_category", cat)
         cat = plan.service_categories.get(ent.siid)
         if cat and (ent.primary or ent.platform not in (Platform.SENSOR, Platform.BINARY_SENSOR)):
             ent.options.setdefault("entity_category", cat)
@@ -422,9 +413,9 @@ def build_entities_for_model(
     ``user`` is optional user supplied ``device_customizes`` (same shape as upstream) layered on top
     of the shipped data. Pass a :class:`Report` to learn what matched.
     """
-    cz = customizes.with_user(user) if customizes is not None else load_customizes(user)
     if not model:
         return build_entities(spec, "", overrides={})
+    cz = customizes.with_user(user) if customizes is not None else load_customizes(user)
     plan, rep = _make_plan(spec, model, cz)
     ents = build_entities(spec, model, overrides=_core_overrides(plan, model))
     ents = _post(spec, model, cz, plan, ents)

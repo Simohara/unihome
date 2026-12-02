@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import defaultdict
 from collections.abc import Callable
 from typing import Any
 
@@ -51,21 +50,32 @@ class EventBus:
     """
 
     def __init__(self) -> None:
-        self._subs: dict[str, list[Handler]] = defaultdict(list)
+        self._subs: dict[str, tuple[Handler, ...]] = {}
 
     def subscribe(self, topic: str, handler: Handler) -> Callable[[], None]:
-        self._subs[topic].append(handler)
+        self._subs[topic] = (*self._subs.get(topic, ()), handler)
 
         def _unsub() -> None:
+            cur = self._subs.get(topic)
+            if not cur:
+                return
             try:
-                self._subs[topic].remove(handler)
+                idx = cur.index(handler)
             except ValueError:
-                pass
+                return
+            nxt = cur[:idx] + cur[idx + 1:]
+            if nxt:
+                self._subs[topic] = nxt
+            else:
+                self._subs.pop(topic, None)
 
         return _unsub
 
     def publish(self, topic: str, payload: Any) -> None:
-        for h in tuple(self._subs.get(topic, ())):
+        subs = self._subs.get(topic)
+        if not subs:
+            return
+        for h in subs:
             try:
                 h(payload)
             except Exception:  # one bad handler must not break others

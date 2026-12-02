@@ -111,6 +111,7 @@ class RouterConfig:
     write_noop_window: float = 0.0
 
     latency_window: int = 512           # samples kept per path
+    max_tracked_devices: int = 8192     # bound per-device tracking dicts across device churn (0 = unlimited)
 
     def timeout_for(self, kind: TransportKind) -> float | None:
         return self.attempt_timeout_by_kind.get(kind, self.attempt_timeout)

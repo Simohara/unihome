@@ -256,8 +256,11 @@ class DeviceSpec:
 # ----------------------------------------------------------------- parsing
 
 
+_NORM_RE = re.compile(r"[\s_\-]+")
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"[\s_\-]+", "", str(text)).lower()
+    return _NORM_RE.sub("", str(text)).lower()
 
 
 def _int(v: Any, what: str) -> int:
@@ -426,6 +429,7 @@ class SpecLoader:
         self._trans: dict[str, dict[str, dict[str, str]]] = {}     # urn -> raw {lang: {tag: text}}
         self._trans_failed: dict[str, float] = {}
         self._trans_inflight: dict[str, asyncio.Future[dict[str, dict[str, str]]]] = {}
+        self._generation = 0
 
     # -- public
 
@@ -449,6 +453,7 @@ class SpecLoader:
         """New patch data (start, "refresh spec"); parsed instances are dropped so the next
         ``get`` re-parses them from the disk cache with the new patches."""
         self.patches = patches
+        self._generation += 1
         self._specs.clear()
 
     def cached(self, urn: str) -> DeviceSpec | None:
@@ -458,26 +463,27 @@ class SpecLoader:
         spec = self._specs.get(urn)
         if spec is not None:
             return spec
-        fut = self._inflight.get(urn)
-        if fut is None:
-            fut = asyncio.get_running_loop().create_future()
-            self._inflight[urn] = fut
-            try:
-                spec = await self._load(urn)
-            except Exception as e:
-                fut.set_exception(e)
-                fut.exception()  # mark retrieved for callers that never awaited
-                raise
-            except BaseException:
-                fut.cancel()
-                raise
-            else:
-                self._specs[urn] = spec
-                fut.set_result(spec)
-                return spec
-            finally:
-                self._inflight.pop(urn, None)
-        return await asyncio.shield(fut)
+        task = self._inflight.get(urn)
+        if task is None:
+            gen = self._generation
+
+            async def _fetch_and_cache() -> DeviceSpec:
+                loaded = await self._load(urn)
+                if self._generation == gen:
+                    self._specs[urn] = loaded
+                return loaded
+
+            task = asyncio.ensure_future(_fetch_and_cache())
+            self._inflight[urn] = task
+
+            def _cleanup(t: asyncio.Future[DeviceSpec], u: str = urn) -> None:
+                if self._inflight.get(u) is t:
+                    del self._inflight[u]
+                if not t.cancelled():
+                    t.exception()
+
+            task.add_done_callback(_cleanup)
+        return await asyncio.shield(task)
 
     async def urn_for_model(self, model: str) -> str:
         from unihome.core.customizes.catalog import bundled_model_urn, load_market_index
@@ -536,12 +542,21 @@ class SpecLoader:
 
     async def raw_translations(self, urn: str) -> dict[str, dict[str, str]]:
         if urn in self._trans:
-            return self._trans[urn]
+            doc = self._trans.pop(urn)
+            self._trans[urn] = doc
+            return doc
         task = self._trans_inflight.get(urn)
         if task is None:          # one load per urn even when many devices ask at once
             task = asyncio.ensure_future(self._load_translations(urn))
             self._trans_inflight[urn] = task
-            task.add_done_callback(lambda _t, u=urn: self._trans_inflight.pop(u, None))
+
+            def _cleanup(t: asyncio.Future[dict[str, dict[str, str]]], u: str = urn) -> None:
+                if self._trans_inflight.get(u) is t:
+                    del self._trans_inflight[u]
+                if not t.cancelled():
+                    t.exception()
+
+            task.add_done_callback(_cleanup)
         return await asyncio.shield(task)
 
     async def _load_translations(self, urn: str) -> dict[str, dict[str, str]]:
@@ -555,12 +570,21 @@ class SpecLoader:
                     self._trans.pop(next(iter(self._trans)), None)
                 return doc
         fetch = getattr(self._fetcher, "fetch_translations", None)
-        if not callable(fetch) or time.time() - self._trans_failed.get(urn, -1e9) < TRANSLATION_RETRY_S:
+        now = time.time()
+        if not callable(fetch) or now - self._trans_failed.get(urn, -1e9) < TRANSLATION_RETRY_S:
             return {}
         try:
             data = await fetch(urn)
         except Exception as e:
             self._trans_failed[urn] = time.time()
+            if len(self._trans_failed) > 1024:
+                cutoff = time.time() - TRANSLATION_RETRY_S
+                for u_old in [u_old for u_old, ts_old in self._trans_failed.items() if ts_old <= cutoff]:
+                    del self._trans_failed[u_old]
+                if len(self._trans_failed) > 1024:
+                    drop_n = len(self._trans_failed) // 2
+                    for u_old, _ in sorted(self._trans_failed.items(), key=lambda kv: kv[1])[:drop_n]:
+                        del self._trans_failed[u_old]
             _LOG.info("spec translations for %s not fetched: %s", urn, type(e).__name__)
             return {}
         data = _clean_translations(data)
@@ -577,6 +601,10 @@ class SpecLoader:
         from unihome.core.customizes.catalog import clear_market_index_cache
 
         clear_market_index_cache()
+        if self._trans_failed:
+            cutoff = time.time() - TRANSLATION_RETRY_S
+            for u_old in [u_old for u_old, ts_old in self._trans_failed.items() if ts_old <= cutoff]:
+                del self._trans_failed[u_old]
         if self._dir is None:
             return 0
         dropped = len(self._trans)
@@ -591,6 +619,7 @@ class SpecLoader:
     async def forget(self, urn: str) -> None:
         """Drop the cached instance and translations of ``urn`` (memory and disk) so the next
         ``get`` / ``translations`` fetches them again (backlog P1-12, refresh spec)."""
+        self._generation += 1
         self._specs.pop(urn, None)
         self._trans.pop(urn, None)
         self._trans_failed.pop(urn, None)
@@ -743,9 +772,13 @@ def _unlink(path: Path) -> None:
 def _write_json(path: Path, doc: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f"{path.suffix}.{os.getpid()}.{id(doc):x}.tmp")   # unique per writer
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+    except BaseException:
+        _unlink(tmp)
+        raise
 
 
 class HttpSpecFetcher:

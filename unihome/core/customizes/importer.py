@@ -114,7 +114,7 @@ class _Eval:
 def _split(value: Any) -> list[str]:
     if isinstance(value, str):
         return [p.strip() for p in value.split(",") if p.strip()]
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [str(p).strip() for p in value if str(p).strip()]
     return []
 

@@ -12,7 +12,6 @@ their own objects; nothing here depends on them.
 from __future__ import annotations
 
 import enum
-import fnmatch
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -334,12 +333,13 @@ MODEL_OVERRIDES: dict[str, dict[str, Any]] = {}
 
 
 def _matching_overrides(model: str, overrides: Overrides) -> list[Mapping[str, Any]]:
+    from unihome.core.customizes.names import pattern_specificity
+
     hits: list[tuple[int, Mapping[str, Any]]] = []
     for pat, ov in overrides.items():
-        if pat == model:
-            hits.append((10**6, ov))
-        elif any(c in pat for c in "*?[") and fnmatch.fnmatchcase(model, pat):
-            hits.append((len(pat.replace("*", "")), ov))
+        spec_score = pattern_specificity(pat, model)
+        if spec_score is not None:
+            hits.append((spec_score, ov))
     hits.sort(key=lambda t: t[0])
     return [ov for _, ov in hits]
 

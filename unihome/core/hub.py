@@ -23,7 +23,7 @@ from typing import Any, Protocol
 from unihome.core import bus as topics
 from unihome.core.bus import EventBus
 from unihome.core.entities import EntityDesc, Overrides, build_entities
-from unihome.core.spec import DeviceSpec, SpecError, SpecLoader
+from unihome.core.spec import _PLACEHOLDER_SPEC_PREFIXES, DeviceSpec, SpecError, SpecLoader
 from unihome.core.types import (
     DEFAULT_PRIORITY,
     ActionCall,
@@ -64,13 +64,7 @@ _VIRTUAL_PROP_NAMES: dict[int, tuple[str, ...]] = {
 }
 
 
-_PLACEHOLDER_MODEL_PREFIXES = (
-    "miot.ble",
-    "miot.mesh",
-    "xiaomi.pdid.",
-    "xiaomi.ble.",
-    "xiaomi.mesh.",
-)
+_PLACEHOLDER_MODEL_PREFIXES = _PLACEHOLDER_SPEC_PREFIXES
 _PLACEHOLDER_NAME_RE = re.compile(
     r"^(?:"
     r"(?:xiaomi[\s_.-]+)?(?:ble|mesh)[\s_.-]*(?:\d+|device)"
@@ -142,7 +136,7 @@ class Hub:
         self._state: dict[PropKey, PropValue] = {}
         self._spec_tasks: dict[str, asyncio.Future] = {}
         self._dev_specs: dict[str, DeviceSpec] = {}
-        self._virtual_index: dict[int, dict[int, tuple[int, int, Any]]] = {}
+        self._virtual_index: dict[int, tuple[DeviceSpec, dict[int, tuple[int, int, Any]]]] = {}
         self.spec_errors: dict[str, str] = {}      # did -> why its spec could not be resolved
         self._device_listeners: list[Callable[[DeviceInfo, bool], None]] = []
         self._unsubs: list[Callable[[], None]] = []
@@ -162,6 +156,10 @@ class Hub:
         for u in self._unsubs:
             u()
         self._unsubs.clear()
+        for t in list(self._spec_tasks.values()):
+            if not t.done():
+                t.cancel()
+        self._spec_tasks.clear()
 
     async def __aenter__(self) -> Hub:
         self.start()
@@ -315,22 +313,24 @@ class Hub:
 
     def _virtual_target(self, spec: DeviceSpec, vpiid: int) -> tuple[int, int, Any] | None:
         sid = id(spec)
-        idx = self._virtual_index.get(sid)
-        if idx is None:
+        entry = self._virtual_index.get(sid)
+        if entry is None or entry[0] is not spec:
             if len(self._virtual_index) >= 512:
                 self._virtual_index.clear()
             by_name: dict[str, Any] = {}
             for p in spec.iter_props():
                 if (p.readable or p.notifiable) and p.name not in by_name:
                     by_name[p.name] = p
-            idx = {}
+            idx: dict[int, tuple[int, int, Any]] = {}
             for k, names in _VIRTUAL_PROP_NAMES.items():
                 for want in names:
                     p = by_name.get(want)
                     if p is not None:
                         idx[k] = (p.siid, p.piid, p)
                         break
-            self._virtual_index[sid] = idx
+            self._virtual_index[sid] = (spec, idx)
+        else:
+            idx = entry[1]
         return idx.get(vpiid)
 
     def _bridge_virtual_prop(self, pv: PropValue) -> None:
@@ -374,7 +374,11 @@ class Hub:
             p = spec.prop(pv.key.siid, pv.key.piid)
             if p is not None:
                 # copy: the same object reaches every bus subscriber (R1 H1)
-                pv = dataclasses.replace(pv, value=decode_value(p, pv.value))
+                decoded = decode_value(p, pv.value)
+                if type(pv) is PropValue:
+                    pv = PropValue(key=pv.key, value=decoded, code=pv.code, ts=pv.ts, source=pv.source)
+                else:
+                    pv = dataclasses.replace(pv, value=decoded)
         self._state[pv.key] = pv
         return True
 
@@ -460,8 +464,11 @@ class Hub:
                 need.append(k)
         if need:
             if self.validate:
+                specs_by_did: dict[str, DeviceSpec | None] = {}
                 for k in need:
-                    spec = await self.ensure_spec(k.did)
+                    if k.did not in specs_by_did:
+                        specs_by_did[k.did] = await self.ensure_spec(k.did)
+                    spec = specs_by_did[k.did]
                     p = spec.prop(k.siid, k.piid) if spec else None
                     if p is not None:
                         check_readable(p)
