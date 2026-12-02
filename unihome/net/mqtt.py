@@ -20,10 +20,11 @@ import inspect
 import logging
 import ssl as _ssl
 import struct
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, NamedTuple
 
 from .backoff import Backoff
+from .engine import cancel_tasks, chunked, configure_tcp_socket, safe_close_writer
 
 _LOG = logging.getLogger(__name__)
 
@@ -450,17 +451,7 @@ class MqttSession:
                 asyncio.open_connection(host, port, ssl=ssl,
                                         server_hostname=server_hostname if ssl else None),
                 timeout)
-            sock = self.writer.get_extra_info("socket")
-            if sock is not None:
-                import socket as _sock
-                try:
-                    sock.setsockopt(_sock.IPPROTO_TCP, _sock.TCP_NODELAY, 1)
-                except OSError:
-                    pass
-                try:
-                    sock.setsockopt(_sock.SOL_SOCKET, _sock.SO_KEEPALIVE, 1)
-                except OSError:
-                    pass
+            configure_tcp_socket(self.writer)
             ssl_obj = self.writer.get_extra_info("ssl_object")
             if ssl_obj is not None:
                 self.peer_cert = ssl_obj.getpeercert()
@@ -510,22 +501,12 @@ class MqttSession:
 
     async def _teardown(self) -> None:
         self._closed = True
-        me = asyncio.current_task()
-        for t in (self._ping_task, self._rx_task):
-            if t is not None and not t.done() and t is not me:
-                t.cancel()
-                try:
-                    await t
-                except (asyncio.CancelledError, Exception):
-                    pass
+        await cancel_tasks((self._ping_task, self._rx_task))
+        self._ping_task = self._rx_task = None
         self._fail_pending(None)
+        self._rx_qos2.clear()
         w, self.writer, self.reader = self.writer, None, None
-        if w is not None:
-            try:
-                w.close()
-                await asyncio.wait_for(w.wait_closed(), 1.0)
-            except (TimeoutError, OSError, _ssl.SSLError, RuntimeError):
-                pass
+        await safe_close_writer(w, timeout=1.0)
 
     def _lost(self, exc: BaseException | None) -> None:
         """The link died under us: fail waiters, stop pinging, tell the owner once."""
@@ -845,16 +826,13 @@ class MqttClient:
             await s.close(send_disconnect=self.connected)
         self._connected.clear()
         if self._run_task:
-            self._run_task.cancel()
-            try:
-                await self._run_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await cancel_tasks((self._run_task,), exclude_current=False)
             self._run_task = None
         for fut in self._acks.values():
             if not fut.done():
                 fut.set_exception(MqttError("client stopped"))
         self._acks.clear()
+        self._inflight.clear()
 
     # ---- operations
     def _next_pid(self, busy: Callable[[int], bool] | None = None) -> int:
@@ -899,8 +877,7 @@ class MqttClient:
             return []
         to = self.ack_timeout if timeout is None else timeout
         codes: list[int] = []
-        for i in range(0, len(items), self.subscribe_chunk):
-            batch = items[i:i + self.subscribe_chunk]
+        for batch in chunked(items, self.subscribe_chunk):
             part = await s.subscribe(batch, to)
             codes.extend(part)
             if any(c == 0x80 for c in part):
@@ -909,10 +886,16 @@ class MqttClient:
         return codes
 
     async def unsubscribe(self, topic: str) -> None:
-        self._subs.pop(topic, None)
-        if not self.connected or self.session is None:
+        await self.unsubscribe_many([topic])
+
+    async def unsubscribe_many(self, topics: Iterable[str]) -> None:
+        topic_list = [t for t in dict.fromkeys(topics) if t]
+        for t in topic_list:
+            self._subs.pop(t, None)
+        if not topic_list or not self.connected or self.session is None:
             return
-        await self.session.unsubscribe([topic])
+        for batch in chunked(topic_list, self.subscribe_chunk):
+            await self.session.unsubscribe(batch)
 
     async def publish(self, topic: str, payload: bytes | str, qos: int = 0,
                       retain: bool = False, timeout: float | None = None) -> None:

@@ -9,7 +9,9 @@ from typing import Any, TypeVar
 from unihome.core import bus as topics
 from unihome.core.bus import EventBus
 from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, TransportKind
+from unihome.net.backoff import Backoff
 from unihome.net.engine import cancel_task
+from unihome.transports._common import normalize_excluded
 from unihome.transports.base import Transport, TransportError
 from unihome.transports.cloud.api import CloudApi
 
@@ -33,6 +35,7 @@ class CloudHttpTransport(Transport):
         self._devices: dict[str, DeviceInfo] = {
             d.did: d for d in initial_devices if getattr(d, "did", None)
         }
+        self._excluded: set[str] = set()
 
     async def start(self) -> None:
         self._stopping = False
@@ -46,16 +49,16 @@ class CloudHttpTransport(Transport):
                     self._retry_task = asyncio.create_task(self._retry_list_devices())
 
     async def _retry_list_devices(self) -> None:
-        delay = max(0.05, self._retry_delay_s)
+        backoff = Backoff(max(0.05, self._retry_delay_s), 60.0)
         while not self._stopping:
-            await asyncio.sleep(delay)
+            await asyncio.sleep(backoff.next())
             if self._stopping:
                 return
             try:
                 await self.list_devices()
                 return
             except TransportError:
-                delay = min(delay * 2.0, 60.0)
+                pass
 
     async def stop(self) -> None:
         self._stopping = True
@@ -76,8 +79,13 @@ class CloudHttpTransport(Transport):
             self._record_error(type(e).__name__, disconnect=True)
             raise TransportError(f"cloud request failed: {type(e).__name__}") from e
         now = self._clock()
+        self.health.last_error = ""
         self._record_rtt((now - t0) * 1000.0, alpha=_EWMA, clock=lambda: now, update_state=True)
         return res
+
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Skip excluded DIDs in reachability checks."""
+        self._excluded = normalize_excluded(excluded)
 
     async def list_devices(self) -> list[DeviceInfo]:
         devs = await self._timed(self.api.device_list())
@@ -89,7 +97,7 @@ class CloudHttpTransport(Transport):
         return devs
 
     def can_reach(self, did: str) -> bool:
-        return did in self._devices
+        return did not in self._excluded and did in self._devices
 
     @property
     def devices(self) -> dict[str, DeviceInfo]:

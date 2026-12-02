@@ -348,8 +348,9 @@ class MeshDecoder:
         prev = self._replay.get(src)
         if prev is not None and (iv, seq) <= prev:
             return False
+        self._replay.pop(src, None)
         if len(self._replay) >= MAX_REPLAY:
-            self._replay.clear()
+            del self._replay[next(iter(self._replay))]
         self._replay[src] = (iv, seq)
         return True
 
@@ -382,13 +383,21 @@ class MeshDecoder:
         s = self._segs.get(key)
         if s is None:
             if len(self._segs) >= MAX_SEG_SESSIONS:
-                self._segs.clear()
+                del self._segs[next(iter(self._segs))]
             seq_auth = (n.seq & ~0x1FFF) | seq_zero
             if seq_auth > n.seq:
                 seq_auth -= 0x2000
-            s = self._segs[key] = _Seg(n.src, n.dst, n.iv_index, max(0, seq_auth), akf, aid,
+            if seq_auth < 0:
+                return []
+            s = self._segs[key] = _Seg(n.src, n.dst, n.iv_index, seq_auth, akf, aid,
                                        szmic, seg_n, n.ttl)
-        if seg_o > s.seg_n or seg_n != s.seg_n:   # header disagrees with the session's first segment
+        if (
+            seg_o > s.seg_n
+            or seg_n != s.seg_n
+            or akf != s.akf
+            or szmic != s.aszmic
+            or n.dst != s.dst
+        ):  # header disagrees with the session's first segment
             return []
         s.parts[seg_o] = lt[4:]
         if len(s.parts) < s.seg_n + 1:

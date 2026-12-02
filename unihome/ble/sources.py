@@ -87,9 +87,10 @@ class BleakSource:
         self.running = True
 
     async def stop(self) -> None:
-        if self._scanner is not None and self.running:
-            await self._scanner.stop()
-        self.running = False
+        scanner, self._scanner = self._scanner, None
+        was_running, self.running = self.running, False
+        if scanner is not None and was_running:
+            await scanner.stop()
 
 
 class HaBluetoothSource:
@@ -115,28 +116,31 @@ class HaBluetoothSource:
         unsubs: list[Callable[[], None]] = []
 
         def _cb(service_info: Any, _change: Any) -> None:
-            svc = getattr(service_info, "service_data", None) or {}
-            mac = str(getattr(service_info, "address", "") or "")
-            rssi = getattr(service_info, "rssi", -75)
-            name = str(getattr(service_info, "name", "") or "")
-            adv = Advertisement(
-                mac=mac.upper() if is_mac(mac) else "",
-                rssi=rssi if isinstance(rssi, int) else -75,
-                name=name,
-                service_data={
-                    **(
-                        {0xFE95: bytes(svc[FE95_UUID128])}
-                        if FE95_UUID128 in svc
-                        else {}
-                    ),
-                    **{
-                        u16: bytes(v)
-                        for k, v in svc.items()
-                        if (u16 := BTHOME_UUID128_TO_16.get(str(k).lower())) is not None
+            try:
+                svc = getattr(service_info, "service_data", None) or {}
+                mac = str(getattr(service_info, "address", "") or "")
+                rssi = getattr(service_info, "rssi", -75)
+                name = str(getattr(service_info, "name", "") or "")
+                adv = Advertisement(
+                    mac=mac.upper() if is_mac(mac) else "",
+                    rssi=rssi if isinstance(rssi, int) else -75,
+                    name=name,
+                    service_data={
+                        **(
+                            {0xFE95: bytes(svc[FE95_UUID128])}
+                            if FE95_UUID128 in svc
+                            else {}
+                        ),
+                        **{
+                            u16: bytes(v)
+                            for k, v in svc.items()
+                            if (u16 := BTHOME_UUID128_TO_16.get(str(k).lower())) is not None
+                        },
                     },
-                },
-            )
-            self.adapter.ingest_advertisement(adv)
+                )
+                self.adapter.ingest_advertisement(adv)
+            except Exception:  # a bluetooth callback must never raise into HA
+                _LOG.exception("HA bluetooth callback failed")
 
         for uuid128 in (FE95_UUID128, *BTHOME_UUID128_TO_16):
             try:

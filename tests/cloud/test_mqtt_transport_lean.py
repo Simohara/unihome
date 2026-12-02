@@ -307,6 +307,28 @@ async def test_mqtt_session_open_enables_so_keepalive() -> None:
         await server.wait_closed()
 
 
+async def test_cloud_mqtt_set_excluded_resilient_when_unsubscribe_fails() -> None:
+    class _FailUnsubClient(_FakeBatchClient):
+        async def unsubscribe(self, topic: str) -> None:
+            raise ConnectionError("disconnected")
+
+    t = CloudMqttTransport(
+        EventBus(),
+        _DummyOAuth(),
+        initial_dids=["1001", "1002"],
+        client_factory=_FailUnsubClient,
+    )
+    await t.start()
+    try:
+        assert t.watched == frozenset({"1001", "1002"})
+        await t.set_excluded(["1001"])
+        assert t.watched == frozenset({"1002"})
+        await t.set_excluded([])
+        assert t.watched == frozenset({"1001", "1002"})
+    finally:
+        await t.stop()
+
+
 async def test_mqtt_session_open_ignores_setsockopt_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[int, int, int]] = []
 
@@ -353,3 +375,25 @@ async def test_mqtt_session_open_ignores_setsockopt_oserror(monkeypatch: pytest.
         await session.close()
         server.close()
         await server.wait_closed()
+
+
+async def test_cloud_mqtt_set_excluded_resilient_when_unsubscribe_fails() -> None:
+    class _FailUnsubClient(_FakeBatchClient):
+        async def unsubscribe(self, topic: str) -> None:
+            raise ConnectionError("disconnected")
+
+    t = CloudMqttTransport(
+        EventBus(),
+        _DummyOAuth(),
+        initial_dids=["1001", "1002"],
+        client_factory=_FailUnsubClient,
+    )
+    await t.start()
+    try:
+        assert t.watched == frozenset({"1001", "1002"})
+        await t.set_excluded(["1001"])
+        assert t.watched == frozenset({"1002"})
+        await t.set_excluded([])
+        assert t.watched == frozenset({"1001", "1002"})
+    finally:
+        await t.stop()

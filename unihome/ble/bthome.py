@@ -1,6 +1,7 @@
 """BTHome v1 (0x181C/0x181E) and v2 (0xFCD2) BLE advertisement decoder."""
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 from typing import Any
@@ -264,6 +265,8 @@ def _decode_v1_objects(buf: bytes) -> list[BTHomeMeasurement]:
             raw_v = int.from_bytes(raw, "little", signed=True)
         elif dtype == 2 and len(raw) in (2, 4):
             raw_v = struct.unpack("<f", raw)[0] if len(raw) == 4 else struct.unpack("<e", raw)[0]
+            if not math.isfinite(raw_v):
+                raise BTHomeError("non-finite float in BTHome v1 payload")
         elif dtype == 3:
             raw_v = raw.decode("utf-8", "replace")
         else:

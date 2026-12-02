@@ -259,3 +259,29 @@ def test_mesh_via_adv_and_without_decoder(bus):
     raw = ad.build_ad_structure(0x2B, pdu) + ad.build_ad_structure(0x2A, m.build_secure_beacon(NET, 1))
     assert a.ingest_raw_adv("AA:BB:CC:DD:EE:FF", -50, raw) == 1
     assert a._mesh.iv_index == 1
+
+
+def test_adapter_caps_device_cache(bus, monkeypatch):
+    from unihome.ble import adapter as adapter_mod
+
+    monkeypatch.setattr(adapter_mod, "_MAX_DEVS", 3)
+    a = BleAdapter(bus, settings=BleSettings(accept_unknown_plain=True))
+    for i in range(5):
+        a._add(BleKeyInfo(mac=f"AA:BB:CC:DD:EE:{i:02X}", did=f"ble_d{i}", hub_did=f"hub_{i}"))
+    assert len(a._devs) == 3
+    assert "AA:BB:CC:DD:EE:00" not in a._devs
+    assert "AA:BB:CC:DD:EE:04" in a._devs
+
+
+async def test_bleak_source_stop_resets_state_on_error(bus):
+    class _FailStopScanner(FakeScanner):
+        async def stop(self):
+            raise RuntimeError("bleak stop failed")
+
+    a, _ = make(bus)
+    src = BleakSource(a, scanner_factory=_FailStopScanner)
+    await src.start()
+    assert src.running is True and src._scanner is not None
+    with pytest.raises(RuntimeError):
+        await src.stop()
+    assert src.running is False and src._scanner is None

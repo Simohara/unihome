@@ -23,6 +23,7 @@ from typing import Any
 
 from unihome.net import mqtt as _n
 from unihome.net.backoff import Backoff
+from unihome.net.engine import cancel_tasks
 from unihome.net.mqtt import (  # noqa: F401  (re-exported)
     CONNACK_REASONS, ConnectRefused, Credentials, MqttError, mqtt_string as _str, topic_matches,
 )
@@ -128,12 +129,17 @@ class MqttClient(_n.MqttClient):
     async def connect(self) -> None:
         """Start and wait for the first successful connection."""
         await self.start()
-        await self.wait_connected(self.connect_timeout + 1)
+        try:
+            await self.wait_connected(self.connect_timeout + 1)
+        except BaseException:
+            await self.stop()
+            raise
 
     async def stop(self) -> None:
         await super().stop()
-        for t in list(self._tasks):
-            t.cancel()
+        tasks = list(self._tasks)
+        self._tasks.clear()
+        await cancel_tasks(tasks, exclude_current=False)
 
     async def _subscribe_many(self, subs: dict[str, int]) -> list[int]:
         return await self.subscribe_many(subs)

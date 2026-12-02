@@ -8,11 +8,42 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
+import ssl
 import time
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from typing import Any, TypeVar
 
 from .backoff import Backoff
+
+_T = TypeVar("_T")
+
+
+def chunked(items: Iterable[_T], size: int) -> Iterator[list[_T]]:
+    """Yield consecutive lists of at most ``max(1, size)`` items."""
+    step = max(1, int(size))
+    buf: list[_T] = []
+    for item in items:
+        buf.append(item)
+        if len(buf) >= step:
+            yield buf
+            buf = []
+    if buf:
+        yield buf
+
+
+def record_connected(
+    health: Any,
+    *,
+    state: str = "connected",
+    clock: Callable[[], float] | None = time.monotonic,
+) -> None:
+    """Mark *health* connected with cleared error and optional ``last_ok`` timestamp."""
+    health.connected = True
+    health.state = state
+    health.last_error = ""
+    if clock is not None:
+        health.last_ok = clock()
 
 
 def record_rtt(
@@ -54,6 +85,27 @@ def record_error(
         health.state = "error"
 
 
+def configure_tcp_socket(writer: asyncio.StreamWriter) -> None:
+    """Enable TCP_NODELAY and SO_KEEPALIVE on *writer*'s underlying socket (best effort)."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+
+
+async def safe_close_writer(writer: asyncio.StreamWriter | None, *, timeout: float = 1.0) -> None:
+    """Close an ``asyncio.StreamWriter`` and wait for close, ignoring transport errors."""
+    if writer is None:
+        return
+    with contextlib.suppress(OSError, RuntimeError):
+        writer.close()
+    with contextlib.suppress(TimeoutError, OSError, ssl.SSLError, ConnectionError, RuntimeError):
+        await asyncio.wait_for(writer.wait_closed(), timeout)
+
+
 async def tcp_probe(host: str, port: int, *, timeout: float = 0.5) -> float | None:
     """Attempt a single non-blocking TCP connect; return RTT in ms or None on failure."""
     t0 = time.monotonic()
@@ -62,9 +114,7 @@ async def tcp_probe(host: str, port: int, *, timeout: float = 0.5) -> float | No
     except (OSError, TimeoutError):
         return None
     rtt_ms = (time.monotonic() - t0) * 1000.0
-    writer.close()
-    with contextlib.suppress(Exception):
-        await writer.wait_closed()
+    await safe_close_writer(writer)
     return rtt_ms
 
 
@@ -76,6 +126,41 @@ async def cancel_task(task: asyncio.Task[Any] | None) -> None:
         task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+async def cancel_tasks(
+    tasks: Iterable[asyncio.Task[Any] | None],
+    *,
+    exclude_current: bool = True,
+) -> None:
+    """Cancel all active tasks in *tasks* and await their termination cleanly."""
+    me = asyncio.current_task() if exclude_current else None
+    pending: list[asyncio.Task[Any]] = []
+    for task in tasks:
+        if task is None or task is me:
+            continue
+        if not task.done():
+            task.cancel()
+        pending.append(task)
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def kill_process(proc: Any, *, terminate_timeout: float = 1.5) -> None:
+    """Terminate (then kill if needed) a subprocess and await its exit."""
+    if proc is None:
+        return
+    if getattr(proc, "returncode", None) is None:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), terminate_timeout)
+            return
+        except (TimeoutError, Exception):
+            with contextlib.suppress(ProcessLookupError, OSError):
+                proc.kill()
+    with contextlib.suppress(Exception):
+        await proc.wait()
 
 
 class ReconnectingRunner:

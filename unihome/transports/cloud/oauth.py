@@ -167,12 +167,15 @@ class OAuthClient(_SessionOwner):
                 raise AuthError("no refresh token; run the OAuth login")
             await self._token_request({"refresh_token": self._token["refresh_token"]})
 
-    async def access_token(self, *, force_refresh: bool = False) -> str:
+    async def access_token(self, *, force_refresh: bool = False, failed_token: str | None = None) -> str:
         async with self._lock:
             await self._load()
             if not self._token:
                 raise AuthError("not logged in; run the OAuth login")
+            cur = self._token["access_token"]
             stale = self._clock() >= float(self._token.get("expires_at", 0)) - REFRESH_MARGIN_S
+            if failed_token is not None and cur != failed_token and not stale:
+                return cur
             if force_refresh or stale:
                 await self._token_request({"refresh_token": self._token["refresh_token"]})
             return self._token["access_token"]
@@ -215,10 +218,15 @@ class OAuthApi(CloudApi):
 
     async def _call(self, path: str, payload: dict[str, Any]) -> Any:
         try:
-            status, body = await self._post(path, payload, await self.auth.access_token())
+            tok = await self.auth.access_token()
+            status, body = await self._post(path, payload, tok)
             if status == 401:
-                status, body = await self._post(
-                    path, payload, await self.auth.access_token(force_refresh=True))
+                next_tok = (
+                    await self.auth.access_token(force_refresh=True, failed_token=tok)
+                    if isinstance(self.auth, OAuthClient)
+                    else await self.auth.access_token(force_refresh=True)
+                )
+                status, body = await self._post(path, payload, next_tok)
                 if status == 401:
                     raise AuthError(f"{path}: token rejected after refresh", status=401)
         except aiohttp.ClientError as e:

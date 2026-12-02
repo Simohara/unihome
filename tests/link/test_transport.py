@@ -319,3 +319,35 @@ async def test_sleeping_blt_sensor_stays_reachable_while_bridge_online(world):
     assert t.can_reach("blt.3.sleep1") is True
     srv.inject_bridge(False)
     assert await until(lambda: not t.can_reach("blt.3.sleep1"))
+
+
+async def test_link_set_excluded_skips_reachability_and_pushes_and_prunes_cache(world):
+    _, _, rig, make, serve_unix, _ = world
+    srv = await serve_unix()
+    t = await make()
+    assert t.can_reach("5001") and t.can_reach("5002")
+
+    t.set_excluded(["5001"])
+    assert not t.can_reach("5001")
+    assert not t.can_reach(P.node_id_for_did("5001"))
+    assert t.can_reach("5002")
+
+    before_props = len(rig.props)
+    before_events = len(rig.events)
+    srv.inject_props("5001", {(2, 1): True})
+    srv.inject_event("5001", 3, 1, [{"piid": 1, "value": 9}])
+    srv.inject_props("5002", {(90, 1): 19.5})
+    assert await until(lambda: any(p.key == PropKey("5002", 90, 1) and p.value == 19.5 for p in rig.props))
+    assert not any(p.key.did == "5001" for p in rig.props[before_props:])
+    assert not any(e.did == "5001" for e in rig.events[before_events:])
+
+    # Un-excluding restores reachability and pushes
+    t.set_excluded([])
+    assert t.can_reach("5001")
+    srv.inject_props("5001", {(2, 1): False})
+    assert await until(lambda: any(p.key == PropKey("5001", 2, 1) and p.value is False for p in rig.props))
+
+    # Removing device in snapshot prunes _cache
+    t._cache[("stale_did", 2, 1)] = (True, 1.0)
+    t._set_devices([[1, "5001", "xiaomi.switch.t1", "lamp", "mesh", True]])
+    assert ("stale_did", 2, 1) not in t._cache

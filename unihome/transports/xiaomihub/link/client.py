@@ -8,11 +8,12 @@ import logging
 import os
 import secrets
 import stat
-import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from unihome.net.engine import cancel_tasks, configure_tcp_socket, safe_close_writer
 
 from . import codec as C
 
@@ -117,16 +118,7 @@ class LinkClient:
             self._reader, self._writer = await asyncio.open_unix_connection(ep.address)
         else:
             self._reader, self._writer = await asyncio.open_connection(ep.address, ep.port)
-            sock = self._writer.get_extra_info("socket")
-            if sock is not None:
-                try:
-                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                except OSError:
-                    pass
-                try:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                except OSError:
-                    pass
+            configure_tcp_socket(self._writer)
         cnonce = secrets.token_bytes(NONCE_LEN)
         self._writer.write(C.encode_frame(C.HELLO, 0, [C.VERSION, self._name, cnonce, 0]))
         await self._writer.drain()
@@ -208,14 +200,8 @@ class LinkClient:
                 fut.set_exception(LinkError("link closed"))
         self._pending.clear()
         w, self._writer = self._writer, None
-        if w is not None:
-            w.close()
-            try:
-                await asyncio.wait_for(w.wait_closed(), 0.5)
-            except (TimeoutError, OSError, ConnectionError):
-                pass
-        if others:
-            await asyncio.gather(*others, return_exceptions=True)
+        await safe_close_writer(w, timeout=0.5)
+        await cancel_tasks(others, exclude_current=True)
 
     # ---- loops ----------------------------------------------------------
     async def _read_loop(self) -> None:
@@ -237,7 +223,8 @@ class LinkClient:
                         reason = err
                         return
                 elif ftype == C.PING:
-                    self._writer.write(C.encode_frame(C.PONG, seq))
+                    if self._writer is not None:
+                        self._writer.write(C.encode_frame(C.PONG, seq))
                 elif ftype == C.BYE:
                     return
                 elif self._on_push is not None:

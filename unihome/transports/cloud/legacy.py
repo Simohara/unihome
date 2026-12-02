@@ -85,9 +85,12 @@ class LegacyAuth(_SessionOwner):
                 self._token = data
             self._loaded = True
 
-    async def session_token(self, *, relogin: bool = False) -> dict[str, Any]:
+    async def session_token(self, *, relogin: bool = False, failed_token: str | None = None) -> dict[str, Any]:
         async with self._lock:
             await self._load()
+            if relogin and failed_token is not None and self._token is not None:
+                if self._token.get("service_token") != failed_token:
+                    return self._token
             if relogin or not self._token:
                 await self._login()
             assert self._token is not None
@@ -264,10 +267,15 @@ class LegacyApi(CloudApi):
 
     async def _call(self, path: str, payload: dict[str, Any]) -> Any:
         try:
-            status, body = await self._post(path, payload, await self.auth.session_token())
+            tok = await self.auth.session_token()
+            status, body = await self._post(path, payload, tok)
             if status != 200:
-                status, body = await self._post(
-                    path, payload, await self.auth.session_token(relogin=True))
+                next_tok = (
+                    await self.auth.session_token(relogin=True, failed_token=tok.get("service_token"))
+                    if isinstance(self.auth, LegacyAuth)
+                    else await self.auth.session_token(relogin=True)
+                )
+                status, body = await self._post(path, payload, next_tok)
                 if status != 200:
                     raise AuthError(f"{path}: session rejected after re-login", status=status)
         except aiohttp.ClientError as e:

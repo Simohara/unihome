@@ -146,3 +146,13 @@ async def test_esphome_bluetooth_proxy_forwards_bthome_to_ble_adapter() -> None:
     assert vals[0x01] == 77
     assert vals[0x02] == 22.4
     await mgr.async_close()
+
+
+def test_parse_bthome_v1_rejects_non_finite_float() -> None:
+    import pytest
+    from unihome.ble.bthome import BTHomeError
+
+    # ctrl: dtype=2 (float), len=5 (1 obj byte + 4 float bytes) -> (2<<5)|5 = 0x45
+    nan_payload = bytes([0x45, 0x02]) + struct.pack("<f", float("nan"))
+    with pytest.raises(BTHomeError, match="non-finite"):
+        parse_bthome(BTHOME_V1_UUID16, nan_payload, mac="AA:BB:CC:DD:EE:10")

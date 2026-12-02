@@ -31,6 +31,13 @@ from unihome.core.types import (
     ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind,
 )
 from unihome.net.backoff import Backoff
+from unihome.net.engine import cancel_tasks
+from unihome.transports._common import (
+    mark_connected,
+    mark_error,
+    normalize_excluded,
+    parse_devices_bus_payload,
+)
 from unihome.transports.base import NotSupported, Transport, TransportError
 
 from . import protocol as P
@@ -107,6 +114,8 @@ class XiaomiHubTransport(Transport):
         self._nodes: dict[str, _Node] = {}
         self._did_by_nid: dict[str, str] = {}
         self._info_by_did: dict[str, dict[str, Any]] = {}
+        self._excluded: set[str] = set()
+        self._excluded_nids: set[str] = set()
         self._client: MqttClient | None = None
         self._cand: Candidate | None = None
         self._last_good: Candidate | None = None
@@ -144,19 +153,16 @@ class XiaomiHubTransport(Transport):
             await asyncio.wait_for(self._first_sweep.wait(), 15.0)
         except TimeoutError:
             pass
+        except asyncio.CancelledError:
+            await self.stop()
+            raise
 
     async def stop(self) -> None:
         self._stopping = True
         if self._unsub:
             self._unsub()
             self._unsub = None
-        for t in self._tasks:
-            t.cancel()
-        for t in self._tasks:
-            try:
-                await t
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+        await cancel_tasks(self._tasks, exclude_current=False)
         self._tasks = []
         if self._devices_handle:
             self._devices_handle.cancel()
@@ -196,6 +202,7 @@ class XiaomiHubTransport(Transport):
     # ---- discovery / session loop ------------------------------------
     async def _run(self) -> None:
         backoff = Backoff(self.cfg.rediscover_min_s, self.cfg.rediscover_max_s, jitter="spread")
+        stable_s = min(15.0, max(0.2, self.cfg.rediscover_max_s))
         while not self._stopping:
             try:
                 client = await self._find_and_connect()
@@ -210,14 +217,19 @@ class XiaomiHubTransport(Transport):
                     self._state = "searching"
                 await asyncio.sleep(backoff.next())
                 continue
-            backoff.reset()
+            connected_at = self._connected_at or time.monotonic()
             await client.closed.wait()
             reason = client.close_reason
             self._client = None
+            await client.close()
             self._on_disconnected()
             if reason is not None and not self._stopping:
                 self._note_error(type(reason).__name__)
-            await asyncio.sleep(1.0)
+            if (time.monotonic() - connected_at) >= stable_s:
+                backoff.reset()
+                await asyncio.sleep(min(1.0, self.cfg.rediscover_min_s))
+            else:
+                await asyncio.sleep(backoff.next())
 
     async def _find_and_connect(self) -> MqttClient | None:
         bridge = await self._probe_hub_http()
@@ -229,10 +241,7 @@ class XiaomiHubTransport(Transport):
                 self._client = client
                 self._connected_at = time.monotonic()
                 self._state = "connected"
-                self._last_error = ""
-                self.health.connected = True
-                self.health.last_ok = time.monotonic()
-                self.health.last_error = ""
+                mark_connected(self, state="connected", clock=lambda: self._connected_at or time.monotonic())
                 return client
         return None
 
@@ -315,14 +324,14 @@ class XiaomiHubTransport(Transport):
             self._state = "searching"
 
     def _note_error(self, msg: str) -> None:
-        self._last_error = msg
-        self.health.errors += 1
-        self.health.last_error = msg
+        mark_error(self, msg)
 
     # ---- HTTP extras --------------------------------------------------
     async def _http_loop(self) -> None:
-        while True:
+        while not self._stopping:
             await self._first_sweep.wait()
+            if self._stopping:
+                return
             try:
                 await self.refresh_http()
             except asyncio.CancelledError:
@@ -375,11 +384,23 @@ class XiaomiHubTransport(Transport):
         if changed:
             self._schedule_devices()
 
+    def set_excluded(self, excluded: Iterable[str]) -> None:
+        """Skip excluded DIDs in reachability checks and push decoding."""
+        self._excluded = normalize_excluded(excluded)
+        self._excluded_nids = {self._nid_for(d) for d in self._excluded}
+
+    def _is_excluded(self, did: str, nid: str | None = None) -> bool:
+        return (
+            did in self._excluded
+            or (nid is not None and nid in self._excluded_nids)
+            or self._nid_for(did) in self._excluded_nids
+        )
+
     def _on_devices(self, payload: Any) -> None:
-        try:
-            source, devices = payload
-        except (TypeError, ValueError):
+        parsed = parse_devices_bus_payload(payload)
+        if parsed is None:
             return
+        source, devices = parsed
         if source == self.kind:
             return
         self.register_dids(d.did for d in devices if getattr(d, "did", ""))
@@ -446,12 +467,16 @@ class XiaomiHubTransport(Transport):
         self._schedule_devices()
 
     def _on_state(self, nid: str, payload: bytes) -> None:
+        if nid in self._excluded_nids:
+            return
         upd = P.parse_state(payload)
         if upd is None:
             return
         try:
             node = self._node(nid)
         except KeyError:
+            return
+        if self._is_excluded(node.did, node.nid):
             return
         now = time.monotonic()
         if upd.mesh:
@@ -494,7 +519,8 @@ class XiaomiHubTransport(Transport):
         if node.online is want:
             return
         node.online = want
-        self.bus.publish(busmod.AVAILABILITY, (node.did, want, self.kind))
+        if not self._is_excluded(node.did, node.nid):
+            self.bus.publish(busmod.AVAILABILITY, (node.did, want, self.kind))
 
     # ---- discovery -> devices -----------------------------------------
     def _schedule_devices(self) -> None:
@@ -537,7 +563,12 @@ class XiaomiHubTransport(Transport):
         return self._device_infos()
 
     def can_reach(self, did: str) -> bool:
-        return self._connected and self._bridge_online is not False and self._nid_for(did) in self._nodes
+        return (
+            not self._is_excluded(did)
+            and self._connected
+            and self._bridge_online is not False
+            and self._nid_for(did) in self._nodes
+        )
 
     def _require_connected(self) -> MqttClient:
         if not self._connected or self._client is None:

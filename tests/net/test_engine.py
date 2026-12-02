@@ -11,8 +11,13 @@ from unihome.net import (
     Backoff,
     ReconnectingRunner,
     cancel_task,
+    cancel_tasks,
+    chunked,
+    extended_delay,
+    record_connected,
     record_error,
     record_rtt,
+    safe_close_writer,
     tcp_probe,
 )
 
@@ -98,3 +103,66 @@ async def test_reconnecting_runner_recovers_and_stops() -> None:
     assert runner.running is True
     await runner.stop()
     assert runner.running is False
+
+
+def test_extended_delay_chunked_and_record_connected() -> None:
+    b = Backoff(1.0, 60.0, jitter="none")
+    b.attempt = 10
+    assert extended_delay(b, 4) == 60.0
+    assert extended_delay(b, 5) == 60.0
+    assert extended_delay(b, 6) == 120.0
+    assert extended_delay(b, 8) == 300.0
+    assert extended_delay(b, 20) == 300.0
+    # Small max_s stays bounded
+    small = Backoff(0.01, 0.05, jitter="none")
+    assert extended_delay(small, 10) == 0.01
+
+    assert list(chunked([1, 2, 3, 4, 5], 2)) == [[1, 2], [3, 4], [5]]
+    assert list(chunked([], 3)) == []
+
+    h = SimpleNamespace(connected=False, state="idle", last_error="err", last_ok=None)
+    record_connected(h, clock=lambda: 42.0)
+    assert h.connected is True and h.state == "connected" and h.last_error == "" and h.last_ok == 42.0
+
+
+@pytest.mark.asyncio
+async def test_safe_close_writer_and_cancel_tasks() -> None:
+    closed = []
+
+    class _FakeWriter:
+        def close(self) -> None:
+            closed.append("close")
+
+        async def wait_closed(self) -> None:
+            await asyncio.sleep(10)
+
+    await safe_close_writer(_FakeWriter(), timeout=0.02)  # type: ignore[arg-type]
+    assert closed == ["close"]
+    await safe_close_writer(None)
+
+    t1 = asyncio.get_running_loop().create_task(asyncio.sleep(10))
+    t2 = asyncio.get_running_loop().create_task(asyncio.sleep(10))
+    await cancel_tasks([t1, None, t2], exclude_current=False)
+    assert t1.done() and t2.done()
+
+
+@pytest.mark.asyncio
+async def test_mqtt_client_unsubscribe_many() -> None:
+    from unihome.net.mqtt import MqttClient
+
+    sent_batches: list[list[str]] = []
+
+    class _FakeSession:
+        connected = True
+
+        async def unsubscribe(self, filters: list[str]) -> None:
+            sent_batches.append(list(filters))
+
+    c = MqttClient("127.0.0.1", client_id="cid", subscribe_chunk=2)
+    for t in ("t/1", "t/2", "t/3", "t/4", "t/5"):
+        c.add_subscription(t, 1)
+    c._connected.set()
+    c.session = _FakeSession()  # type: ignore[assignment]
+    await c.unsubscribe_many(["t/1", "t/2", "t/3", "t/4", "t/5", "t/1"])
+    assert sent_batches == [["t/1", "t/2"], ["t/3", "t/4"], ["t/5"]]
+    assert c._subs == {}

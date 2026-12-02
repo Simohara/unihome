@@ -40,10 +40,14 @@ class OneShotBrowser:
     async def browse(self, service: str, timeout: float) -> list[bytes]:
         loop = asyncio.get_running_loop()
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-        sock.bind(("0.0.0.0", 0))  # ephemeral port: query only, never a responder
-        transport, proto = await loop.create_datagram_endpoint(_Collector, sock=sock)
+        try:
+            sock.setblocking(False)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            sock.bind(("0.0.0.0", 0))  # ephemeral port: query only, never a responder
+            transport, proto = await loop.create_datagram_endpoint(_Collector, sock=sock)
+        except BaseException:
+            sock.close()
+            raise
         try:
             query = build_ptr_query(service)
             gap = timeout / (self.repeats + 1)

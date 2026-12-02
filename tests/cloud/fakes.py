@@ -316,8 +316,11 @@ class FakeBroker:
                         codes.append(q)
                     w.write(packet(SUBACK, 0, pid + bytes(codes)))
                 elif ptype == UNSUBSCRIBE:
-                    (tl,) = struct.unpack_from("!H", body, 2)
-                    c["subs"].pop(body[4:4 + tl].decode(), None)
+                    pos = 2
+                    while pos < len(body):
+                        (tl,) = struct.unpack_from("!H", body, pos)
+                        c["subs"].pop(body[pos + 2:pos + 2 + tl].decode(), None)
+                        pos += 2 + tl
                     w.write(packet(UNSUBACK, 0, body[:2]))
                 elif ptype == PUBLISH:
                     topic, payload, qos, retain, dup, pid = decode_publish(flags, body)
