@@ -613,20 +613,29 @@ class UniHomeRuntime:
 
     async def async_apply_customizes(self, rules: dict[str, Any]) -> int:
         """Apply user per-model customizes rules live and rebuild matching devices."""
-        from unihome.core.customizes.store import set_user_customizes
+        import fnmatch
 
+        from unihome.core.customizes.store import get_user_customizes, set_user_customizes
+
+        old_rules = get_user_customizes() or {}
+        affected_models = {str(k).partition(":")[0] for k in old_rules} | {str(k).partition(":")[0] for k in rules}
         set_user_customizes(rules)
-        models = {str(k).partition(":")[0] for k in rules}
         rebuilt = 0
-        for did in list(self.hub.devices):
-            if did in self.excluded:
-                continue
-            info = self.hub.device(did)
-            if info is not None and (not models or info.model in models or any(
-                any(ch in m for ch in "*?[") for m in models
-            )):
-                await self._rebuild_entities(did)
-                rebuilt += 1
+        if affected_models:
+            for did in list(self.hub.devices):
+                if did in self.excluded:
+                    continue
+                info = self.hub.device(did)
+                model = getattr(info, "model", "") or ""
+                if info is not None and (
+                    model in affected_models
+                    or any(
+                        any(ch in m for ch in "*?[") and fnmatch.fnmatchcase(model, m)
+                        for m in affected_models
+                    )
+                ):
+                    await self._rebuild_entities(did)
+                    rebuilt += 1
         self.panel_push("devices", self.devices_payload())
         return rebuilt
 

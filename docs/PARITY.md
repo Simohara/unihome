@@ -93,7 +93,7 @@ Legend: **Y** supported, **P** partial, **N** not supported, **-** not applicabl
 | `system_health` integration | N | Y | N | Y (cloud status, active paths, online devices, entity count) |
 | Debounced repair issues | N | N | N (persistent notification flaps) | Y (login expired, central hub down >60s, cert renewal failed; auto-clears) |
 | Standalone local-only setup | Y (host/token) | Y (host/token) | N | Y (`MODE_LOCAL` isolated from cloud auto-import and cloud transports) |
-| Multi-account in single entry | N (1 cloud entry) | 1 per account | 1 per account | Y (several accounts merged by `did` in one entry) |
+| Cloud account per entry | N (1 cloud entry) | 1 per account | 1 per account | 1 active cloud account per entry with one-click account switching (`切换账号`) |
 | Independent `xiaomi_home` storage discovery | N | N | - | Y (`import_xh.py`: SHA-256 verified token & cert discovery with independent `client_id` rotation) |
 | Seamless Migration & Rollback Assistant | N | N | N | Y (`migration.py`, `migration-view.js`, `unihome migrate` CLI: scan 6 source integrations, SHA-256 backups, lossless one-click rollback) |
 | Multi-Ecosystem Protocol Hub | N | N | N | Y (`ecosystems.py`, `ecosystems-view.js`: Thread/OTBR, Zigbee, Aqara, Matter, HomeKit, BLE, LAN IoT) |

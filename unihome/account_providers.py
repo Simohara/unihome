@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import ipaddress
 import logging
 import os
 import shutil
@@ -32,6 +33,31 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 
 from unihome.core.types import DeviceInfo
+
+try:
+    from unihome.transports.central_mips.certs import CertsUnavailable as _CertsUnavailable
+except ImportError:
+    class _CertsUnavailable(Exception):  # type: ignore[no-redef]
+        pass
+
+
+class CertPinMismatchError(_CertsUnavailable):
+    """Stored TOFU pin for a central hub does not match the live leaf certificate."""
+
+    def __init__(
+        self,
+        hub_key: str,
+        expected_sha256: str,
+        actual_sha256: str,
+        message: str | None = None,
+    ) -> None:
+        self.hub_key = hub_key
+        self.expected_sha256 = expected_sha256
+        self.actual_sha256 = actual_sha256
+        super().__init__(
+            message
+            or f"central hub {hub_key} certificate pin mismatch: expected {expected_sha256}, got {actual_sha256}"
+        )
 
 _LOG = logging.getLogger(__name__)
 
@@ -237,12 +263,33 @@ def ha_xiaomi_home_ca_paths(config_dir: str) -> list[str]:
     return [os.path.join(config_dir, ".storage", "xiaomi_home", "cert", "mihome_ca.cert")]
 
 
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _hub_key(hub: Mapping[str, Any]) -> str:
+    """Stable hub key: hub_id -> non-IP name -> host:port (or host)."""
+    hub_id = str(hub.get("hub_id") or "").strip()
+    if hub_id:
+        return hub_id
+    name = str(hub.get("name") or "").strip()
+    if name and not _is_ip(name):
+        return name
+    host = str(hub.get("host") or "").strip()
+    port = hub.get("port")
+    return f"{host}:{int(port)}" if port else host
+
+
 class PinningCertProvider:
     """Async ``get_certs()`` for the central transport: client cert from ``base``, CA from
     ``ca_pem`` (options) or the stored pin for the hub, else pinned on first contact."""
 
     def __init__(self, base: Any, *, hubs: Iterable[Mapping[str, Any]] = (), ca_pem: str | bytes | None = None,
-                 pins: dict[str, dict[str, str]] | None = None,
+                 pins: dict[str, dict[str, Any]] | None = None,
                  persist: Callable[[str, Any], Any] | None = None,
                  fetch: FetchFn | None = None, timeout: float = 5.0,
                  root_paths: Iterable[str] = ()) -> None:
@@ -296,45 +343,175 @@ class PinningCertProvider:
                 return pem
         return b""
 
+    def _lookup_pin(self, hub: Mapping[str, Any]) -> tuple[str | None, Mapping[str, Any] | None]:
+        key = _hub_key(hub)
+        pin = self.pins.get(key)
+        if isinstance(pin, Mapping) and pin.get("ca_pem"):
+            return key, pin
+        host = str(hub.get("host") or "").strip()
+        raw_port = hub.get("port")
+        port = int(raw_port) if raw_port else None
+        hp = f"{host}:{port}" if host and port else ""
+        if hp and hp != key:
+            pin = self.pins.get(hp)
+            if isinstance(pin, Mapping) and pin.get("ca_pem") and pin.get("hub_key") in (None, "", key):
+                return hp, pin
+        if host and host not in (key, hp):
+            pin = self.pins.get(host)
+            if isinstance(pin, Mapping) and pin.get("ca_pem"):
+                p_key = pin.get("hub_key")
+                p_port = pin.get("port")
+                if p_key not in (None, "", key):
+                    return None, None
+                if p_port is not None and port is not None and int(p_port) != port:
+                    return None, None
+                return host, pin
+        return None, None
+
+    def _record_pin(self, hub: Mapping[str, Any], pem: bytes) -> dict[str, Any]:
+        key = _hub_key(hub)
+        host = str(hub.get("host") or "").strip()
+        raw_port = hub.get("port")
+        fp = fingerprint(pem)
+        rec: dict[str, Any] = {"ca_pem": pem.decode("ascii"), "sha256": fp, "hub_key": key, "host": host}
+        if raw_port:
+            rec["port"] = int(raw_port)
+        self.pins[key] = rec
+        if host and host != key:
+            existing_host = self.pins.get(host)
+            if existing_host is None or (isinstance(existing_host, Mapping) and existing_host.get("hub_key") == key):
+                self.pins[host] = dict(rec)
+        return rec
+
+    async def _persist_pins(self) -> None:
+        if self._persist is not None:
+            res = self._persist("central_pins", dict(self.pins))
+            if inspect.isawaitable(res):
+                await res
+
+    async def _fetch_hub_pem(self, hub: Mapping[str, Any], bundle: Any) -> bytes:
+        host = str(hub["host"])
+        raw_port = hub.get("port")
+        first_port = int(raw_port or 18883)
+        cand_ports = [first_port]
+        if not raw_port and 8883 not in cand_ports:
+            cand_ports.append(8883)
+        elif first_port in (8883, 18883):
+            alt = 18883 if first_port == 8883 else 8883
+            if alt not in cand_ports:
+                cand_ports.append(alt)
+        for port in cand_ports:
+            try:
+                pem = await self._fetch(host, port, bundle, self._timeout)
+                if pem:
+                    return pem
+            except (TimeoutError, OSError, ssl.SSLError) as exc:
+                _LOG.info("central hub %s:%s: certificate not fetched (%s)", host, port, type(exc).__name__)
+                continue
+        return b""
+
     async def _pinned_ca(self, bundle: Any) -> bytes:
         async with self._lock:
             for hub in self._hubs:
-                pin = self.pins.get(str(hub["host"]))
+                _k, pin = self._lookup_pin(hub)
                 if pin and pin.get("ca_pem"):
                     return _b(pin["ca_pem"])
             for hub in self._hubs:
-                host = str(hub["host"])
-                raw_port = hub.get("port")
-                first_port = int(raw_port or 18883)
-                cand_ports = [first_port]
-                if not raw_port and 8883 not in cand_ports:
-                    cand_ports.append(8883)
-                elif first_port in (8883, 18883):
-                    alt = 18883 if first_port == 8883 else 8883
-                    if alt not in cand_ports:
-                        cand_ports.append(alt)
-                pem = b""
-                for port in cand_ports:
-                    try:
-                        pem = await self._fetch(host, port, bundle, self._timeout)
-                        break
-                    except (TimeoutError, OSError, ssl.SSLError) as exc:
-                        _LOG.info("central hub %s:%s: certificate not fetched (%s)", host, port, type(exc).__name__)
-                        continue
+                pem = await self._fetch_hub_pem(hub, bundle)
                 if not pem:
                     continue
                 root = mijia_root_from(pem)
                 if root:   # the hub sent the known root: no trust-on-first-use needed
                     return root
-                fp = fingerprint(pem)
-                self.pins[host] = {"ca_pem": pem.decode("ascii"), "sha256": fp}
-                _LOG.warning("central hub %s: pinned certificate sha256=%s (trust on first use)", host, fp)
-                if self._persist is not None:
-                    res = self._persist("central_pins", dict(self.pins))
-                    if inspect.isawaitable(res):
-                        await res
+                rec = self._record_pin(hub, pem)
+                _LOG.warning("central hub %s: pinned certificate sha256=%s (trust on first use)",
+                             rec["hub_key"], rec["sha256"])
+                await self._persist_pins()
                 return pem
         return b""
+
+    async def verify_or_pin(
+        self,
+        hub: Mapping[str, Any] | str | None = None,
+        port: int | None = None,
+        *,
+        pem: bytes | None = None,
+        bundle: Any = None,
+    ) -> bytes:
+        """Verify a live hub certificate against the stored pin, or pin on first contact.
+
+        Raises :class:`CertPinMismatchError` if a non-root leaf certificate differs from an
+        existing pin for the same hub identity instead of silently overwriting it."""
+        if isinstance(hub, str):
+            hub_dict: dict[str, Any] = {"host": hub}
+            if port:
+                hub_dict["port"] = int(port)
+        elif isinstance(hub, Mapping):
+            hub_dict = dict(hub)
+        elif self._hubs:
+            hub_dict = dict(self._hubs[0])
+        else:
+            raise _CertsUnavailable("central hub CA unknown and no hub to pin")
+
+        async with self._lock:
+            if pem is None:
+                if bundle is None and self._base is not None:
+                    try:
+                        bundle = await self._bundle()
+                    except _CertsUnavailable:
+                        bundle = None
+                pem = await self._fetch_hub_pem(hub_dict, bundle)
+                if not pem:
+                    raise _CertsUnavailable(f"central hub {_hub_key(hub_dict)}: certificate not fetched")
+            root = mijia_root_from(pem)
+            if root:
+                return root
+            actual_fp = fingerprint(pem)
+            key = _hub_key(hub_dict)
+            _pin_key, existing = self._lookup_pin(hub_dict)
+            if existing is not None:
+                expected_fp = str(existing.get("sha256") or "")
+                if not expected_fp and existing.get("ca_pem"):
+                    expected_fp = fingerprint(_b(existing["ca_pem"]))
+                if expected_fp and actual_fp != expected_fp:
+                    raise CertPinMismatchError(key, expected_fp, actual_fp)
+                return _b(existing.get("ca_pem")) or pem
+            rec = self._record_pin(hub_dict, pem)
+            _LOG.warning("central hub %s: pinned certificate sha256=%s (trust on first use)",
+                         rec["hub_key"], actual_fp)
+            await self._persist_pins()
+            return pem
+
+    def retrust(self, hub_key: str | None = None) -> bool:
+        """Explicitly clear stored pin(s) so the hub can be re-pinned on next contact."""
+        removed = False
+        if hub_key is not None:
+            target = str(hub_key).strip()
+            for k in list(self.pins):
+                v = self.pins.get(k)
+                if k == target or (isinstance(v, Mapping) and v.get("hub_key") == target):
+                    del self.pins[k]
+                    removed = True
+        elif self._hubs:
+            targets = {_hub_key(h) for h in self._hubs}
+            for k in list(self.pins):
+                v = self.pins.get(k)
+                if k in targets or (isinstance(v, Mapping) and v.get("hub_key") in targets):
+                    del self.pins[k]
+                    removed = True
+        elif self.pins:
+            self.pins.clear()
+            removed = True
+        if removed and self._persist is not None:
+            res = self._persist("central_pins", dict(self.pins))
+            if inspect.isawaitable(res):
+                try:
+                    asyncio.get_running_loop().create_task(res)
+                except RuntimeError:
+                    close = getattr(res, "close", None)
+                    if callable(close):
+                        close()
+        return removed
 
     def report_auth_failure(self) -> Any:
         """The hub refused the client cert: let the cert's owner renew it."""
