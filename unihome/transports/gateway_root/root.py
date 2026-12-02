@@ -135,10 +135,10 @@ class LocalExecRunner:
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            await kill_process(proc)
+            await kill_process(proc, terminate_timeout=0.0)
             return ShellResult(stdout="", stderr="timed out", exit_code=124)
         except BaseException:
-            await kill_process(proc)
+            await kill_process(proc, terminate_timeout=0.0)
             raise
         return ShellResult(
             stdout=out.decode("utf-8", "replace").strip(),

@@ -5,6 +5,21 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.9] - 2026-12-03
+
+### Fixed & Optimized
+
+* **Automatic Cloud Standby & Fallback Restoration (`__init__.py`, `stack_adapter.py`, `websocket.py`, `cloud.py`)**:
+  - Restored automatic `cloud_mqtt` and `cloud_http` standby connections whenever cloud transports are set to `"auto"` (`None`) or `"on"` (`True`) and a saved UniHome cloud session exists, ensuring local link outages fail over seamlessly to Xiaomi Cloud instead of losing device connectivity; explicit `"off"` (`enabled: False` on both) continues to isolate local-only entries.
+  - Completing QR or OAuth cloud login in the UniHome Panel now promotes `entry.data["mode"]` from `local` to `cloud`, resets `MODE_LOCAL` transport disables back to `"auto"`, and reloads the stack cleanly; fixed concurrent `async_login_poll` / `async_oauth_submit` sync races.
+* **Shared Utilities & Code Deduplication (`_util.py`, `entity.py`, `transports/_common.py`, `net/engine.py`, `cli/migrate_backup.py`)**:
+  - Extracted shared HA integration helpers (`custom_components/unihome/_util.py`), 8 shared entity/platform setup & state helpers across `entity.py` and 14 HA platform modules, shared transport exclusion/health/socket/chunking helpers (`unihome/transports/_common.py`, `unihome/net/engine.py`, `unihome/net/backoff.py`), and shared CLI backup/table/JSON helpers (`unihome/cli/_common.py`, `unihome/cli/migrate_backup.py`).
+* **Universal Transport Exclusion & Failover Hardening (`router.py`, `transports/`, `platforms/`)**:
+  - Extended `set_excluded(excluded)` across `XiaomiHubTransport`, `LinkedXiaomiHubTransport`, `GatewayRootTransport`, `MqttBridge`, and `CloudHttpTransport` so all 6 transports consistently skip excluded DIDs.
+  - Allowed `Router._explore()` to probe `HALF_OPEN` faster local paths so recovered local hubs automatically reclaim primary routing, fixed hedge pre-start cancellation slot release, bounded tracked router DIDs (`max_tracked_devices = 8192`) with LRU eviction, and deduplicated concurrent 401 OAuth/legacy token refreshes under lock.
+* **CPU, Memory & Resource Leak Reduction (`runtime.py`, `bus.py`, `spec.py`, `frontend/`, `platforms/`, `daemon/`)**:
+  - Replaced repeated `copy.deepcopy` in `merged_options` / `UniHomeRuntime.option()` with `fast_copy` + identity-guarded caching, switched `EventBus._subs` to copy-on-write tuples for zero-allocation `publish()`, pruned per-DID runtime/listener state on `async_drop_device()`, bounded BLE/spec caches, closed raw UDP/TCP/Telnet sockets & subprocesses on all error/cancel paths across transports and platforms, and cleared pending frontend timers/rAFs on disconnect.
+
 ## [0.1.8] - 2026-12-03
 
 ### Fixed

@@ -151,16 +151,23 @@ async def kill_process(proc: Any, *, terminate_timeout: float = 1.5) -> None:
     if proc is None:
         return
     if getattr(proc, "returncode", None) is None:
-        with contextlib.suppress(ProcessLookupError, OSError):
-            proc.terminate()
-        try:
-            await asyncio.wait_for(proc.wait(), terminate_timeout)
-            return
-        except (TimeoutError, Exception):
+        term = getattr(proc, "terminate", None)
+        if terminate_timeout > 0 and callable(term):
             with contextlib.suppress(ProcessLookupError, OSError):
-                proc.kill()
-    with contextlib.suppress(Exception):
-        await proc.wait()
+                term()
+            try:
+                await asyncio.wait_for(proc.wait(), terminate_timeout)
+                return
+            except (TimeoutError, Exception):
+                pass
+        kill_fn = getattr(proc, "kill", None)
+        if callable(kill_fn):
+            with contextlib.suppress(ProcessLookupError, OSError):
+                kill_fn()
+    wait_fn = getattr(proc, "wait", None)
+    if callable(wait_fn):
+        with contextlib.suppress(Exception):
+            await wait_fn()
 
 
 class ReconnectingRunner:
