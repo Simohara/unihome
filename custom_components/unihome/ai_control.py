@@ -289,7 +289,8 @@ class AiManager:
 
     async def command(self, text: str, *, lang: str | None, source: str,
                       dry_run: bool = False) -> dict[str, Any]:
-        await self.ensure_ready()
+        if self.service.try_fast(text, source=source) is None:
+            await self.ensure_ready()          # a simple command needs no endpoint lookup
         out = await self.service.command(text, lang=lang, source=source, dry_run=dry_run)
         if not dry_run and source in SPEAK_SOURCES:
             self.voice.spawn_answer(str(out.get("answer") or ""), lang)
