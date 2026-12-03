@@ -195,6 +195,57 @@ def scan_functions(
     return out
 
 
+# ------------------------------------------------------------------- tables
+
+
+_WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "dict", "MappingProxyType"})
+
+
+def scan_tables(
+    files: Iterable[Path], root: Path = ROOT, min_items: int = 5
+) -> list[list[Site]]:
+    """Module or class level literal dicts/lists/sets that are copied verbatim."""
+    groups: dict[str, list[Site]] = defaultdict(list)
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Module | ast.ClassDef):
+                continue
+            for stmt in node.body:
+                if isinstance(stmt, ast.Assign):
+                    targets, value = stmt.targets, stmt.value
+                elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                    targets, value = [stmt.target], stmt.value
+                else:
+                    continue
+                inner = value
+                if isinstance(inner, ast.Call):
+                    fname = ast.unparse(inner.func).rsplit(".", 1)[-1]
+                    if fname not in _WRAPPERS or not inner.args:
+                        continue
+                    inner = inner.args[0]  # frozenset({...}), tuple([...])
+                if isinstance(inner, ast.Dict):
+                    n = len(inner.keys)
+                elif isinstance(inner, ast.List | ast.Set | ast.Tuple):
+                    n = len(inner.elts)
+                else:
+                    continue
+                if n < min_items:
+                    continue
+                key = hashlib.sha1(ast.dump(inner).encode()).hexdigest()
+                name = ast.unparse(targets[0])
+                groups[key].append(
+                    Site(rel, stmt.lineno, stmt.end_lineno or stmt.lineno, name)
+                )
+    out = [sorted(g, key=lambda s: (s.path, s.start)) for g in groups.values() if len(g) > 1]
+    out.sort(key=lambda g: (-(len(g) - 1) * g[0].lines, g[0].path, g[0].start))
+    return out
+
+
 # ------------------------------------------------------------------ windows
 
 _SKIP_TOK = {
@@ -226,6 +277,9 @@ def normalized_tokens(text: str) -> list[tuple[str, int]]:
     return out
 
 
+_DATA_TOKENS = frozenset(
+    {"S", "0", "N", ",", ":", "[", "]", "{", "}", "(", ")", "-", "True", "False", "None"}
+)
 _KEYWORDS = set(keyword.kwlist) | {"self", "cls"}
 _FSTRING_TYPES = {
     getattr(tokenize, n) for n in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END")
@@ -246,7 +300,13 @@ def scan_windows(
             continue
         toks[rel] = t
         seq = [s for s, _ in t]
+        # literal tables (dicts/lists of strings and numbers) are data, not code
+        code = [0]
+        for s in seq:
+            code.append(code[-1] + (s not in _DATA_TOKENS))
         for i in range(0, len(seq) - window + 1):
+            if code[i + window] - code[i] < window // 10:
+                continue
             h = hash(tuple(seq[i : i + window]))
             index[h].append((rel, i))
     # pairs of (a, b) start positions; extend greedily into maximal runs
@@ -349,21 +409,27 @@ def _owners(group: Sequence[Site]) -> str:
 
 
 def render_markdown(
-    funcs: list[list[Site]], wins: list[list[Site]], limit: int = 60
+    funcs: list[list[Site]],
+    wins: list[list[Site]],
+    limit: int = 60,
+    tables: list[list[Site]] | None = None,
 ) -> str:
+    tables = tables or []
     lines: list[str] = []
     dup_f = sum((len(g) - 1) * g[0].lines for g in funcs)
     dup_w = sum(sum(s.lines for s in g[1:]) for g in wins)
+    dup_t = sum((len(g) - 1) * g[0].lines for g in tables)
     lines.append(
         f"Function groups: {len(funcs)} (about {dup_f} duplicated lines). "
-        f"Token-window groups: {len(wins)} (about {dup_w} duplicated lines)."
+        f"Token-window groups: {len(wins)} (about {dup_w} duplicated lines). "
+        f"Copied literal tables: {len(tables)} (about {dup_t} duplicated lines)."
     )
     lines.append("")
     by_owner: dict[str, int] = defaultdict(int)
     for g in funcs:
         for o in {owner_of(s.path) for s in g}:
             by_owner[o] += 1
-    for g in wins:
+    for g in [*wins, *tables]:
         for o in {owner_of(s.path) for s in g}:
             by_owner[o] += 1
     lines.append("| owner | groups touching it |")
@@ -393,6 +459,14 @@ def render_markdown(
     if len(wins) > limit:
         lines.append(f"| | | | | ... {len(wins) - limit} smaller groups |")
     lines.append("")
+    lines.append("### Copied literal tables")
+    lines.append("")
+    lines.append("| # | copies | lines each | owners | sites |")
+    lines.append("| ---: | ---: | ---: | --- | --- |")
+    for i, g in enumerate(tables[:limit], 1):
+        sites = "<br>".join(s.label() for s in g)
+        lines.append(f"| T{i} | {len(g)} | {g[0].lines} | {_owners(g)} | {sites} |")
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -407,15 +481,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     files = list(iter_files(ns.paths))
     funcs = scan_functions(files, min_lines=ns.min_lines)
     wins = scan_windows(files, window=ns.window)
+    tables = scan_tables(files)
     if ns.json:
         def enc(gs: list[list[Site]]) -> list[list[dict[str, object]]]:
             return [
                 [{**s.__dict__, "owner": owner_of(s.path)} for s in g] for g in gs
             ]
-        json.dump({"functions": enc(funcs), "windows": enc(wins)}, sys.stdout, indent=1)
+        json.dump({"functions": enc(funcs), "windows": enc(wins), "tables": enc(tables)}, sys.stdout, indent=1)
         print()
     else:
-        print(render_markdown(funcs, wins, limit=ns.limit))
+        print(render_markdown(funcs, wins, limit=ns.limit, tables=tables))
     return 0
 
 
