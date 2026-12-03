@@ -134,6 +134,7 @@ class CentralMipsTransport(Transport):
         self._inflight = asyncio.Semaphore(16)
         self._read_inflight = asyncio.Semaphore(3)
         self._last_op_rtt_ms: dict[str, float] = {}
+        self._rtt_seed = False
         self._deferred_devices: tuple[dict[str, DeviceInfo], dict[str, DeviceInfo]] | None = None
         self._devices: dict[str, DeviceInfo] = {}
         self._subscribed: set[str] = set()
@@ -568,6 +569,12 @@ class CentralMipsTransport(Transport):
         self._record_error(msg)
 
     def _on_ping_rtt(self, rtt_ms: float) -> None:
+        if self._rtt_seed:
+            # The number shown so far came from a request (the device list takes seconds on
+            # a busy hub). Averaging a real ping into it left the path "spiky" for minutes
+            # after every reconnect; the first ping is the link RTT, so it replaces it.
+            self._rtt_seed = False
+            self.health.rtt_ms_ewma = None
         self._record_rtt(rtt_ms)
 
     # ------------------------------------------------------------------ requests
@@ -611,6 +618,8 @@ class CentralMipsTransport(Transport):
                 raise AmbiguousTransportError(str(exc)) from exc
             raise TransportError(str(exc)) from exc
         # Only seed RTT when ping hasn't populated it yet; ongoing link RTT comes from MQTT PING.
+        if self.health.rtt_ms_ewma is None:
+            self._rtt_seed = True          # a request time, not a link time: the first ping replaces it
         self._record_rtt(wire_ms, alpha=1.0, preserve_existing=True)
         return result
 

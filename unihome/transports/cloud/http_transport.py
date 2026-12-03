@@ -11,16 +11,23 @@ from unihome.core.bus import EventBus
 from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, TransportKind
 from unihome.net.backoff import Backoff
 from unihome.net.engine import cancel_task
+from unihome.net.pathlog import warn_path
 from unihome.transports._common import normalize_excluded
-from unihome.transports.base import Transport, TransportError
+from unihome.transports.base import DeviceOffline, Transport, TransportError
 from unihome.transports.cloud.api import CloudApi
 
 T = TypeVar("T")
 _EWMA = 0.2
+SLOW_S = 3.0   # one cloud call slower than this is logged (once per window) with what it was
 
 
 class CloudHttpTransport(Transport):
     kind = TransportKind.CLOUD_HTTP
+
+    @property
+    def read_batch(self) -> int:  # type: ignore[override]
+        """One cloud call carries as many keys as the API allows (a refresh is one round trip)."""
+        return max(1, int(getattr(self.api, "max_batch", 100) or 100))
 
     def __init__(self, bus: EventBus, api: CloudApi, *, list_on_start: bool = True,
                  initial_devices: Iterable[DeviceInfo] = (), retry_delay_s: float = 5.0,
@@ -68,10 +75,16 @@ class CloudHttpTransport(Transport):
         self.health.connected = False
         self.health.state = "idle"
 
-    async def _timed(self, coro: Awaitable[T]) -> T:
+    async def _timed(self, coro: Awaitable[T], what: str = "request") -> T:
         t0 = self._clock()
         try:
             res = await coro
+        except DeviceOffline:
+            # the cloud answered; the device is offline. The path is fine: keep its health
+            # (no error, no disconnect) and let the router move on.
+            now = self._clock()
+            self._record_rtt((now - t0) * 1000.0, alpha=_EWMA, clock=lambda: now, update_state=True)
+            raise
         except TransportError as e:
             self._record_error(e, disconnect=True)
             raise
@@ -79,8 +92,11 @@ class CloudHttpTransport(Transport):
             self._record_error(type(e).__name__, disconnect=True)
             raise TransportError(f"cloud request failed: {type(e).__name__}") from e
         now = self._clock()
-        self.health.last_error = ""
+        # last_error stays: with 70 devices polled, the next call succeeds a moment after a
+        # failure and would erase the reason before anyone saw it. A new error replaces it.
         self._record_rtt((now - t0) * 1000.0, alpha=_EWMA, clock=lambda: now, update_state=True)
+        if now - t0 >= SLOW_S:
+            warn_path(self.health, "slow", "SlowCall", f"{what} took {now - t0:.1f} s")
         return res
 
     def set_excluded(self, excluded: Iterable[str]) -> None:
@@ -88,7 +104,7 @@ class CloudHttpTransport(Transport):
         self._excluded = normalize_excluded(excluded)
 
     async def list_devices(self) -> list[DeviceInfo]:
-        devs = await self._timed(self.api.device_list())
+        devs = await self._timed(self.api.device_list(), "device list")
         self._devices = {d.did: d for d in devs}
         self.bus.publish(topics.DEVICES, (self.kind, list(devs)))
         for d in devs:
@@ -107,13 +123,13 @@ class CloudHttpTransport(Transport):
         keys = list(keys)
         if not keys:
             return []
-        return await self._timed(self.api.prop_get(keys, self.kind))
+        return await self._timed(self.api.prop_get(keys, self.kind), f"read of {len(keys)} props")
 
     async def set_props(self, values: Iterable[PropValue]) -> list[PropValue]:
         values = list(values)
         if not values:
             return []
-        return await self._timed(self.api.prop_set(values, self.kind))
+        return await self._timed(self.api.prop_set(values, self.kind), f"write of {len(values)} props")
 
     async def call_action(self, call: ActionCall) -> dict[str, Any]:
-        return await self._timed(self.api.action(call))
+        return await self._timed(self.api.action(call), "action")

@@ -320,6 +320,7 @@ def health_rows(stack: Any) -> list[dict[str, Any]]:
             "rtt_ms": getattr(h, "rtt_ms_ewma", None),
             "errors": int(getattr(h, "errors", 0) or 0),
             "last_error": str(getattr(h, "last_error", "") or "")[:200],
+            "last_error_type": str(getattr(h, "last_error_type", "") or "")[:80],
             "state": str(getattr(h, "state", "") or ""),
             "push": bool(getattr(t, "supports_push", False)),
         }
@@ -329,7 +330,8 @@ def health_rows(stack: Any) -> list[dict[str, Any]]:
     for row in (status_rows() if callable(status_rows) else []):
         k = row["kind"]
         seen.add(k)
-        base = {"connected": False, "rtt_ms": None, "errors": 0, "last_error": "", "state": "", "push": False}
+        base = {"connected": False, "rtt_ms": None, "errors": 0, "last_error": "", "last_error_type": "",
+                "state": "", "push": False}
         rows.append({**row, **base, **live.get(k, {})})
     for k, h in live.items():
         if k not in seen:

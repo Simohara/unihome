@@ -98,7 +98,9 @@ async def test_cloud_mqtt_sets_real_ssl_attr_and_reports_connect_error(cloud):
             await asyncio.sleep(0.05)
         assert t.health.errors >= 1
         assert t.health.last_error
-        assert t.health.state != "connecting"
+        # R9 links: the client keeps retrying with backoff, so the path says so (it showed
+        # "idle" here before, which read as "not trying")
+        assert t.health.state == "connecting" and not t.health.connected
     finally:
         await t.stop()
         await oauth.close()

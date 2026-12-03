@@ -409,6 +409,7 @@ class MqttSession:
         self.last_tx = 0.0
         self.ping_rtt_ms: float | None = None
         self._ping_sent: float | None = None
+        self._ping_busy = 0.0           # reader time spent in handlers while a ping is out
         self.receive_maximum: int = 65535
         self._pub_sem: asyncio.Semaphore = asyncio.Semaphore(65535)
 
@@ -543,11 +544,15 @@ class MqttSession:
             pw.set_exception(err)
 
     # -- sending
-    async def send(self, data: bytes) -> None:
+    async def send(self, data: bytes, *, on_write: Callable[[], None] | None = None) -> None:
+        """Write one packet. ``on_write`` runs inside the write lock, right before the bytes
+        go out, so a timing taken there leaves out the wait for the lock."""
         if self._closed or self.writer is None:
             raise MqttError("not connected")
         async with self._wlock:
             try:
+                if on_write is not None:
+                    on_write()
                 self.writer.write(data)
                 await self.writer.drain()
             except (OSError, RuntimeError) as exc:
@@ -613,9 +618,8 @@ class MqttSession:
             return await asyncio.wait_for(asyncio.shield(self._ping_wait), timeout)
         fut: asyncio.Future[float] = loop.create_future()
         self._ping_wait = fut
-        self._ping_sent = loop.time()
         try:
-            await self.send(bytes((PINGREQ, 0)))
+            await self.send(bytes((PINGREQ, 0)), on_write=self._stamp_ping)
             return await asyncio.wait_for(fut, timeout)
         finally:
             if self._ping_wait is fut:
@@ -631,10 +635,17 @@ class MqttSession:
         reader = self.reader
         assert reader is not None
         loop = asyncio.get_running_loop()
+        proc_start = read_start = loop.time()
         try:
             while True:
+                read_start = loop.time()
                 hdr, body = await read_packet(reader, self.max_packet)
                 self.last_rx = loop.time()
+                if self._ping_sent is not None:
+                    # time this task spent in the previous packet's handlers after the ping
+                    # went out: the reply could not be read before that was done
+                    self._ping_busy += max(0.0, read_start - max(proc_start, self._ping_sent))
+                proc_start = self.last_rx
                 kind = hdr & 0xF0
                 if kind == PUBLISH:
                     try:
@@ -664,7 +675,7 @@ class MqttSession:
                         fut.set_result(body)
                 elif kind == PINGRESP:
                     if self._ping_sent is not None:
-                        rtt = max(0.0, (loop.time() - self._ping_sent) * 1000.0)
+                        rtt = max(0.0, (loop.time() - self._ping_sent - self._ping_busy) * 1000.0)
                         self.ping_rtt_ms = rtt if self.ping_rtt_ms is None else 0.7 * self.ping_rtt_ms + 0.3 * rtt
                         self._ping_sent = None
                         pw, self._ping_wait = self._ping_wait, None
@@ -700,6 +711,12 @@ class MqttSession:
         await self.send(build_ack(PUBREC, msg.packet_id))
         return fresh
 
+    def _stamp_ping(self) -> None:
+        """Start the RTT clock for a PINGREQ as it is written (not while it waits for the
+        write lock behind a large publish)."""
+        self._ping_sent = asyncio.get_running_loop().time()
+        self._ping_busy = 0.0
+
     async def _ping_loop(self) -> None:
         loop = asyncio.get_running_loop()
         try:
@@ -710,8 +727,7 @@ class MqttSession:
                     raise MqttError("keepalive timeout")
                 idle = self.ping_idle
                 if idle is None or now - self.last_tx >= idle or now - self.last_rx >= idle:
-                    self._ping_sent = now
-                    await self.send(bytes((PINGREQ, 0)))
+                    await self.send(bytes((PINGREQ, 0)), on_write=self._stamp_ping)
         except asyncio.CancelledError:
             raise
         except (MqttError, OSError) as exc:
@@ -980,6 +996,14 @@ class MqttClient:
                 if e.auth_failed and self.on_auth_failed:
                     await call_maybe_async(self.on_auth_failed)
             except (*LINK_ERRORS, MqttError) as e:
+                err = e
+                connect_err = True
+            except Exception as e:
+                # Not a link error: a credentials provider, a hook or a library raised
+                # something unexpected. The loop must outlive it, or the client stays down
+                # for good with nothing retrying. Retry with the same backoff.
+                _LOG.debug("mqtt %s:%s: unexpected %s while connecting; retrying",
+                             self.host, self.port, type(e).__name__)
                 err = e
                 connect_err = True
             if err is None:

@@ -73,6 +73,7 @@ class CloudMqttTransport(Transport):
         )
         self.client_uuid = client_uuid or secrets.token_hex(16)
         self._force_refresh = False
+        self._stopped = True
         self._last_token: str | None = None
         self._watched: set[str] = set()
         self._pending_watch: set[str] = set()
@@ -104,6 +105,8 @@ class CloudMqttTransport(Transport):
     # ---- auth ----
     async def _credentials(self) -> tuple[str | None, str | None]:
         force, self._force_refresh = self._force_refresh, False
+        if not self._stopped and not self.health.connected:
+            self.health.state = "connecting"      # a new connect attempt is starting
         try:
             if force and isinstance(self.oauth, OAuthClient) and self._last_token is not None:
                 token = await self.oauth.access_token(force_refresh=True, failed_token=self._last_token)
@@ -124,9 +127,11 @@ class CloudMqttTransport(Transport):
 
     def _on_disconnect(self, err: BaseException | None) -> None:
         self.health.connected = False
-        self.health.state = "idle"
+        # The client reconnects on its own with a bounded backoff. Until stop() the path is
+        # trying, not idle.
+        self.health.state = "idle" if self._stopped else "connecting"
         if err is not None:
-            self._record_error(type(err).__name__)
+            self._record_error(err)       # type and message: the panel and the log show why
 
     def _on_bus_devices(self, payload: Any) -> None:
         parsed = parse_devices_bus_payload(payload)
@@ -162,6 +167,7 @@ class CloudMqttTransport(Transport):
 
     # ---- lifecycle ----
     async def start(self) -> None:
+        self._stopped = False
         if self._need_default_ssl and getattr(self.client, "ssl", None) is None:
             self.client.ssl = await asyncio.to_thread(_ssl.create_default_context)
         if self._unsub_devices is None:
@@ -179,6 +185,7 @@ class CloudMqttTransport(Transport):
                 await self.watch(d.did for d in devs)
 
     async def stop(self) -> None:
+        self._stopped = True
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None

@@ -143,6 +143,9 @@ class HomeTransport(Transport):
             self.has_push = lambda did: did in self.lan_push
         self.started = False
         self.calls: list[tuple[str, str]] = []    # (op, did) that reached the transport
+        self.requests = 0                          # requests that reached the transport (one per call)
+        self.offline_dids: set[str] = set()       # answer every prop of these with -704042011
+        self.miss_dids: set[str] = set()          # answer -4001: a push-only cache with nothing yet
         self.inflight = 0
         self.session_api: Any = None  # cloud_http in cloud mode: LiveCloudApi of the account
 
@@ -191,6 +194,7 @@ class HomeTransport(Transport):
     # ---- requests
     async def _gate(self, op: str, dids: Iterable[str]) -> None:
         dids = list(dids)
+        self.requests += 1
         for d in dids:
             self.calls.append((op, d))
         if self.kind is K.CLOUD_MQTT:
@@ -220,7 +224,12 @@ class HomeTransport(Transport):
         out = []
         for k in keys:
             v = self.world.state.get((k.did, k.siid, k.piid))
-            out.append(PropValue(k, v, 0 if v is not None else -4004, now, self.kind))
+            if k.did in self.offline_dids:
+                out.append(PropValue(k, None, -704042011, now, self.kind))
+            elif k.did in self.miss_dids:
+                out.append(PropValue(k, None, -4001, now, self.kind))
+            else:
+                out.append(PropValue(k, v, 0 if v is not None else -4004, now, self.kind))
         return out
 
     async def set_props(self, values):
