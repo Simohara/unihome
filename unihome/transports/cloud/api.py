@@ -49,7 +49,8 @@ def _result(body: Any, what: str) -> Any:
         raise CloudError(f"{what}: unexpected reply type {type(body).__name__}")
     code = body.get("code", 0)
     if code not in (0, None):
-        if code in DEVICE_OFFLINE_CODES:
+        # JSON may carry any type here: only an int code can be an offline code
+        if type(code) is int and code in DEVICE_OFFLINE_CODES:
             raise CloudDeviceOffline(f"{what}: device offline (cloud code {code})", code=code)
         raise CloudError(f"{what}: cloud code {code} {body.get('message', '')}".strip(), code=code)
     return body.get("result")
