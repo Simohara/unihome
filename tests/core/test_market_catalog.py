@@ -131,17 +131,25 @@ def test_search_market_models_multi_token_and_non_miot_extras() -> None:
     clear_market_index_cache()
 
 
+def _best_ms(fn, runs: int = 5) -> float:
+    """Fastest of ``runs`` timed calls: a busy machine can stall any single call."""
+    best = float("inf")
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        fn()
+        best = min(best, (time.perf_counter() - t0) * 1000)
+    return best
+
+
 def test_search_market_models_empty_query_pagination_and_timing() -> None:
     clear_market_index_cache()
     _market_search_rows()
 
-    t0 = time.perf_counter()
     res_empty = search_market_models("", limit=60)
-    dt_empty_ms = (time.perf_counter() - t0) * 1000
+    dt_empty_ms = _best_ms(lambda: search_market_models("", limit=60))
 
-    t1 = time.perf_counter()
     res_yeelink = search_market_models("yeelink", limit=60)
-    dt_yeelink_ms = (time.perf_counter() - t1) * 1000
+    dt_yeelink_ms = _best_ms(lambda: search_market_models("yeelink", limit=60))
 
     print(f"warm search('', limit=60): {dt_empty_ms:.2f} ms (total={res_empty['total']})")
     print(f"warm search('yeelink', limit=60): {dt_yeelink_ms:.2f} ms (total={res_yeelink['total']})")
