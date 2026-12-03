@@ -17,7 +17,10 @@ BRAND = CC / "brand"
 HERE = Path(__file__).resolve().parent
 
 PANEL_FILES = ["unihome-panel.js", "i18n.js", "mdi-icons.js"]
-LAZY_FILES = ["device-view.js", "ecosystems-view.js", "energy-view.js", "customizes-view.js", "migration-view.js"]
+LAZY_FILES = ["device-view.js", "ecosystems-view.js", "energy-view.js", "customizes-view.js", "migration-view.js",
+              "root-view.js"]
+# zh and en are inside i18n.js; every other UI language is fetched when it is chosen (perf4)
+LANG_FILES = [f"i18n-{c}.js" for c in ("de", "es", "fr", "it", "ja", "nl", "pt", "pt-BR", "ru", "tr", "zh-Hant")]
 WS_COMMANDS = {
     "unihome/devices", "unihome/status", "unihome/cloud_login_start", "unihome/cloud_login_poll", "unihome/cloud_oauth_submit",
     "unihome/root_detect", "unihome/root_attach", "unihome/root_plan", "unihome/root_execute", "unihome/settings_get",
@@ -45,6 +48,27 @@ def test_panel_under_250kb():
     # 150 KB before the 11 extra UI languages (R8 tha3) -> 220 KB -> 250 KB after Modern Web UI polish & fast-link i18n; served gzip-compressed (~71 KB)
     total = sum((FE / f).stat().st_size for f in PANEL_FILES)
     assert total < 250 * 1024, total
+
+
+def test_first_load_stays_small():
+    # perf4: the first screen needs the panel, zh + en strings and the icons; other languages and
+    # the root wizard load when they are used. 254 KB raw / 77 KB gzip before, 148 KB / 47 KB after.
+    import gzip
+
+    raw = sum((FE / f).stat().st_size for f in PANEL_FILES)
+    gz = sum(len(gzip.compress((FE / f).read_bytes(), 9)) for f in PANEL_FILES)
+    assert raw < 160 * 1024, raw
+    assert gz < 52 * 1024, gz
+
+
+def test_every_other_ui_language_is_its_own_file_and_is_versioned():
+    block = re.search(r"export const LANGS = \[(.*?)\];", (FE / "i18n.js").read_text(encoding="utf-8"), re.S).group(1)
+    langs = set(re.findall(r'\["([A-Za-z-]+)", "', block))
+    assert langs - {"zh", "en"} == {f[5:-3] for f in LANG_FILES}
+    panel_py = (CC / "panel.py").read_text()
+    for name in LANG_FILES + LAZY_FILES:
+        assert (FE / name).is_file(), name
+        assert f'"{name}"' in panel_py, name           # part of the asset version hash
 
 
 def test_no_build_step_plain_modules():
@@ -113,7 +137,7 @@ def test_node_smoke():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("name", PANEL_FILES + LAZY_FILES)
+@pytest.mark.parametrize("name", PANEL_FILES + LAZY_FILES + LANG_FILES)
 def test_js_syntax(name):
     r = subprocess.run(["node", "--check", str(FE / name)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
