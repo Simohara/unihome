@@ -8,10 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 from homeassistant.config_entries import ConfigEntry
 
 from custom_components.unihome.cloud import CloudAccountManager
@@ -20,6 +16,7 @@ from custom_components.unihome.const import MODE_CLOUD, MODE_LOCAL
 from unihome.core.types import TransportKind
 from unihome.transports.cloud import AccountSnapshot
 from unihome.transports.cloud.account import default_central_cn
+from tests.helpers import self_signed
 
 from .conftest import DOMAIN, MemStore, light_info
 
@@ -31,27 +28,7 @@ def _write_sha256_dict(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _make_self_signed_cert(cn: str, *, days: int = 10) -> tuple[bytes, bytes]:
-    key = ec.generate_private_key(ec.SECP256R1())
-    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
-    now = datetime.datetime.now(datetime.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subj)
-        .issuer_name(subj)
-        .public_key(key.public_key())
-        .serial_number(1)
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(days=days))
-        .sign(key, hashes.SHA256())
-    )
-    return (
-        cert.public_bytes(serialization.Encoding.PEM),
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ),
-    )
+    return self_signed(cn, valid_for=datetime.timedelta(days=days))
 
 
 def _populate_fake_xh_storage(
