@@ -87,8 +87,13 @@ def _done_line(rows: list[dict[str, Any]]) -> str:
 
 
 def compose_answer(lang: str | None, *, done: list[dict], pending: list[dict],
-                   skipped: list[dict], reply: str = "", error: str = "") -> str:
-    """The user-facing answer, built locally from what really happened."""
+                   skipped: list[dict], reply: str = "", error: str = "",
+                   rejected: int = 0) -> str:
+    """The user-facing answer, built locally from what really happened.
+
+    The model's own ``reply`` is used only when it proposed no action at all, so a reply that
+    claims something ran can never stand in for what really ran.
+    """
     zh = is_zh(lang)
     parts: list[str] = []
     if error:
@@ -103,6 +108,9 @@ def compose_answer(lang: str | None, *, done: list[dict], pending: list[dict],
         why = clean_text(skipped[0].get("why", ""), 60)
         parts.append(f"有 {len(skipped)} 项未执行({why})。" if zh else
                      f"{len(skipped)} action(s) were not run ({why}).")
+    if rejected:
+        parts.append(f"有 {rejected} 项不被允许,未执行。" if zh else
+                     f"{rejected} action(s) were not allowed and did not run.")
     if not parts:
         parts.append(reply or ("没有找到可以执行的操作。" if zh else "I found nothing to do."))
     return " ".join(parts)
@@ -192,7 +200,8 @@ class AiService:
             res = await self.executor.run(plan.safe_steps, source=source, reason=reason)
             out["done"], out["skipped"], out["batch"] = res.done, res.skipped, res.batch
         out["answer"] = compose_answer(lang, done=out["done"], pending=out["pending_confirm"],
-                                       skipped=out["skipped"], reply=plan.reply)
+                                       skipped=out["skipped"], reply=plan.reply,
+                                       rejected=len(plan.rejected))
         return out
 
     async def confirm(self, plan_id: str, *, indices: list[int] | None = None) -> dict[str, Any]:

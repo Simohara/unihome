@@ -28,10 +28,12 @@ SERVICE_INTELLIGENT_SPEAKER = "intelligent_speaker"
 SERVICE_GATEWAY_CONTROL = "gateway_control"
 SERVICE_MIGRATE_TAKEOVER = "migrate_takeover"
 SERVICE_MIGRATE_RESTORE = "migrate_restore"
+SERVICE_AI_COMMAND = "ai_command"
 SERVICES = (SERVICE_SEND_COMMAND, SERVICE_CALL_ACTION, SERVICE_SET_PROPERTY,
             SERVICE_GET_PROPERTY, SERVICE_REQUEST_API, SERVICE_GET_TOKEN, SERVICE_GET_BINDKEY,
             SERVICE_RENEW_DEVICES, SERVICE_REFRESH_SPEC, SERVICE_INTELLIGENT_SPEAKER,
-            SERVICE_GATEWAY_CONTROL, SERVICE_MIGRATE_TAKEOVER, SERVICE_MIGRATE_RESTORE)
+            SERVICE_GATEWAY_CONTROL, SERVICE_MIGRATE_TAKEOVER, SERVICE_MIGRATE_RESTORE,
+            SERVICE_AI_COMMAND)
 
 # request_api: only these Xiaomi cloud API paths (exact) or prefixes (ending in "/")
 CLOUD_API_ALLOW: tuple[str, ...] = (
@@ -81,6 +83,7 @@ PLATFORMS: tuple[str, ...] = (
     "scene",
     "remote",
     "update",
+    "conversation",
 )
 
 TRANSPORT_KINDS: tuple[str, ...] = (
@@ -148,14 +151,29 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "customizes": {},                           # per-model user customizes rules (device_customizes)
     "ecosystems": {},                           # zero-overhead protocol hub config (Thread/Zigbee/Matter/etc.)
     "platforms": {},                            # raw build_stack platform options (plugins)
+    # AI control (unihome/ai): off by default; endpoint empty = browse loopback only for one;
+    # "allowed" = device ids the user allowed for AI (default none); api_key is a secret
+    "ai": {
+        "enabled": False,
+        "base_url": "",
+        "api_key": "",
+        "model": "",
+        "allowed": [],
+        "actions_enabled": True,                # the one switch that stops every AI action
+        "steward": False,                       # "AI 管家" mode
+        "steward_interval_s": 900,
+    },
+    "ai_rules": [],                             # approved/pending local rules, see ai/rules.py
 }
 
 # changing only these keys does not rebuild the stack (applied live)
 CONF_CENTRAL_CLIENT_ID = "central_client_id"   # persistent hub client id (P0-9)
 LIVE_KEYS = frozenset({
-    "pins", "central_pins", "filters", "display", "esphome", "sgcc", "customizes", "ecosystems", CONF_CENTRAL_CLIENT_ID
+    "pins", "central_pins", "filters", "display", "esphome", "sgcc", "customizes", "ecosystems", CONF_CENTRAL_CLIENT_ID,
+    "ai", "ai_rules",
 })
-SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password", "central_ssh_password", "sgcc_password", "haier_key")
+SECRET_SETTING_KEYS = ("ble_bindkeys", "aqara_lan_password", "central_ssh_password", "sgcc_password", "haier_key",
+                       "ai_api_key")
 
 LOG_BUFFER = 500
 PUSH_COALESCE_S = 0.25

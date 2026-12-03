@@ -28,3 +28,5 @@ STATE_UNAVAILABLE = "unavailable"
 class EntityCategory(StrEnum):
     CONFIG = "config"
     DIAGNOSTIC = "diagnostic"
+
+MATCH_ALL = "*"

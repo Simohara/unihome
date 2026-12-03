@@ -72,6 +72,7 @@ async def test_injection_through_reply_is_contained(hub, fake_ai, session):
     assert hub.writes == [("1001", {(2, 1): True})] and hub.actions == []
     # the answer is built from what really ran, not from the model's claim
     assert "unlocked" not in out["answer"].lower()
+    assert "5 action(s) were not allowed" in out["answer"]
 
 
 async def test_injection_through_device_name(hub, fake_ai, session):

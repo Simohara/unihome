@@ -43,6 +43,7 @@ _SECTIONS = {
     "routing": _l("路由", "Routing"),
     "entities": _l("实体", "Entities"),
     "general": _l("常规", "General"),
+    "ai": _l("AI 控制", "AI control"),
 }
 
 _TRI_OPTS = [{"value": "auto", "label": _l("自动", "Auto")},
@@ -140,9 +141,36 @@ SCHEMA: list[dict[str, Any]] = [
            _l("厂商私有属性默认禁用,可在 HA 中手动启用",
               "Vendor-specific properties start disabled; enable them in HA if needed")),
     _field("log_level", "select", "info", "general", _l("日志级别", "Log level"), options=list(LOG_LEVELS)),
+    _field("ai_enabled", "bool", False, "ai", _l("开启 AI 控制", "Turn on AI control"),
+           _l("AI 请求会把允许 AI 控制的设备名称和状态发送到所配置的 AI 服务。",
+              "AI requests send the names and states of the devices you allowed for AI to the "
+              "configured AI service."), privacy=True),
+    _field("ai_base_url", "str", "", "ai", _l("AI 服务地址", "AI service address"),
+           _l("OpenAI 兼容接口;留空则只在本机查找(127.0.0.1:8092、:11434、:1234)",
+              "OpenAI-compatible API; empty = look on this computer only (127.0.0.1:8092, "
+              ":11434, :1234)"), placeholder="http://127.0.0.1:8092/v1"),
+    _field("ai_api_key", "str", "", "ai", _l("AI 服务密钥", "AI service key"),
+           _l("可选;不需要密钥的本机服务留空", "Optional; leave empty for a local service without a key"),
+           secret=True),
+    _field("ai_model", "str", "", "ai", _l("AI 模型", "AI model"),
+           _l("从服务的模型列表中选择;留空 = 列表中的第一个",
+              "Pick from the service's model list; empty = the first one"),
+           options_ws="unihome/ai_models"),
+    _field("ai_actions_enabled", "bool", True, "ai", _l("允许 AI 执行操作", "Let AI run actions"),
+           _l("关闭后 AI、规则和管家都不会再控制任何设备", "Off = AI, rules and the steward control nothing")),
+    _field("ai_steward", "bool", False, "ai", _l("AI 管家", "AI steward"),
+           _l("定期让 AI 在允许的设备中找出安全的操作并执行,全部记录在审计中",
+              "Now and then AI looks for safe actions on the allowed devices; everything is audited")),
+    _field("ai_steward_interval", "int", 900, "ai", _l("AI 管家间隔(秒)", "AI steward interval (s)"),
+           _l("至少 300 秒", "At least 300 s"), min=300, max=86400),
 ]
 SCHEMA_KEYS = frozenset(f["key"] for f in SCHEMA)
 SECRET_KEYS = ("ble_bindkeys",)
+MAX_AI_KEY = 256
+# flat key -> options["ai"] field
+AI_FIELDS = {"ai_enabled": "enabled", "ai_base_url": "base_url", "ai_api_key": "api_key",
+             "ai_model": "model", "ai_actions_enabled": "actions_enabled",
+             "ai_steward": "steward", "ai_steward_interval": "steward_interval_s"}
 MAX_AQARA_HOSTS = 16
 MAX_AQARA_PASSWORD = 64
 ACCEPTED_KEYS = SCHEMA_KEYS | set(SECRET_KEYS)
@@ -181,7 +209,45 @@ def flat_options(stored: dict[str, Any] | None) -> dict[str, Any]:
         except SettingsError:
             out[key] = dflt                 # a bad stored value shows (and runs) as the default
     out["ble_bindkeys"] = {mac: MASK for mac in (o.get("ble_bindkeys") or {})}
+    ai = o.get("ai") if isinstance(o.get("ai"), dict) else {}
+    out["ai_enabled"] = bool(ai.get("enabled"))
+    out["ai_base_url"] = str(ai.get("base_url") or "")
+    out["ai_api_key"] = MASK if ai.get("api_key") else ""
+    out["ai_model"] = str(ai.get("model") or "")
+    out["ai_actions_enabled"] = bool(ai.get("actions_enabled", True))
+    out["ai_steward"] = bool(ai.get("steward"))
+    try:
+        out["ai_steward_interval"] = _int(ai.get("steward_interval_s", 900), 300, 86400, "")
+    except SettingsError:
+        out["ai_steward_interval"] = 900
     return out
+
+
+def _ai_value(k: str, v: Any) -> Any:
+    if k in ("ai_enabled", "ai_actions_enabled", "ai_steward"):
+        return _bool(v, k)
+    if k == "ai_steward_interval":
+        return _int(v, 300, 86400, k)
+    if k == "ai_base_url":
+        if v in (None, ""):
+            return ""
+        from unihome.ai.client import AiConfigError, normalize_base_url
+
+        try:
+            return normalize_base_url(v)
+        except AiConfigError as e:
+            raise SettingsError(str(e)) from None
+    if k == "ai_model":
+        if not isinstance(v, (str, type(None))) or len(v or "") > 128 or any(
+                c.isspace() or ord(c) < 32 for c in (v or "").strip()):
+            raise SettingsError("invalid AI model name")
+        return (v or "").strip()
+    if k == "ai_api_key":
+        if not isinstance(v, (str, type(None))) or len(v or "") > MAX_AI_KEY or any(
+                ord(c) < 32 for c in (v or "")):
+            raise SettingsError("invalid AI key")
+        return (v or "").strip()
+    raise SettingsError(f"unknown setting {k}")  # pragma: no cover - AI_FIELDS only
 
 
 # ------------------------------------------------------------------ validation
@@ -344,6 +410,11 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
                 router[name] = val
         elif k == "ble_bindkeys":
             out[k] = _bindkeys(v, orig_bindkeys)
+        elif k in AI_FIELDS:
+            ai = out["ai"] = dict(out.get("ai") if isinstance(out.get("ai"), dict) else {})
+            if k == "ai_api_key" and v == MASK:
+                continue                    # the mask keeps the stored key
+            ai[AI_FIELDS[k]] = _ai_value(k, v)
     # keep only known transport kinds
     out["transports"] = {kind: {"enabled": (out["transports"].get(kind) or {}).get("enabled")}
                          for kind in TRANSPORT_KINDS}

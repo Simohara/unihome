@@ -6,6 +6,9 @@
 * ``request_api``: one allow-listed Xiaomi cloud API path (admins only).
 * ``get_token`` / ``get_bindkey``: masked unless ``reveal: true`` (revealing needs an admin).
 * ``renew_devices``: re-run the cloud account sync and reload the entry (admins only).
+* ``ai_command``: plain-word command through UniHome AI (admins only). Runs the safe steps of
+  the plan on devices allowed for AI (or nothing with ``dry_run``); risky steps wait for a
+  confirm in the panel. Returns the plan.
 
 A service called by HA itself (automation, script; no user in the context) counts as trusted.
 Secrets are never logged.
@@ -23,6 +26,7 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from . import stack_adapter as sa
 from .const import (
     CLOUD_API_ALLOW,
+    SERVICE_AI_COMMAND,
     DOMAIN,
     SERVICE_CALL_ACTION,
     SERVICE_GATEWAY_CONTROL,
@@ -75,7 +79,11 @@ SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("dry_run", default=True): bool,
         vol.Optional("tag"): str}),
     SERVICE_MIGRATE_RESTORE: vol.Schema({vol.Required("backup_id"): str}),
+    SERVICE_AI_COMMAND: vol.Schema({vol.Required("text"): str,
+                                    vol.Optional("dry_run", default=False): bool,
+                                    vol.Optional("language"): str}),
 }
+MAX_AI_TEXT = 500
 MAX_SPEAKER_TEXT = 500
 _RPC_SUFFIX = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -522,6 +530,21 @@ async def _migrate_restore(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     return _jsonable(res)
 
 
+async def _ai_command(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    await _require_admin(hass, call)
+    rt = get_runtime(hass)
+    ai = getattr(rt, "ai", None)
+    if ai is None:
+        raise HomeAssistantError("UniHome AI is not available")
+    text = call.data.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_AI_TEXT:
+        raise HomeAssistantError(f"text must be 1..{MAX_AI_TEXT} characters")
+    lang = call.data.get("language") or getattr(rt, "language", "en")
+    res = await ai.command(text, lang=str(lang)[:16], source="service",
+                           dry_run=call.data.get("dry_run", False) is True)
+    return _jsonable(res)
+
+
 HANDLERS = {
     SERVICE_SET_PROPERTY: (_set_property, SupportsResponse.OPTIONAL),
     SERVICE_GET_PROPERTY: (_get_property, SupportsResponse.ONLY),
@@ -536,6 +559,7 @@ HANDLERS = {
     SERVICE_GATEWAY_CONTROL: (_gateway_control, SupportsResponse.OPTIONAL),
     SERVICE_MIGRATE_TAKEOVER: (_migrate_takeover, SupportsResponse.OPTIONAL),
     SERVICE_MIGRATE_RESTORE: (_migrate_restore, SupportsResponse.OPTIONAL),
+    SERVICE_AI_COMMAND: (_ai_command, SupportsResponse.OPTIONAL),
 }
 
 

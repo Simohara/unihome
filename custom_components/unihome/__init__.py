@@ -173,6 +173,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await rt.async_add_all()
     rt.apply_pins()
     rt.start_polling()
+    from .ai_control import attach as attach_ai
+
+    attach_ai(hass, rt)              # AI control: off by default, live settings
 
     from .panel import async_register_panel
 
@@ -188,6 +191,9 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
         rt.apply_pins()          # live changes (pins, import filters, display): no stack rebuild
         await rt.async_apply_filters()
         await rt.async_apply_display(old)
+        ai = getattr(rt, "ai", None)
+        if ai is not None:
+            ai.apply_options()
         return
     await hass.config_entries.async_reload(entry.entry_id)
 
@@ -198,6 +204,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     rt: UniHomeRuntime | None = getattr(entry, "runtime_data", None)
     if rt is not None:
+        ai = getattr(rt, "ai", None)
+        if ai is not None:
+            await ai.async_stop()
         await rt.async_stop()
         entry.runtime_data = None
     from .panel import async_unregister_panel

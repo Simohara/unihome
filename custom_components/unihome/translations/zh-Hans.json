@@ -279,6 +279,24 @@
       "fields": {
         "backup_id": { "name": "备份 ID", "description": "迁移备份的唯一标识" }
       }
+    },
+    "ai_command": {
+      "name": "AI 指令",
+      "description": "仅管理员:用一句话让 UniHome AI 执行操作。只作用于允许 AI 控制的设备;门锁、门窗、阀门、取暖和烹饪设备、安防和摄像头需要在 UniHome 页面确认。返回执行计划。",
+      "fields": {
+        "text": {
+          "name": "内容",
+          "description": "要做什么,用一句话说明"
+        },
+        "dry_run": {
+          "name": "仅预览",
+          "description": "只生成计划,不执行"
+        },
+        "language": {
+          "name": "语言",
+          "description": "回答语言,例如 zh-Hans 或 en;留空 = Home Assistant 的语言"
+        }
+      }
     }
   },
   "exceptions": {
