@@ -112,7 +112,15 @@ class MqttBridge:
         hook = getattr(self.client, "on_close", None)
         if callable(hook):
             hook(self._on_lost)
-        await self._open()
+        try:
+            await self._open()
+        except Exception:
+            # the gateway is down at boot: keep trying in the background (the caller still
+            # sees this first failure), else it stays down until the entry is reloaded
+            if not self._stopping and (self._reconnect_task is None or self._reconnect_task.done()):
+                self._reconnect_task = asyncio.get_running_loop().create_task(
+                    self._reconnect([], boot=True))
+            raise
         if self.devices:
             self._emit_devices()
 
@@ -171,9 +179,13 @@ class MqttBridge:
             self._reconnect_task = asyncio.get_running_loop().create_task(
                 self._reconnect([d.did for d in was_online]))
 
-    async def _reconnect(self, restore: list[str]) -> None:
+    async def _reconnect(self, restore: list[str], *, boot: bool = False) -> None:
+        """Reopen with backoff. ``boot``: the first start failed; retry quietly (debug logs
+        only) and announce the devices once connected, as a successful start does."""
         backoff = Backoff(self.config.reconnect_min, self.config.reconnect_max, jitter="spread")
-        fails = 0
+        fails = 1 if boot else 0
+        if boot:
+            backoff.failed()
         while not self._stopping:
             wait = extended_delay(backoff, fails)
             await asyncio.sleep(wait)
@@ -187,13 +199,18 @@ class MqttBridge:
                 await self._open()
             except Exception as exc:
                 fails += 1
-                if fails <= 3 or fails % 10 == 0:
+                if not boot and (fails <= 3 or fails % 10 == 0):
                     _LOG.info("gateway_root reconnect failed (%d): %s", fails, type(exc).__name__)
                 else:
                     _LOG.debug("gateway_root reconnect failed (%d): %s", fails, type(exc).__name__)
                 backoff.failed()
                 continue
             self.reconnects += 1
+            if boot:
+                _LOG.debug("gateway_root broker connected after %d failed attempts", fails)
+                if self.devices:
+                    self._emit_devices()
+                return
             for did in restore:
                 dev = self.devices.get(did)
                 if dev is not None and dev.online is not True:

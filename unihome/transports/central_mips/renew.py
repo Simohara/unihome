@@ -29,6 +29,8 @@ RENEW_MARGIN = 3 * 24 * 3600
 MIN_CHECK = 60.0              # never re-check sooner than this
 RETRY_MIN, RETRY_MAX = 60.0, 3600.0
 AUTH_FAILURE_COOLDOWN = 300.0  # at most one forced renewal per 5 minutes
+MAX_CHECK = 6 * 3600.0        # re-read the expiry at least this often: the wait runs on the
+                              # monotonic clock, the expiry is wall time, and the wall clock jumps
 
 
 def cert_not_after(cert_pem: bytes | str | None) -> float | None:
@@ -128,7 +130,7 @@ class CertRenewer:
     def report_auth_failure(self) -> bool:
         """The hub refused our cert in the TLS handshake: renew now (rate limited)."""
         now = self._clock()
-        if now - self._last_forced < AUTH_FAILURE_COOLDOWN:
+        if 0.0 <= now - self._last_forced < AUTH_FAILURE_COOLDOWN:   # < 0: the clock stepped back
             return False
         self._last_forced = now
         self._forced = True
@@ -186,7 +188,7 @@ class CertRenewer:
                 ok = not self.needs_renewal() or await self.renew("expiry")
             if ok:
                 retry.reset()
-                delay = self.next_check_in() if self._current() is not None else RETRY_MAX
+                delay = min(MAX_CHECK, self.next_check_in()) if self._current() is not None else RETRY_MAX
             else:
                 delay = retry.next()
             await self._wait(delay)

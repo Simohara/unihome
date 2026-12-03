@@ -339,6 +339,9 @@ class SGCCApi:
         self._state_path = Path(state_path) if state_path else Path(".sgcc_api_session")
         self._sleep = sleep
         self._clock = clock
+        # request pacing runs on the monotonic clock: a wall-clock step back must not
+        # turn the next gap into a sleep of the same length
+        self._pace_clock: Callable[[], float] = time.monotonic
         self._log = log or (lambda _m: None)
         self.key_code = ""
         self.public_key = SERVER_PUBLIC_KEY
@@ -438,11 +441,11 @@ class SGCCApi:
 
     def _send(self, api: str, body: bytes, headers: dict[str, str]) -> dict[str, Any]:
         with self._send_lock:
-            now = self._clock()
+            now = self._pace_clock()
             start = max(now, self._next_send)
             self._next_send = start + random.uniform(*self._gap_range)
             self.requests_sent += 1
-        delay = start - self._clock()
+        delay = start - self._pace_clock()
         if delay > 0:
             self._sleep(delay)
         status, text = self._transport("POST", BASE_API + api, headers, body)

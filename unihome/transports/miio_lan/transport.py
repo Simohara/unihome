@@ -24,7 +24,7 @@ from unihome.core.types import (
     is_write_ok,
 )
 from unihome.net.backoff import capped_doubling
-from unihome.net.engine import cancel_tasks
+from unihome.net.engine import cancel_tasks, finish_cleanup
 from unihome.net.jsonwire import dumps_bytes
 from unihome.transports._common import normalize_excluded
 from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
@@ -226,6 +226,9 @@ class MiioLanTransport(Transport):
             self._spawn(self.rediscover_stale())
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         tasks = [t for t in self._tasks if not t.done()]
         for dev in self._devs.values():
             if dev.ka_task is not None:

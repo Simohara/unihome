@@ -173,6 +173,36 @@ async def cancel_tasks(
         await asyncio.gather(*pending, return_exceptions=True)
 
 
+_CLEANUPS: set[asyncio.Future[Any]] = set()
+
+
+def _retrieve(fut: asyncio.Future[Any]) -> None:
+    _CLEANUPS.discard(fut)
+    if not fut.cancelled():
+        fut.exception()          # mark it retrieved: the caller may be gone
+
+
+async def finish_cleanup(aw: Awaitable[_T], *, grace: float = 10.0) -> _T:
+    """Await a clean-up (a ``stop()`` / ``close()`` body) that one cancellation cannot cut short.
+
+    A ``stop()`` that swaps an attribute to None and then awaits the old object's close leaks
+    that object (its socket, tasks, subprocess) when it is cancelled at that await: nothing
+    references it any more. Here the clean-up runs in its own task; when the caller is
+    cancelled it still waits up to ``grace`` seconds for the clean-up to end (a second
+    cancellation stops waiting), then re-raises ``CancelledError``. The clean-up finishes in
+    the background either way."""
+    fut = asyncio.ensure_future(aw)
+    if not fut.done():
+        _CLEANUPS.add(fut)
+    fut.add_done_callback(_retrieve)
+    try:
+        return await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        if not fut.done():
+            await asyncio.wait({fut}, timeout=grace)
+        raise
+
+
 async def kill_process(proc: Any, *, terminate_timeout: float = 1.5) -> None:
     """Terminate (then kill if needed) a subprocess and await its exit."""
     if proc is None:

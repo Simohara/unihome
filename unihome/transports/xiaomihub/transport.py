@@ -30,8 +30,8 @@ from unihome.core.bus import EventBus
 from unihome.core.types import (
     ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind,
 )
-from unihome.net.backoff import Backoff
-from unihome.net.engine import cancel_tasks
+from unihome.net.backoff import Backoff, after_session, stable_after
+from unihome.net.engine import cancel_tasks, finish_cleanup
 from unihome.transports._common import (
     mark_connected,
     mark_error,
@@ -158,6 +158,9 @@ class XiaomiHubTransport(Transport):
             raise
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         self._stopping = True
         if self._unsub:
             self._unsub()
@@ -202,7 +205,7 @@ class XiaomiHubTransport(Transport):
     # ---- discovery / session loop ------------------------------------
     async def _run(self) -> None:
         backoff = Backoff(self.cfg.rediscover_min_s, self.cfg.rediscover_max_s, jitter="spread")
-        stable_s = min(15.0, max(0.2, self.cfg.rediscover_max_s))
+        stable_s = stable_after(self.cfg.rediscover_max_s)
         while not self._stopping:
             try:
                 client = await self._find_and_connect()
@@ -225,11 +228,8 @@ class XiaomiHubTransport(Transport):
             self._on_disconnected()
             if reason is not None and not self._stopping:
                 self._note_error(type(reason).__name__)
-            if (time.monotonic() - connected_at) >= stable_s:
-                backoff.reset()
-                await asyncio.sleep(min(1.0, self.cfg.rediscover_min_s))
-            else:
-                await asyncio.sleep(backoff.next())
+            await asyncio.sleep(after_session(backoff, time.monotonic() - connected_at, stable_s=stable_s,
+                                              settle_s=min(1.0, self.cfg.rediscover_min_s)))
 
     async def _find_and_connect(self) -> MqttClient | None:
         bridge = await self._probe_hub_http()
