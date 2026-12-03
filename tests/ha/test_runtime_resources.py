@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from custom_components.unihome import runtime as rt_mod
 from unihome.core.customizes import miio2miot, store as customizes_store
@@ -62,15 +63,44 @@ def test_trim_all_caches_handles_missing_or_failing_loader():
     assert miio2miot._data.cache_info().currsize == 0
 
 
+class _RuntimeClock:
+    """Stand-in for ``runtime.time`` with a fake ``monotonic`` for the runtime only.
+
+    Patching ``time.monotonic`` itself also moves the event loop clock, so loop timers set
+    during setup fire or freeze depending on the machine's uptime."""
+
+    def __init__(self, now: list[float]) -> None:
+        self._now = now
+
+    def monotonic(self) -> float:
+        return self._now[0]
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
+async def _quiet_runtime(rt) -> None:
+    """Leave only the test's own polls: stop the poll loop, let setup's reads finish and
+    mark every device as read, so no initial-read retry calls the fake refresh."""
+    task, rt._poll_task = rt._poll_task, None
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    while rt._tasks:
+        await asyncio.gather(*list(rt._tasks), return_exceptions=True)
+    rt._refreshed.update(rt.hub.devices)
+
+
 async def test_poll_once_backs_off_failing_device_and_resets_on_recovery(hass, harness, monkeypatch):
     harness.add(TransportKind.XIAOMIHUB, [light_info(), plug_info()], push=False)
     harness.probe_open.add(("127.0.0.1", 1883))
     entry = await harness.setup(options={"poll_interval": 20})
     rt = entry.runtime_data
     assert rt._poll_interval == 20
+    await _quiet_runtime(rt)
 
     now = [100.0]
-    monkeypatch.setattr(rt_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rt_mod, "time", _RuntimeClock(now))
 
     refreshed: list[str] = []
     fail_1001 = [True]

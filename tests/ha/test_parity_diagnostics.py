@@ -313,7 +313,7 @@ def test_spec_patches_normalization_and_builder_cli():
 
 def test_parity_compliance_and_hygiene():
     forbidden = re.compile(
-        r"(?i)(copyright|infring|legal\s+risk|\bcopied\b|\brewrit|\b192\.168\.\d+|/Users/a0000|PhotoVault|ai-offload)"
+        r"(?i)(copyright|infring|legal\s+risk|\bcopied\b|\brewrit|\b192\.168\.\d+|/Users/[^/\s]+/|/Volumes/[^/\s]+)"
     )
     checked_paths = [
         ROOT / "custom_components" / "unihome" / "import_xh.py",
