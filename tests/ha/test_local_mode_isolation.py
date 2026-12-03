@@ -74,6 +74,16 @@ def _populate_fake_xh_storage(
     return entry_data
 
 
+def _recording_sync(calls: list[str]) -> Any:
+    """A fake ``sync_account`` that records the region and returns one light."""
+    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
+        calls.append(region)
+        return AccountSnapshot(region=region, auth_style="oauth", user_id="1234567890",
+                               devices=[light_info()])
+
+    return fake_sync
+
+
 def _make_flow(hass: Any) -> UniHomeConfigFlow:
     flow = UniHomeConfigFlow()
     flow.hass = hass
@@ -117,15 +127,7 @@ async def test_cloud_account_async_load_auto_import_false_skips_xiaomi_home(tmp_
     )
     mem: dict[str, Any] = {}
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     acc = CloudAccountManager(
         fake_hass,
@@ -168,15 +170,7 @@ async def test_setup_entry_local_mode_skips_auto_import_and_disables_cloud_trans
     hass.config_entries.entries[xh_entry.entry_id] = xh_entry
 
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     harness.account_kw["sync"] = fake_sync
     harness.add(TransportKind.CLOUD_HTTP, [light_info()])
@@ -212,15 +206,7 @@ async def test_setup_entry_cloud_mode_allows_xiaomi_home_auto_import(hass, harne
     hass.config_entries.entries[xh_entry.entry_id] = xh_entry
 
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     harness.account_kw["sync"] = fake_sync
     harness.add(TransportKind.CLOUD_HTTP, [light_info()])

@@ -8,14 +8,6 @@ from tests.helpers import wait_until as until
 from .fake_broker import FakeBroker
 
 
-@pytest.fixture
-async def broker():
-    b = FakeBroker()
-    await b.start()
-    yield b
-    await b.stop()
-
-
 @pytest.mark.parametrize("flt,topic,ok", [
     ("a/b", "a/b", True), ("a/+", "a/b", True), ("a/+", "a/b/c", False), ("a/#", "a/b/c", True),
     ("a/#", "a", True), ("+/+/set", "x/y/set", True), ("+/+/set", "x/set", False), ("a/b/c", "a/b", False),
