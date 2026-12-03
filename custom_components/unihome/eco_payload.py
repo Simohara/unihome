@@ -1,0 +1,212 @@
+"""Build the panel's ecosystems payload and keep ESPHome specs in sync."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from unihome.platforms.esphome import (
+    EspHomeManager,
+    EspHomeNodeSpec,
+    merge_esphome_specs,
+    scan_yaml_dir,
+)
+
+from .aqara import hub_rows
+from .eco_config import (
+    _MAX_PROTO_DEVICES, normalize_ecosystems_config, PROTOCOL_IDS,
+)
+from .eco_collect import (
+    _collect_ha_ecosystem_data,
+)
+
+def sync_esphome_specs(
+    hass: Any,
+    manager: EspHomeManager,
+    yaml_dir: str = "",
+    *,
+    yaml_specs: Iterable[EspHomeNodeSpec] | None = None,
+    options: dict[str, Any] | None = None,
+) -> list[EspHomeNodeSpec]:
+    """Merge HA ESPHome config/unihome nodes with local YAML specs and update *manager*."""
+    specs_list = list(scan_yaml_dir(yaml_dir) if yaml_specs is None else yaml_specs)
+    opts = dict(options or {})
+    if not opts and hass is not None:
+        try:
+            u_entries = hass.config_entries.async_entries("unihome")
+            if u_entries:
+                opts = dict(getattr(u_entries[0], "options", {}) or {})
+        except Exception:
+            pass
+
+    merged_list = merge_esphome_specs(opts, specs_list)
+    by_id: dict[str, EspHomeNodeSpec] = {s.node_id: s for s in merged_list}
+
+    if hass is not None:
+        try:
+            entries = hass.config_entries.async_entries("esphome")
+        except Exception:
+            entries = ()
+        for entry in entries:
+            if getattr(entry, "source", None) == "ignore" or getattr(entry, "disabled_by", None) is not None:
+                continue
+            data = getattr(entry, "data", {}) or {}
+            host = str(data.get("host") or "").strip()
+            port = int(data.get("port") or 6053)
+            noise_psk = data.get("noise_psk") or None
+            password = str(data.get("password") or "")
+            raw_name = str(data.get("device_name") or getattr(entry, "title", "") or "")
+            node_id = _match_spec_id(by_id, raw_name, host) or (raw_name or getattr(entry, "entry_id", ""))
+            existing = by_id.get(node_id)
+            if existing is not None:
+                if host:
+                    existing.host = host
+                existing.port = port
+                if noise_psk:
+                    existing.noise_psk = str(noise_psk)
+                if password:
+                    existing.password = password
+                existing.ha_entry_id = str(getattr(entry, "entry_id", "") or "")
+            elif node_id and host:
+                by_id[node_id] = EspHomeNodeSpec(
+                    node_id=node_id,
+                    name=node_id,
+                    friendly_name=str(getattr(entry, "title", "") or node_id),
+                    host=host,
+                    port=port,
+                    noise_psk=str(noise_psk) if noise_psk else None,
+                    password=password,
+                    ha_entry_id=str(getattr(entry, "entry_id", "") or ""),
+                )
+
+    specs = sorted(by_id.values(), key=lambda s: s.friendly_name or s.node_id)
+    manager.set_specs(specs)
+    return specs
+
+
+def _match_spec_id(by_id: dict[str, EspHomeNodeSpec], title: str, host: str) -> str | None:
+    norm_title = title.strip().lower().replace("_", "-")
+    for node_id, spec in by_id.items():
+        if node_id.lower().replace("_", "-") == norm_title:
+            return node_id
+        if spec.friendly_name and spec.friendly_name == title:
+            return node_id
+        if host and spec.host == host:
+            return node_id
+    return None
+
+
+def redact_haier_devices(devices: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Return configured Haier LAN devices with key replaced by ``has_key``."""
+    out: list[dict[str, Any]] = []
+    for d in devices or []:
+        if not isinstance(d, dict):
+            continue
+        out.append({
+            "host": str(d.get("host") or ""),
+            "port": int(d.get("port") or 56800),
+            "mac": str(d.get("mac") or ""),
+            "model": str(d.get("model") or "LHPA200-1.0HU1"),
+            "name": str(d.get("name") or ""),
+            "enabled": bool(d.get("enabled", True)),
+            "has_key": bool(d.get("key")),
+        })
+    return out
+
+
+def is_esphome_enabled(options: dict[str, Any] | None) -> bool:
+    """Return True unless the user explicitly disabled built-in ESPHome."""
+    return bool(((options or {}).get("esphome") or {}).get("enabled", True))
+
+
+def build_ecosystems_payload(
+    hass: Any,
+    esphome_manager: EspHomeManager,
+    options: dict[str, Any] | None = None,
+    *,
+    yaml_specs: Iterable[EspHomeNodeSpec] | None = None,
+    versions: dict[str, Any] | None = None,
+    built_platforms: Iterable[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Assemble full UniHome Ecosystems payload (ESPHome + Protocol Hub + HA devices)."""
+    esp_cfg = (options or {}).get("esphome") or {}
+    haier_cfg = (options or {}).get("haier") or {}
+    yaml_dir = str(esp_cfg.get("yaml_dir") or "")
+    enabled = is_esphome_enabled(options)
+    eco_cfg = normalize_ecosystems_config(options)
+    collected = _collect_ha_ecosystem_data(hass, eco_cfg)
+    ha_groups = collected["groups"]
+    ha_entries = collected["ha_entries"]
+    proto_devices = collected["proto_devices"]
+    hints = collected["hints"]
+
+    nodes: list[dict[str, Any]] = []
+    if enabled:
+        sync_esphome_specs(hass, esphome_manager, yaml_dir=yaml_dir, yaml_specs=yaml_specs, options=options)
+        ha_esp_by_mac = {d["mac"].upper(): d for d in ha_groups["esphome"] if d.get("mac")}
+        ha_esp_by_name = {d["name"].lower(): d for d in ha_groups["esphome"]}
+        nodes = esphome_manager.snapshot_all()
+        for node in nodes:
+            matched = (
+                ha_esp_by_mac.get((node.get("mac") or "").upper())
+                or ha_esp_by_name.get((node["friendly_name"] or "").lower())
+                or ha_esp_by_name.get((node["name"] or "").lower())
+            )
+            if matched is not None:
+                node["ha_entities"] = matched["entities"]
+                node["ha_entity_count"] = matched["entity_count"]
+            else:
+                node["ha_entities"] = []
+                node["ha_entity_count"] = 0
+
+    aq_hubs = hub_rows(options or {}, [dict(b) for b in (built_platforms or ())])
+    protocols: dict[str, dict[str, Any]] = {}
+    for pid in PROTOCOL_IDS:
+        devs = proto_devices[pid]
+        ents = ha_entries[pid]
+        is_on = (eco_cfg[pid]["enabled"] != "off") if pid == "aqara" else bool(eco_cfg[pid]["enabled"])
+        detected = bool(ents or devs or (pid == "aqara" and aq_hubs))
+        rec: dict[str, Any] = {
+            "id": pid,
+            "enabled": is_on,
+            "ha_detected": detected,
+            "ha_entries": ents,
+            "config": eco_cfg[pid],
+            "hints": hints[pid],
+            "devices": devs[:_MAX_PROTO_DEVICES],
+            "device_count": len(devs),
+        }
+        if pid == "aqara":
+            rec["hubs"] = aq_hubs
+        protocols[pid] = rec
+
+    haier_lan = redact_haier_devices(haier_cfg.get("devices"))
+    return {
+        "esphome": {
+            "enabled": enabled,
+            "yaml_dir": yaml_dir,
+            "persistent": esphome_manager.persistent,
+            "idle_ttl_s": esphome_manager.idle_ttl_s,
+            "versions": dict(versions or {}) if enabled else {},
+            "nodes": nodes,
+        },
+        "protocols": protocols,
+        "appliances": ha_groups["appliances"],
+        "ble": ha_groups["ble"],
+        "haier_lan": haier_lan,
+        "cameras": ha_groups["cameras"],
+        "counts": {
+            "esphome": len(nodes),
+            "esphome_connected": sum(1 for n in nodes if n["connected"]),
+            "appliances": len(ha_groups["appliances"]),
+            "ble": len(ha_groups["ble"]),
+            "haier_lan": len(haier_lan),
+            "cameras": len(ha_groups["cameras"]),
+            "thread": len(proto_devices["thread"]),
+            "zigbee": len(proto_devices["zigbee"]),
+            "aqara": len(proto_devices["aqara"]) or len(aq_hubs),
+            "matter": len(proto_devices["matter"]),
+            "homekit": len(proto_devices["homekit"]),
+            "lan_iot": len(proto_devices["lan_iot"]),
+        },
+    }

@@ -1,0 +1,375 @@
+"""Read the HA device and entity registries into per-ecosystem device summaries."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+
+from .eco_config import (
+    _CAMERA_BRANDS, _DOMAIN_LABELS, _tri_name, ECOSYSTEM_DOMAINS, PROTOCOL_ENTRY_DOMAINS,
+    PROTOCOL_IDS,
+)
+
+def _iter_pairs(items: Any) -> Iterable[tuple[Any, Any]]:
+    """Yield (first, second) safely for 2- or 3-tuples in HA device registries."""
+    for item in items or ():
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            yield item[0], item[1]
+
+
+def _entity_entry_to_summary(hass: Any, ent: Any) -> dict[str, Any]:
+    state_obj = hass.states.get(ent.entity_id) if getattr(hass, "states", None) is not None else None
+    attrs = getattr(state_obj, "attributes", None) or {}
+    sf = attrs.get("supported_features") if state_obj is not None else None
+    if sf is None:
+        sf = getattr(ent, "supported_features", 0)
+    return {
+        "entity_id": ent.entity_id,
+        "name": getattr(ent, "name", None) or getattr(ent, "original_name", None) or attrs.get("friendly_name") or ent.entity_id,
+        "domain": getattr(ent, "domain", None) or str(ent.entity_id).split(".", 1)[0],
+        "state": state_obj.state if state_obj is not None else "unavailable",
+        "unit": attrs.get("unit_of_measurement") or "",
+        "supported_features": int(sf or 0),
+    }
+
+
+def _entity_summary(hass: Any, dev_id: str) -> list[dict[str, Any]]:
+    try:
+        from homeassistant.helpers import entity_registry as er
+    except Exception:
+        return []
+    reg = er.async_get(hass)
+    entries = er.async_entries_for_device(reg, dev_id)
+    out: list[dict[str, Any]] = []
+    for ent in entries:
+        if getattr(ent, "disabled_by", None) is not None:
+            continue
+        out.append(_entity_entry_to_summary(hass, ent))
+    return out
+
+
+def _is_z2m_device(dev: Any, mqtt_topic: str) -> bool:
+    topic = mqtt_topic.strip().lower()
+    for ns, ident in _iter_pairs(getattr(dev, "identifiers", ())):
+        if str(ns) == "mqtt":
+            low = str(ident).lower()
+            if "zigbee2mqtt" in low or (topic and (low.startswith(f"{topic}_") or low.startswith(f"{topic}/"))):
+                return True
+    for field in (
+        getattr(dev, "manufacturer", ""),
+        getattr(dev, "model", ""),
+        getattr(dev, "configuration_url", ""),
+    ):
+        if "zigbee2mqtt" in str(field or "").lower():
+            return True
+    return False
+
+
+def _dev_mac(dev: Any) -> str:
+    for ns, ident in _iter_pairs(getattr(dev, "identifiers", ())):
+        if ns == "unihome" and str(ident).startswith("esphome:"):
+            return str(ident).split(":", 1)[1].strip().upper()
+    for c_kind, c_val in _iter_pairs(getattr(dev, "connections", ())):
+        if c_kind == "mac" and c_val:
+            return str(c_val).strip().upper()
+    return ""
+
+
+def _dev_record(
+    dev: Any,
+    *,
+    brand: str,
+    domain: str,
+    dev_mac: str,
+    ents: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "id": dev.id,
+        "name": dev.name_by_user or dev.name or dev.model or dev.id,
+        "mac": dev_mac,
+        "brand": brand,
+        "domain": domain,
+        "manufacturer": dev.manufacturer or "",
+        "model": dev.model or "",
+        "sw_version": dev.sw_version or "",
+        "entities": ents[:16],
+        "entity_count": len(ents),
+    }
+
+
+def _deviceless_cam_record(eid: str, row: dict[str, Any], dom: str, brand: str) -> dict[str, Any]:
+    return {
+        "id": eid,
+        "device_id": "",
+        "entity_id": eid,
+        "name": row["name"],
+        "mac": "",
+        "brand": brand,
+        "domain": dom,
+        "manufacturer": "",
+        "model": "",
+        "sw_version": "",
+        "state": row["state"],
+        "supported_features": row["supported_features"],
+        "streams": [row],
+        "entities": [row],
+        "entity_count": 1,
+        "subdevices": [],
+    }
+
+
+def _collect_ha_ecosystem_data(
+    hass: Any,
+    eco_cfg: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Single O(N) pass over HA config entries + device registry without network I/O."""
+    groups: dict[str, list[dict[str, Any]]] = {"esphome": [], "ble": [], "appliances": [], "cameras": []}
+    ha_entries: dict[str, list[dict[str, Any]]] = {p: [] for p in PROTOCOL_IDS}
+    proto_devices: dict[str, list[dict[str, Any]]] = {p: [] for p in PROTOCOL_IDS}
+    hints: dict[str, dict[str, Any]] = {p: {} for p in PROTOCOL_IDS}
+    cfg = eco_cfg or {}
+
+    if hass is None or not hasattr(hass, "data"):
+        return {"groups": groups, "ha_entries": ha_entries, "proto_devices": proto_devices, "hints": hints}
+
+    def _proto_enabled(pid: str) -> bool:
+        val = (cfg.get(pid) or {}).get("enabled", True)
+        if pid == "aqara":
+            return _tri_name(val) != "off"
+        return bool(val)
+
+    entry_domain: dict[str, str] = {}
+    for entry in hass.config_entries.async_entries():
+        if getattr(entry, "source", None) == "ignore" or getattr(entry, "disabled_by", None) is not None:
+            continue
+        dom = str(getattr(entry, "domain", "") or "")
+        eid = str(getattr(entry, "entry_id", "") or "")
+        if eid:
+            entry_domain[eid] = dom
+        pid = PROTOCOL_ENTRY_DOMAINS.get(dom)
+        if not pid:
+            continue
+        title = str(getattr(entry, "title", "") or _DOMAIN_LABELS.get(dom, dom))
+        ha_entries[pid].append({
+            "entry_id": eid,
+            "domain": dom,
+            "title": title,
+            "label": _DOMAIN_LABELS.get(dom, dom),
+        })
+        edata = getattr(entry, "data", None)
+        if isinstance(edata, Mapping):
+            if pid == "thread" and dom == "otbr" and edata.get("url") and not hints["thread"].get("otbr_url"):
+                hints["thread"]["otbr_url"] = str(edata["url"]).rstrip("/")
+            elif pid == "matter" and edata.get("url") and not hints["matter"].get("server_url"):
+                hints["matter"]["server_url"] = str(edata["url"]).rstrip("/")
+            elif pid == "lan_iot" and dom == "mqtt" and edata.get("broker") and not hints["lan_iot"].get("mqtt_host"):
+                hints["lan_iot"]["mqtt_host"] = str(edata["broker"]).strip()
+                if edata.get("port"):
+                    with contextlib.suppress(TypeError, ValueError):
+                        hints["lan_iot"]["mqtt_port"] = int(edata["port"])
+
+    er_cams_by_dev: dict[str, list[Any]] = {}
+    er_ents_by_dev: dict[str, list[Any]] = {}
+    has_er_index = False
+    deviceless_cams: list[Any] = []
+    disabled_cam_eids: set[str] = set()
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(hass)
+        raw_entities = getattr(reg, "entities", None) or {}
+        iter_ents = raw_entities.values() if isinstance(raw_entities, Mapping) else raw_entities
+        for ent in iter_ents:
+            has_er_index = True
+            eid = str(getattr(ent, "entity_id", "") or "")
+            dom = str(getattr(ent, "domain", "") or (eid.split(".", 1)[0] if "." in eid else ""))
+            dev_id = getattr(ent, "device_id", None)
+            disabled = getattr(ent, "disabled_by", None) is not None
+            if not disabled and dev_id:
+                er_ents_by_dev.setdefault(str(dev_id), []).append(ent)
+            if dom != "camera" or not eid:
+                continue
+            if disabled:
+                disabled_cam_eids.add(eid)
+                continue
+            if dev_id:
+                er_cams_by_dev.setdefault(str(dev_id), []).append(ent)
+            else:
+                deviceless_cams.append(ent)
+    except Exception:
+        pass
+
+    dev_reg = None
+    try:
+        from homeassistant.helpers import device_registry as dr
+
+        dev_reg = dr.async_get(hass)
+    except Exception:
+        dev_reg = None
+
+    z2m_topic = str((cfg.get("zigbee") or {}).get("mqtt_topic") or "zigbee2mqtt")
+    hk_include_bridges = bool((cfg.get("homekit") or {}).get("include_bridges", True))
+
+    children_by_parent: dict[str, list[Any]] = {}
+    if dev_reg is not None:
+        for dev in dev_reg.devices.values():
+            if getattr(dev, "disabled_by", None) is not None:
+                continue
+            parent_id = getattr(dev, "via_device_id", None)
+            if parent_id:
+                children_by_parent.setdefault(str(parent_id), []).append(dev)
+
+    ents_by_dev: dict[str, list[dict[str, Any]]] = {}
+    seen_cam_eids: set[str] = set(disabled_cam_eids)
+
+    def _get_dev_ents(dev_id: str) -> list[dict[str, Any]]:
+        cached = ents_by_dev.get(dev_id)
+        if cached is not None:
+            return cached
+        if has_er_index:
+            out_ents = [_entity_entry_to_summary(hass, ent) for ent in er_ents_by_dev.get(dev_id, ())]
+        else:
+            out_ents = _entity_summary(hass, dev_id)
+            if not out_ents and dev_id in er_cams_by_dev:
+                out_ents = [_entity_entry_to_summary(hass, ent) for ent in er_cams_by_dev[dev_id]]
+        ents_by_dev[dev_id] = out_ents
+        return out_ents
+
+    for dev in (dev_reg.devices.values() if dev_reg is not None else ()):
+        if getattr(dev, "disabled_by", None) is not None:
+            continue
+        domains = [entry_domain.get(eid, "") for eid in (getattr(dev, "config_entries", None) or ()) if entry_domain.get(eid, "")]
+
+        # 1) Legacy ECOSYSTEM_DOMAINS classification
+        matched_cat = ""
+        matched_dom = ""
+        matched_label = ""
+        if any(ns == "unihome" and str(ident).startswith("esphome:") for ns, ident in _iter_pairs(getattr(dev, "identifiers", ()))):
+            matched_cat, matched_label, matched_dom = "esphome", "ESPHome", "esphome"
+        else:
+            for dom in domains:
+                if dom in ECOSYSTEM_DOMAINS:
+                    matched_cat, matched_label = ECOSYSTEM_DOMAINS[dom]
+                    matched_dom = dom
+                    break
+
+        # 2) Unified Protocol Hub classification (only if protocol is enabled)
+        proto_pid = ""
+        proto_dom = ""
+        proto_label = ""
+        for dom in domains:
+            cand = PROTOCOL_ENTRY_DOMAINS.get(dom)
+            if not cand:
+                continue
+            if dom == "mqtt" and _is_z2m_device(dev, z2m_topic):
+                cand = "zigbee"
+                label = "Zigbee2MQTT"
+            elif cand == "homekit" and dom == "homekit" and not hk_include_bridges:
+                continue
+            else:
+                label = _DOMAIN_LABELS.get(dom, dom)
+            if _proto_enabled(cand):
+                proto_pid, proto_dom, proto_label = cand, dom, label
+                break
+
+        has_er_cam = dev.id in er_cams_by_dev
+        if not matched_cat and not proto_pid and not has_er_cam:
+            continue
+
+        # Fetch entity summary AT MOST ONCE per matched device.
+        ents = _get_dev_ents(dev.id)
+        dev_mac = _dev_mac(dev)
+
+        cam_ents = [e for e in ents if e.get("domain") == "camera"]
+        if cam_ents:
+            first_er_cam = er_cams_by_dev.get(dev.id, [None])[0]
+            cam_dom = (
+                str(getattr(first_er_cam, "platform", "") or "")
+                or matched_dom
+                or (domains[0] if domains else "")
+                or "camera"
+            )
+            cam_brand = (
+                _CAMERA_BRANDS.get(cam_dom)
+                or _DOMAIN_LABELS.get(cam_dom)
+                or (dev.manufacturer or cam_dom.replace("_", " ").title())
+            )
+            subdevices: list[dict[str, Any]] = []
+            for child in children_by_parent.get(dev.id, []):
+                c_ents = _get_dev_ents(child.id)
+                subdevices.append({
+                    "id": child.id,
+                    "name": getattr(child, "name_by_user", None) or getattr(child, "name", None) or getattr(child, "model", None) or child.id,
+                    "manufacturer": getattr(child, "manufacturer", None) or "",
+                    "model": getattr(child, "model", None) or "",
+                    "entity_count": len(c_ents),
+                    "entities": c_ents[:8],
+                })
+            cam_rec = _dev_record(dev, brand=cam_brand, domain=cam_dom, dev_mac=dev_mac, ents=ents)
+            primary = cam_ents[0]
+            cam_rec.update({
+                "device_id": dev.id,
+                "entity_id": primary["entity_id"],
+                "state": primary.get("state", "unavailable"),
+                "supported_features": int(primary.get("supported_features", 0) or 0),
+                "streams": list(cam_ents),
+                "subdevices": subdevices,
+            })
+            groups["cameras"].append(cam_rec)
+            seen_cam_eids.update(e["entity_id"] for e in cam_ents)
+
+        if matched_cat and matched_cat != "cameras":
+            groups[matched_cat].append(
+                _dev_record(dev, brand=matched_label, domain=matched_dom, dev_mac=dev_mac, ents=ents)
+            )
+
+        if proto_pid:
+            if proto_pid == "ble" and matched_cat == "ble" and groups["ble"]:
+                # Reuse the already-constructed record for BLE without duplicating dict work.
+                proto_devices["ble"].append(groups["ble"][-1])
+            else:
+                proto_devices[proto_pid].append(
+                    _dev_record(dev, brand=proto_label, domain=proto_dom, dev_mac=dev_mac, ents=ents)
+                )
+
+    # Device-less camera.* entities from entity registry
+    for ent in deviceless_cams:
+        eid = str(ent.entity_id)
+        if eid in seen_cam_eids:
+            continue
+        seen_cam_eids.add(eid)
+        row = _entity_entry_to_summary(hass, ent)
+        dom = str(getattr(ent, "platform", "") or entry_domain.get(str(getattr(ent, "config_entry_id", "") or ""), "") or "camera")
+        brand = _CAMERA_BRANDS.get(dom) or _DOMAIN_LABELS.get(dom) or dom.replace("_", " ").title()
+        groups["cameras"].append(_deviceless_cam_record(eid, row, dom, brand))
+
+    # Fallback: camera.* entities present in hass.states but missing from entity_registry
+    states_mgr = getattr(hass, "states", None)
+    async_all = getattr(states_mgr, "async_all", None) if states_mgr is not None else None
+    if callable(async_all):
+        try:
+            state_objs = async_all("camera")
+        except TypeError:
+            state_objs = async_all()
+        for state_obj in state_objs or ():
+            eid = str(getattr(state_obj, "entity_id", "") or "")
+            if not eid.startswith("camera.") or eid in seen_cam_eids:
+                continue
+            seen_cam_eids.add(eid)
+            attrs = getattr(state_obj, "attributes", None) or {}
+            sf = int(attrs.get("supported_features") or 0)
+            nm = str(attrs.get("friendly_name") or getattr(state_obj, "name", None) or eid)
+            st = str(getattr(state_obj, "state", None) or "unavailable")
+            row = {
+                "entity_id": eid,
+                "name": nm,
+                "domain": "camera",
+                "state": st,
+                "unit": "",
+                "supported_features": sf,
+            }
+            groups["cameras"].append(_deviceless_cam_record(eid, row, "camera", "Camera"))
+
+    return {"groups": groups, "ha_entries": ha_entries, "proto_devices": proto_devices, "hints": hints}

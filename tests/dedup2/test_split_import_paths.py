@@ -87,3 +87,39 @@ def test_websocket_keeps_old_names_and_registers_every_command():
     assert set(own) == {getattr(websocket, n) for n in handlers}
     assert tuple(websocket.COMMANDS[len(handlers):]) == tuple(websocket_ai.AI_COMMANDS)
     assert websocket._LOG.name == "custom_components.unihome.websocket"
+
+
+# Every top-level name of custom_components/unihome/ecosystems.py before the R10 split.
+ECOSYSTEMS_NAMES = """
+Iterable Mapping Any urlsplit EspHomeManager EspHomeNodeSpec get_esphome_versions
+is_fake_ip merge_esphome_specs scan_yaml_dir hub_rows known_hubs MASK ECOSYSTEM_DOMAINS
+_CAMERA_BRANDS PROTOCOL_IDS PROTOCOL_DEFAULTS PROTOCOL_ENTRY_DOMAINS _DOMAIN_LABELS
+_ZIGBEE_BACKENDS _HOSTNAME_RE _MAX_PROTO_DEVICES _PROBE_TIMEOUT_S _iter_pairs _tri_name
+_tri_value _clean_host _clean_url normalize_ecosystems_config validate_protocol_config
+apply_aqara_update sync_esphome_specs _match_spec_id _entity_entry_to_summary
+_entity_summary _is_z2m_device _dev_mac _dev_record _deviceless_cam_record
+_collect_ha_ecosystem_data redact_haier_devices is_esphome_enabled
+build_ecosystems_payload _tcp_probe _http_get_probe _aqara_udp_whois async_probe_protocol
+_scan_yaml_offload async_sync_esphome_specs async_build_ecosystems_payload
+""".split()
+
+
+def test_ecosystems_keeps_old_names():
+    from custom_components.unihome import ecosystems
+
+    for name in ECOSYSTEMS_NAMES:
+        assert hasattr(ecosystems, name), name
+
+
+async def test_ecosystems_patch_points_still_reach_the_async_layer(monkeypatch):
+    """Tests and callers patch these names on ecosystems; the code reading them stays there."""
+    from custom_components.unihome import ecosystems
+
+    for name in ("get_esphome_versions", "_tcp_probe", "_aqara_udp_whois"):
+        user = {
+            "get_esphome_versions": ecosystems.async_build_ecosystems_payload,
+            "_tcp_probe": ecosystems.async_probe_protocol,
+            "_aqara_udp_whois": ecosystems.async_probe_protocol,
+        }[name]
+        assert user.__module__ == ecosystems.__name__
+        assert name in user.__code__.co_names, name
