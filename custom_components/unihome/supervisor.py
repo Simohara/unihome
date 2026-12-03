@@ -1,6 +1,8 @@
 """Keeps HA's view of the devices honest while paths come and go.
 
-One small timer (``TICK_S``) watches every router path's health. From what it sees:
+One small timer (``TICK_S``, ``CALM_TICK_S`` once every path has been up for a few looks and no
+read is queued; any device, availability or device-list event brings the fast interval back at
+once) watches every router path's health. From what it sees:
 
 * :class:`PathWatch` notices a path that came back and remembers when it was last seen down;
 * :class:`ReadScheduler` re-reads devices after a reconnect and devices that went quiet for
@@ -27,6 +29,8 @@ from .stack_adapter import kind_str
 _LOG = logging.getLogger(__name__)
 
 TICK_S = 1.0                    # path health check
+CALM_TICK_S = 5.0               # ... while every path has been up and nothing is queued (R10 perf5)
+CALM_AFTER = 5                  # consecutive quiet looks before the slow interval starts
 RECONNECT_READ_DELAY_S = 0.5    # gather devices of a path that came back, then read (< 2 s)
 READ_MIN_GAP_S = 60.0           # at most one extra read per device per minute
 SILENCE_FACTOR = 3.0            # silent for 3x the usual report gap ...
@@ -97,6 +101,10 @@ class PathWatch:
             if not up:
                 self.kind_down_seen[kind] = now
         return back
+
+    def all_up(self) -> bool:
+        """True when the last look found every path up (also with no path at all)."""
+        return all(self._up.values())
 
     def down_for(self, t: Any) -> float:
         """Seconds the instance has been seen down without a break (0 when up)."""
@@ -394,6 +402,8 @@ class Supervisor:
         self.events = EventGate(self.watch, clock)
         self.issues = IssueTracker(rt.hass, domain)
         self._handle: asyncio.TimerHandle | None = None
+        self._due: float = 0.0                # clock() the pending tick is due at
+        self._quiet = 0                       # consecutive looks with every path up and nothing queued
         self._stopped = False
         self.cert_error: str = ""             # set by report_cert_renewal()
 
@@ -418,7 +428,31 @@ class Supervisor:
         except Exception:
             _LOG.exception("supervisor tick failed")
         if not self._stopped:
-            self._handle = self.rt.hass.loop.call_later(TICK_S, self.tick)
+            self._schedule(self._next_delay())
+
+    def _schedule(self, delay: float) -> None:
+        self._due = self.clock() + delay
+        self._handle = self.rt.hass.loop.call_later(delay, self.tick)
+
+    def _next_delay(self) -> float:
+        """``TICK_S`` unless the home has been quiet: every path up for ``CALM_AFTER`` looks and
+        no read queued. Then the slow interval, but never past the silence check's deadline."""
+        reads = self.reads
+        quiet = self.watch.all_up() and not reads._pending and not reads._pending_boot
+        self._quiet = self._quiet + 1 if quiet else 0
+        if self._quiet < CALM_AFTER:
+            return TICK_S
+        return min(CALM_TICK_S, max(TICK_S, reads._next_silence - self.clock()))
+
+    def wake(self) -> None:
+        """Something changed (a device, its availability, a device list): look again within
+        ``TICK_S``. A no-op while the fast interval runs or before start."""
+        self._quiet = 0
+        h = self._handle
+        if h is None or self._stopped or self._due - self.clock() <= TICK_S:
+            return
+        h.cancel()
+        self._schedule(TICK_S)
 
     def _tick(self) -> None:
         rt = self.rt

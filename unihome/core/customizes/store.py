@@ -67,6 +67,8 @@ class Customizes:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
     # per (model, spec shape) plans built by customizes.apply; bounded, dropped with this object
     _plans: dict[Any, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
+    # finished entity lists per (spec object, model); same bound, dropped with this object
+    _ents: dict[Any, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     # -- lookup
 
@@ -121,6 +123,16 @@ class Customizes:
             if len(self._plans) >= _PLAN_CACHE_MAX:
                 self._plans.clear()
             self._plans[key] = value
+
+    def cached_ents(self, key: Any) -> Any | None:
+        with self._lock:
+            return self._ents.get(key)
+
+    def store_ents(self, key: Any, value: Any) -> None:
+        with self._lock:
+            if len(self._ents) >= _PLAN_CACHE_MAX:
+                self._ents.clear()
+            self._ents[key] = value
 
     def has_model(self, model: str) -> bool:
         return bool(self._ordered(model, self.models) or self._ordered(model, self.entities))

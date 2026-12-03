@@ -37,7 +37,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = ROOT / "bench" / "baseline.json"
-GATE_GROUPS = ("transports", "router", "fanout", "startup", "scale")
+GATE_GROUPS = ("transports", "router", "fanout", "startup", "scale", "panel")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,10 +46,11 @@ class Metric:
     path: str          # slash separated keys into the results document
     kind: str          # lat | time | mem | rate | cap | eq
     cap: float | None = None
+    optional: bool = False   # not produced on every machine (needs node): absent is "skipped", not a failure
 
 
-def _m(name: str, path: str, kind: str, cap: float | None = None) -> Metric:
-    return Metric(name, path, kind, cap)
+def _m(name: str, path: str, kind: str, cap: float | None = None, optional: bool = False) -> Metric:
+    return Metric(name, path, kind, cap, optional)
 
 
 _T = "transports"
@@ -95,6 +96,15 @@ METRICS: tuple[Metric, ...] = (
     _m("scale.50.entities", "scale/50/entities", "eq"),
     # 1 supervisor tick per second plus the window's edges; 2.0 to 2.7 measured (R7 perf2)
     _m("scale.50.push_only_wakeups_per_s", "scale/50/push_only_idle/loop_wakeups_per_s", "cap", 3.0),
+    # the same at 500 devices: setup CPU and memory per device must not creep up (R10 perf5)
+    _m("scale.500.start_cpu_ms", "scale/500/start_cpu_ms", "time"),
+    _m("scale.500.rss_idle_mb", "scale/500/rss_idle_mb", "mem"),
+    _m("scale.500.entities", "scale/500/entities", "eq"),
+    _m("scale.500.push_only_wakeups_per_s", "scale/500/push_only_idle/loop_wakeups_per_s", "cap", 3.0),
+    # panel repaint in node with 500 devices: first paint, one device push, one HA state change
+    _m("panel.first_render_ms", "panel/first_render_ms", "time", optional=True),
+    _m("panel.push_ms", "panel/push_ms_median", "time", optional=True),
+    _m("panel.hass_change_ms", "panel/hass_change_ms_median", "time", optional=True),
 )
 
 
@@ -140,8 +150,9 @@ def compare(baseline: Mapping[str, Any], current: Mapping[str, Any], limits: Lim
             metrics: tuple[Metric, ...] = METRICS) -> list[dict[str, Any]]:
     """One row per metric: ``{"name", "kind", "status", "current", "baseline", "limit"}``.
 
-    ``status`` is ``ok``, ``regressed``, ``missing`` (current run lacks it) or ``new`` (no
-    baseline value yet; never fails)."""
+    ``status`` is ``ok``, ``regressed``, ``missing`` (current run lacks it), ``skipped`` (an
+    optional metric the machine could not produce, e.g. the panel numbers without node) or
+    ``new`` (no baseline value yet; never fails)."""
     lim = limits or Limits()
     rows: list[dict[str, Any]] = []
     for m in metrics:
@@ -151,7 +162,7 @@ def compare(baseline: Mapping[str, Any], current: Mapping[str, Any], limits: Lim
                                "limit": None, "status": "ok"}
         rows.append(row)
         if cur is None:
-            row["status"] = "missing"
+            row["status"] = "skipped" if m.optional else "missing"
             continue
         if m.kind == "cap":
             row["limit"] = m.cap

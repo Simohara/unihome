@@ -954,6 +954,7 @@ class UniHomeRuntime:
             ):
                 self._refreshing.add(did)
                 self._spawn(self._initial_refresh(did))
+        self.supervisor.wake()
         self.hass.loop.call_soon(self._notify, did, "avail", None)
 
     @callback
@@ -961,6 +962,7 @@ class UniHomeRuntime:
         if getattr(self, "_stopped", False) or not isinstance(payload, tuple) or len(payload) < 2:
             return
         _source, infos = payload[0], payload[1]
+        self.supervisor.wake()
         now = time.monotonic()
         for info in infos or ():
             did = getattr(info, "did", None)
@@ -980,6 +982,7 @@ class UniHomeRuntime:
         if getattr(self, "_stopped", False):
             return
         # Backlog P0-5: an excluded device is not added and gets no entity updates
+        self.supervisor.wake()
         if info.did in self.pending_pins:
             self.hass.loop.call_soon(self._retry_pin, info.did)
         self._spawn(self.async_add_device(info.did))
