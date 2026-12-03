@@ -53,7 +53,7 @@ export default {
  type_cover: "Cortina", type_sensor: "Sensor", type_binary_sensor: "Detector", type_vacuum: "Aspiradora",
  type_lock: "Cerradura", type_humidifier: "Humidificador", type_media_player: "Altavoz", type_gateway: "Pasarela",
  type_camera: "Cámara", type_event: "Botón inalámbrico", type_button: "Botón", type_other: "Otro",
- nav_import: "Importar", nav_customizes: "Modelos", nav_migrate: "Migrar", flt_title: "Filtros de importación", flt_homes: "Hogares", flt_homes_hint: "Ninguno marcado = todos. Los dispositivos hallados solo en LAN sin hogar siempre se mantienen.",
+ nav_import: "Importar", nav_customizes: "Modelos", nav_migrate: "Migrar", nav_ai: "IA", flt_title: "Filtros de importación", flt_homes: "Hogares", flt_homes_hint: "Ninguno marcado = todos. Los dispositivos hallados solo en LAN sin hogar siempre se mantienen.",
  flt_no_homes: "Inicia sesión en la nube para filtrar por hogar", flt_rooms: "Habitaciones", flt_connection: "Conexión", flt_models: "Modelos", flt_devices: "Dispositivos",
  flt_include: "Importar solo marcados", flt_exclude: "No importar marcados", flt_logic: "Entre condiciones", flt_or: "Cualquiera (OR)", flt_and: "Todas (AND)",
  flt_match: "dispositivos se importarán", flt_hint: "Los excluidos no crean entidades ni se consultan ni suscriben. Se aplica al guardar sin reiniciar.",

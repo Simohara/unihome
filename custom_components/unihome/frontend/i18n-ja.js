@@ -53,7 +53,7 @@ export default {
  type_cover: "カーテン", type_sensor: "センサー", type_binary_sensor: "検知器", type_vacuum: "掃除機",
  type_lock: "ロック", type_humidifier: "加湿器", type_media_player: "スピーカー", type_gateway: "ゲートウェイ",
  type_camera: "カメラ", type_event: "ワイヤレススイッチ", type_button: "ボタン", type_other: "その他",
- nav_import: "インポート", nav_customizes: "モデル設定", nav_migrate: "移行アシスタント", flt_title: "インポート絞り込み", flt_homes: "ホーム", flt_homes_hint: "未選択 = すべて。LAN 上のみで見つかりホーム情報がない機器は常に保持されます。",
+ nav_import: "インポート", nav_customizes: "モデル設定", nav_migrate: "移行アシスタント", nav_ai: "AI", flt_title: "インポート絞り込み", flt_homes: "ホーム", flt_homes_hint: "未選択 = すべて。LAN 上のみで見つかりホーム情報がない機器は常に保持されます。",
  flt_no_homes: "ホームで絞り込むにはクラウドへログインしてください", flt_rooms: "部屋", flt_connection: "接続方式", flt_models: "モデル", flt_devices: "デバイス",
  flt_include: "選択のみインポート", flt_exclude: "選択を除外", flt_logic: "条件の結合", flt_or: "いずれか一致 (OR)", flt_and: "すべて一致 (AND)",
  flt_match: "台のデバイスがインポートされます", flt_hint: "除外された機器は HA エンティティを作成せず、ポーリングや購読も行いません。保存で即時反映。",

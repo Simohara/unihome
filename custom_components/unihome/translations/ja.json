@@ -308,20 +308,20 @@
       }
     },
     "ai_command": {
-      "name": "AI command",
-      "description": "Admins only: give UniHome AI a command in plain words. It acts only on devices you allowed for AI; locks, doors, valves, heaters, cooking appliances, alarm panels and cameras wait for a confirm in the UniHome panel. Returns the plan.",
+      "name": "AI コマンド",
+      "description": "管理者のみ：UniHome AI に普通の言葉でコマンドを伝えます。AI に許可したデバイスだけを操作し、錠、ドア、バルブ、暖房機、調理家電、警報パネル、カメラは UniHome パネルでの確認を待ちます。計画を返します。",
       "fields": {
         "text": {
-          "name": "Text",
-          "description": "What to do, in plain words"
+          "name": "テキスト",
+          "description": "やりたいことを普通の言葉で"
         },
         "dry_run": {
-          "name": "Dry run",
-          "description": "Only plan; run nothing"
+          "name": "ドライラン",
+          "description": "計画のみ作成し、何も実行しない"
         },
         "language": {
-          "name": "Language",
-          "description": "Answer language, e.g. zh-Hans or en; empty = Home Assistant's language"
+          "name": "言語",
+          "description": "回答の言語（例：zh-Hans、en）。空欄 = Home Assistant の言語"
         }
       }
     }

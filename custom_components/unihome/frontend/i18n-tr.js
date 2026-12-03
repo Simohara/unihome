@@ -53,7 +53,7 @@ export default {
  type_cover: "Perde", type_sensor: "Sensör", type_binary_sensor: "Dedektör", type_vacuum: "Süpürge",
  type_lock: "Kilit", type_humidifier: "Nemlendirici", type_media_player: "Hoparlör", type_gateway: "Ağ geçidi",
  type_camera: "Kamera", type_event: "Kablosuz anahtar", type_button: "Düğme", type_other: "Diğer",
- nav_import: "İçe Aktar", nav_customizes: "Modeller", nav_migrate: "Geçiş", flt_title: "İçe aktarma filtreleri", flt_homes: "Evler", flt_homes_hint: "Hiçbiri seçili değil = tüm evler. Yalnızca LAN'da bulunan evsiz cihazlar her zaman korunur.",
+ nav_import: "İçe Aktar", nav_customizes: "Modeller", nav_migrate: "Geçiş", nav_ai: "Yapay zekâ", flt_title: "İçe aktarma filtreleri", flt_homes: "Evler", flt_homes_hint: "Hiçbiri seçili değil = tüm evler. Yalnızca LAN'da bulunan evsiz cihazlar her zaman korunur.",
  flt_no_homes: "Eve göre filtrelemek için buluta giriş yapın", flt_rooms: "Odalar", flt_connection: "Bağlantı", flt_models: "Modeller", flt_devices: "Cihazlar",
  flt_include: "Yalnızca seçilileri al", flt_exclude: "Seçilileri hariç tut", flt_logic: "Koşullar arası", flt_or: "Herhangi biri (OR)", flt_and: "Tümü (AND)",
  flt_match: "cihaz içe aktarılacak", flt_hint: "Hariç tutulan cihazlar için HA varlığı oluşturulmaz, sorgulanmaz veya abone olunmaz. Kaydedince hemen uygulanır.",

@@ -53,7 +53,7 @@ export default {
  type_cover: "Vorhang", type_sensor: "Sensor", type_binary_sensor: "Melder", type_vacuum: "Staubsauger",
  type_lock: "Schloss", type_humidifier: "Luftbefeuchter", type_media_player: "Lautsprecher", type_gateway: "Gateway",
  type_camera: "Kamera", type_event: "Funktaster", type_button: "Taste", type_other: "Sonstiges",
- nav_import: "Import", nav_customizes: "Anpassungen", nav_migrate: "Migration", flt_title: "Importfilter", flt_homes: "Zuhause", flt_homes_hint: "Nichts gewählt = alle. Geräte, die nur lokal im LAN ohne Zuhause gefunden wurden, bleiben erhalten.",
+ nav_import: "Import", nav_customizes: "Anpassungen", nav_migrate: "Migration", nav_ai: "KI", flt_title: "Importfilter", flt_homes: "Zuhause", flt_homes_hint: "Nichts gewählt = alle. Geräte, die nur lokal im LAN ohne Zuhause gefunden wurden, bleiben erhalten.",
  flt_no_homes: "Für Zuhause-Filter in der Cloud anmelden", flt_rooms: "Räume", flt_connection: "Verbindung", flt_models: "Modelle", flt_devices: "Geräte",
  flt_include: "Nur gewählte importieren", flt_exclude: "Gewählte ausschließen", flt_logic: "Zwischen Bedingungen", flt_or: "Beliebig (OR)", flt_and: "Alle (AND)",
  flt_match: "Geräte werden importiert", flt_hint: "Ausgeschlossene Geräte erhalten keine HA-Entitäten und werden weder abgefragt noch abonniert. Sofort aktiv beim Speichern.",

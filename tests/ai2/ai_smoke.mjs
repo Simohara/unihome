@@ -1,0 +1,299 @@
+// Node smoke test for the AI page (lane ai2): render in all 13 languages, every action sends the
+// right websocket command with the right arguments, device names and model text are escaped.
+// Run: node --import ../panel/dom_shim.mjs ai_smoke.mjs <frontend dir>
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+
+const dir = process.argv[2];
+const P = await import(pathToFileURL(`${dir}/unihome-panel.js`));
+const A = await import(pathToFileURL(`${dir}/ai-view.js`));
+const { AI_STR } = await import(pathToFileURL(`${dir}/ai-i18n.js`));
+const { STR, loadAllLangs } = await import(pathToFileURL(`${dir}/i18n.js`));
+const { MDI } = await import(pathToFileURL(`${dir}/mdi-icons.js`));
+await loadAllLangs();
+
+// ---- strings: 13 languages, same keys, no empty text, own translations
+const LANGS = ["de", "en", "es", "fr", "it", "ja", "nl", "pt", "pt-BR", "ru", "tr", "zh", "zh-Hant"];
+assert.deepEqual(Object.keys(AI_STR).sort(), LANGS);
+const enKeys = Object.keys(AI_STR.en).sort();
+for (const l of LANGS) {
+  assert.deepEqual(Object.keys(AI_STR[l]).sort(), enKeys, `ai strings: keys of ${l}`);
+  for (const k of enKeys) assert.ok(typeof AI_STR[l][k] === "string" && AI_STR[l][k].trim(), `${l}.${k} empty`);
+  assert.equal(String(AI_STR[l].day_names).split(",").length, 7, `${l}.day_names`);
+  if (l !== "en") for (const k of ["hint", "privacy", "dev_hint", "risky_note", "rules_hint"]) assert.notEqual(AI_STR[l][k], AI_STR.en[k], `${l}.${k} untranslated`);
+  assert.ok(STR[l].nav_ai, `nav_ai in ${l}`);
+}
+for (const r of A.RISKS) assert.ok(AI_STR.en["risk_" + r], `risk class ${r} has a label`);
+// every icon the page uses exists; every string key it reads exists
+const src = readFileSync(`${dir}/ai-view.js`, "utf8");
+for (const m of src.matchAll(/icon\(\s*"([a-z0-9-]+)"/g)) assert.ok(MDI[m[1]], `missing mdi icon ${m[1]}`);
+for (const m of src.matchAll(/\besc\(s\.([a-z_]+)\)/g)) assert.ok(m[1] in AI_STR.en, `missing ai string ${m[1]}`);
+
+// ---- fake hass: every message is recorded; replies are canned
+const EVIL = '<img src=x onerror="alert(1)">';
+const sent = [];
+const allSent = [];
+const STATUS = {
+  enabled: true, actions_enabled: true, endpoint: "http://127.0.0.1:8092/v1", model: `m${EVIL}`, detected: true, key_set: false,
+  allowed: ["1"], steward: { enabled: false, interval_s: 900, last: { answer: `steward ${EVIL}`, error: null, done: 0, pending: 0 } },
+  rules: 1, pending: 1, privacy: {},
+  devices: [
+    { did: "1", name: `Lamp ${EVIL}`, allowed: true, risk: null, has_spec: true },
+    { did: "2", name: `Lock ${EVIL}`, allowed: false, risk: "lock", has_spec: true },
+    { did: "3", name: "Kettle", allowed: false, risk: "cooking", has_spec: true },
+    { did: "4", name: "NoSpec", allowed: false, risk: null, has_spec: false },
+  ],
+  rule_list: [
+    { id: "r1", text: `when hot ${EVIL}`, status: "pending", error: "", summary: `fan on ${EVIL}`, name: `Rule ${EVIL}`,
+      triggers: [{ type: "state", device: "1", prop: "sensor.temperature", op: "gt", value: 28 }, { type: "time", at: "07:30", days: [0, 1, 2, 3, 4] }, { type: "interval", minutes: 15 }],
+      conditions: [{ type: "time", after: "18:00", before: "23:30" }, { type: "state", device: "1", prop: "light.on", op: "eq", value: false }],
+      actions: [{ device: "1", prop: "light.on", value: true }, { device: "1", action: "light.toggle", args: [] }], cooldown_s: 60, max_per_hour: 6, runs_last_hour: 0, last_run: null, skipped: "" },
+    { id: "r2", text: "night", status: "enabled", error: "", name: "Night", triggers: [{ type: "time", at: "22:00", days: [0, 1, 2, 3, 4, 5, 6] }],
+      conditions: [], actions: [{ device: "1", prop: "light.on", value: false }], cooldown_s: 60, max_per_hour: 6, runs_last_hour: 2, last_run: 1764560000, skipped: "" },
+  ],
+  pending_list: [{ plan_id: "p1", reason: `lock it ${EVIL}`, expires_in: 540, steps: [{ did: "2", device: "d2", name: `Lock ${EVIL}`, kind: "set", target: "lock.locked", value: true, needs_confirm: true, risk: "lock" }] }],
+};
+const AUDIT = [
+  { ts: 1764560100, batch: 7, source: "panel", did: "1", name: `Lamp ${EVIL}`, kind: "set", target: "light.on", value: false, before: true, after: false, ok: true, error: "", reason: "r", undone: false, risk: null },
+  { ts: 1764560000, batch: 6, source: "rule", did: "1", name: "Lamp", kind: "set", target: "light.on", value: true, before: false, after: true, ok: false, error: `err ${EVIL}`, reason: "r", undone: false, risk: null },
+];
+const PLAN = {
+  plan_id: "pv1", error: null, answer: "", batch: null, done: [], skipped: [], pending_confirm: [],
+  plan: { reply: `sure ${EVIL}`, reason: "x",
+    steps: [{ did: "1", device: "d1", name: `Lamp ${EVIL}`, kind: "set", target: "light.on", value: false, needs_confirm: false },
+            { did: "2", device: "d2", name: `Lock ${EVIL}`, kind: "set", target: "lock.locked", value: true, needs_confirm: true, risk: "lock" }],
+    rejected: [{ index: 2, reason: `not allowed ${EVIL}`, device: `x${EVIL}` }] },
+};
+const reply = (m) => {
+  switch (m.type) {
+    case P.WS.AI_STATUS: return JSON.parse(JSON.stringify(STATUS));
+    case P.WS.AI_AUDIT: return { audit: JSON.parse(JSON.stringify(AUDIT)) };
+    case P.WS.AI_SETTINGS_GET: case P.WS.AI_SETTINGS_SET: return { options: { ai_enabled: true, ai_steward: false, ai_model: "" }, schema: [], privacy: {} };
+    case P.WS.AI_DETECT: return { found: { base_url: "http://127.0.0.1:8092/v1", models: ["a"] } };
+    case P.WS.AI_MODELS: return { models: ["a", `b${EVIL}`], model: "a" };
+    case P.WS.AI_ALLOW: return { allowed: m.allowed ? ["1", m.did] : [] };
+    case P.WS.AI_PLAN: return JSON.parse(JSON.stringify(PLAN));
+    case P.WS.AI_RUN: return { batch: 8, done: [PLAN.plan.steps[0]], skipped: [{ ...PLAN.plan.steps[1], why: `AI never unlocks a lock ${EVIL}` }] };
+    case P.WS.AI_DISCARD: return { discarded: true };
+    case P.WS.AI_UNDO: return { batch: 9, done: [AUDIT[0]], skipped: [] };
+    case P.WS.AI_STOP: return { actions_enabled: false };
+    case P.WS.AI_RULES: return { rules: STATUS.rule_list };
+    case P.WS.AI_RULE_COMPILE: return { rule: STATUS.rule_list[0] };
+    case P.WS.AI_RULE_APPROVE: case P.WS.AI_RULE_DISABLE: case P.WS.AI_RULE_DELETE: return { rule: null, rules: STATUS.rule_list.slice(1) };
+    default: return {};
+  }
+};
+const hass = {
+  language: "en", states: {},
+  connection: { sendMessagePromise: async (m) => { sent.push(m); allSent.push(m); return reply(m); }, subscribeMessage: async () => () => {} },
+  callService: async () => { throw new Error("the AI page must not call HA services"); },
+};
+const el = new P.UniHomePanel();
+el._hass = hass;
+el._s.status = { counts: {}, transports: [], cloud: {}, hubs: {} };
+el._setDevices({ devices: [
+  { did: "1", name: "Lamp", room: `Living ${EVIL}`, entities: [] },
+  { did: "2", name: "Lock", room: "Hall", entities: [] },
+  { did: "3", name: "Kettle", room: "Hall", entities: [] },
+], rooms: [] });
+el._mods = { ...(el._mods || {}), ai: A };
+
+// ---- routes and nav
+assert.equal(P.viewFromPath("/ai"), "ai");
+el._go("ai", false);
+assert.equal(el._view, "ai");
+// before data arrives the page shows the loading state
+assert.match(el._p_ai(), /spin/);
+await new Promise((r) => setTimeout(r, 20));
+// opening the page loads status, audit and the AI settings, nothing else
+assert.deepEqual(sent.map((m) => m.type).sort(), [P.WS.AI_AUDIT, P.WS.AI_SETTINGS_GET, P.WS.AI_STATUS].sort());
+assert.equal(sent.find((m) => m.type === P.WS.AI_AUDIT).limit, 50);
+
+// ---- render in every language
+for (const lang of LANGS) {
+  el._s.langPref = lang;
+  const html = el._p_ai();
+  assert.ok(html.length > 1000, lang);
+  assert.doesNotMatch(html, /undefined|NaN|\[object /, `ai/${lang} leaks undefined/NaN`);
+  assert.doesNotMatch(html, /<img src=x/, `ai/${lang} does not escape`);
+  assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"), `ai/${lang} shows the escaped name`);
+  assert.ok(html.includes(AI_STR[lang].allow), `ai/${lang}: allow switch label`);
+  assert.ok(html.includes(AI_STR[lang].risk_lock) && html.includes(AI_STR[lang].risk_cooking), `ai/${lang}: risk classes shown`);
+}
+el._s.langPref = "en";
+{
+  const html = el._p_ai();
+  // grouped by room, risky rows marked, a device without spec cannot be switched on
+  assert.match(html, /<section class="ai-room"><h3>Hall<\/h3>/);
+  assert.match(html, /<section class="ai-room"><h3>Living &lt;img/);
+  assert.match(html, /<section class="ai-room"><h3>No room<\/h3>/);
+  assert.equal((html.match(/class="row ai-dev risky"/g) || []).length, 2);
+  assert.match(html, /data-fn="allow" data-did="4"[^>]*disabled/);
+  assert.match(html, /data-fn="allow" data-did="1"[^>]*checked/);
+  // status
+  assert.ok(html.includes("<code>http://127.0.0.1:8092/v1</code>"));
+  assert.ok(html.includes(AI_STR.en.privacy));
+  assert.match(html, /data-fn="stop"/);
+  // compiled rule: triggers, conditions, actions in words; approve for pending, pause for enabled
+  assert.ok(html.includes("sensor.temperature &gt; 28"));
+  assert.ok(html.includes("at 07:30 (Mon Tue Wed Thu Fri)"));
+  assert.ok(html.includes("at 22:00 (every day)"));
+  assert.ok(html.includes("every 15 min"));
+  assert.ok(html.includes("18:00–23:30"));
+  assert.ok(html.includes("light.on → On"));
+  assert.ok(html.includes("light.toggle()"));
+  assert.match(html, /data-fn="rule_approve" data-rid="r1"/);
+  assert.doesNotMatch(html, /data-fn="rule_approve" data-rid="r2"/);
+  assert.match(html, /data-fn="rule_disable" data-rid="r2"/);
+  assert.match(html, /data-fn="rule_delete" data-rid="r1"/);
+  // pending confirm with time left
+  assert.match(html, /data-fn="p_confirm" data-pid="p1"/);
+  assert.match(html, /data-fn="p_reject" data-pid="p1"/);
+  assert.ok(html.includes("9 min left"));
+  // audit: undo only for undoable batches
+  assert.match(html, /data-fn="undo" data-batch="7"/);
+  assert.doesNotMatch(html, /data-batch="6"/);
+  // the preview button stays off until there is text
+  assert.match(html, /data-fn="preview" disabled/);
+}
+
+// ---- every action sends the right websocket command
+const fake = (fn, extra = {}, props = {}) => ({ dataset: { mod: "ai", fn, ...extra }, ...props });
+async function act(fn, extra, props) {
+  const n = sent.length;
+  await el._act("lazy", fake(fn, extra, props));
+  return sent.slice(n);
+}
+const types = (ms) => ms.map((m) => m.type);
+const toasts = [];
+el._toast = (m) => toasts.push(m);
+
+let ms = await act("enable", {}, { checked: false });
+assert.deepEqual(ms[0], { type: P.WS.AI_SETTINGS_SET, options: { ai_enabled: false } });
+ms = await act("steward", {}, { checked: true });
+assert.deepEqual(ms[0], { type: P.WS.AI_SETTINGS_SET, options: { ai_steward: true } });
+ms = await act("resume");
+assert.deepEqual(ms[0], { type: P.WS.AI_SETTINGS_SET, options: { ai_actions_enabled: true } });
+ms = await act("model", {}, { value: "b" });
+assert.deepEqual(ms[0], { type: P.WS.AI_SETTINGS_SET, options: { ai_model: "b" } });
+ms = await act("stop");
+assert.deepEqual(ms[0], { type: P.WS.AI_STOP });
+assert.ok(types(ms).includes(P.WS.AI_STATUS), "stop refreshes the status");
+ms = await act("detect");
+assert.deepEqual(ms[0], { type: P.WS.AI_DETECT });
+ms = await act("models");
+assert.deepEqual(ms, [{ type: P.WS.AI_MODELS }]);
+assert.match(el._p_ai(), /<option value="b&lt;img/);
+ms = await act("allow", { did: "3" }, { checked: true });
+assert.deepEqual(ms, [{ type: P.WS.AI_ALLOW, did: "3", allowed: true }]);
+assert.equal(el._s.ai.st.devices.find((d) => d.did === "3").allowed, true);
+ms = await act("allow", { did: "1" }, { checked: false });
+assert.deepEqual(ms, [{ type: P.WS.AI_ALLOW, did: "1", allowed: false }]);
+
+// command: nothing is sent without text; preview -> run
+ms = await act("preview");
+assert.deepEqual(ms, []);
+el._setLazy("lazy.ai.text", "  turn off the lamp  ");
+ms = await act("preview");
+assert.deepEqual(ms, [{ type: P.WS.AI_PLAN, text: "turn off the lamp", language: "en" }]);
+{
+  const html = el._p_ai();
+  assert.match(html, /data-fn="run"/);
+  assert.ok(html.includes(AI_STR.en.risky_note));
+  assert.ok(html.includes(AI_STR.en.needs_confirm));
+  assert.ok(html.includes("sure &lt;img"));
+  assert.ok(html.includes("not allowed &lt;img"));
+  assert.doesNotMatch(html, /<img src=x/);
+}
+ms = await act("run");
+assert.deepEqual(ms[0], { type: P.WS.AI_RUN, plan_id: "pv1", confirm: true });
+assert.equal(el._s.ai.preview, null);
+assert.equal(el._s.lazyDraft.ai.text, "");
+assert.ok(el._p_ai().includes("AI never unlocks a lock &lt;img"));
+ms = await act("run");
+assert.deepEqual(ms, [], "no second run without a new preview");
+el._setLazy("lazy.ai.text", "x");
+await act("preview");
+ms = await act("discard");
+assert.deepEqual(ms[0], { type: P.WS.AI_DISCARD, plan_id: "pv1" });
+assert.equal(el._s.ai.preview, null);
+// a plan error is kept as the last error
+sent.length = 0;
+const saved = PLAN.error; PLAN.error = "ai_timeout";
+el._setLazy("lazy.ai.text", "x");
+await act("preview");
+PLAN.error = saved;
+assert.equal(el._s.ai.lastErr, "ai_timeout");
+assert.ok(el._p_ai().includes("ai_timeout"));
+
+// pending confirms
+ms = await act("p_confirm", { pid: "p1" });
+assert.deepEqual(ms[0], { type: P.WS.AI_RUN, plan_id: "p1", confirm: true });
+ms = await act("p_reject", { pid: "p1" });
+assert.deepEqual(ms[0], { type: P.WS.AI_DISCARD, plan_id: "p1" });
+
+// audit undo: one batch, or the last undoable one
+ms = await act("undo", { batch: "7" });
+assert.deepEqual(ms[0], { type: P.WS.AI_UNDO, batch: 7 });
+ms = await act("undo");
+assert.deepEqual(ms[0], { type: P.WS.AI_UNDO });
+
+// rules: compile -> list, approve, pause, delete (asks first)
+ms = await act("compile");
+assert.deepEqual(ms, []);
+el._setLazy("lazy.ai.rule", "when it is hot turn on the fan");
+ms = await act("compile");
+assert.deepEqual(ms, [{ type: P.WS.AI_RULE_COMPILE, text: "when it is hot turn on the fan", language: "en" }, { type: P.WS.AI_RULES }]);
+ms = await act("rule_approve", { rid: "r1" });
+assert.deepEqual(ms, [{ type: P.WS.AI_RULE_APPROVE, rule_id: "r1" }]);
+ms = await act("rule_disable", { rid: "r2" });
+assert.deepEqual(ms, [{ type: P.WS.AI_RULE_DISABLE, rule_id: "r2" }]);
+const conf = globalThis.window.confirm;
+globalThis.window.confirm = () => false;
+ms = await act("rule_delete", { rid: "r1" });
+assert.deepEqual(ms, [], "delete asks first");
+globalThis.window.confirm = () => true;
+ms = await act("rule_delete", { rid: "r1" });
+assert.deepEqual(ms, [{ type: P.WS.AI_RULE_DELETE, rule_id: "r1" }]);
+globalThis.window.confirm = conf;
+
+// a websocket error becomes the last error and a toast
+const orig = hass.connection.sendMessagePromise;
+hass.connection.sendMessagePromise = async (m) => { sent.push(m); allSent.push(m); throw { code: "ai_disabled", message: "AI control is off" }; };
+await el._act("lazy", fake("stop"));
+hass.connection.sendMessagePromise = orig;
+assert.equal(el._s.ai.lastErr, "ai_disabled");
+assert.ok(toasts.some((t) => /ai_disabled|AI control is off/.test(t)));
+
+// select and switch changes reach the page through data-ch="lazy"
+sent.length = 0;
+el._onChange({ target: { dataset: { ch: "lazy", mod: "ai", fn: "steward" }, checked: false } });
+await new Promise((r) => setTimeout(r, 10));
+assert.deepEqual(sent[0], { type: P.WS.AI_SETTINGS_SET, options: { ai_steward: false } });
+
+// live audit rows arrive through the subscription
+el._onPush({ event: "ai_audit", data: { ...AUDIT[0], batch: 11, name: `pushed ${EVIL}` } });
+assert.equal(el._s.ai.audit[0].batch, 11);
+assert.ok(el._p_ai().includes("pushed &lt;img"));
+
+// every command the page sends is one of the AI commands in the panel's WS map
+const aiCmds = new Set(Object.entries(P.WS).filter(([k]) => k.startsWith("AI_")).map(([, v]) => v));
+assert.equal(aiCmds.size, 17);
+const seenAll = new Set();
+for (const m of sent) assert.ok(aiCmds.has(m.type), m.type);
+// over the whole run every AI command was used at least once
+el._stop();
+for (const fn of [["enable", {}, { checked: true }], ["detect"], ["models"], ["allow", { did: "1" }, { checked: true }]]) await act(...fn);
+el._setLazy("lazy.ai.text", "x"); await act("preview"); await act("run");
+await act("p_reject", { pid: "p1" }); await act("undo");
+el._setLazy("lazy.ai.rule", "x"); await act("compile");
+await act("rule_approve", { rid: "r1" }); await act("rule_disable", { rid: "r1" }); await act("rule_delete", { rid: "r1" });
+await act("stop");
+for (const m of sent) seenAll.add(m.type);
+for (const c of aiCmds) assert.ok(seenAll.has(c), `never sent ${c}`);
+el._stop();
+// every message the page sent, for the pytest side to check against the real handler schemas
+console.log("SENT " + JSON.stringify(allSent));
+console.log("ai page smoke ok");
+process.exit(0);

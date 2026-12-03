@@ -504,10 +504,9 @@ def test_command_set_matches_panel():
 
     js = (Path(__file__).parents[2] / "custom_components/unihome/frontend/unihome-panel.js").read_text()
     panel = set(re.findall(r'"(unihome/[a-z_]+)"', js))
-    # the AI page (lane ai2) is not in the panel yet; until it is, only its commands may be missing
-    ai = {c._ws_command for c in AI_COMMANDS}
-    assert panel - ai == {c._ws_command for c in COMMANDS} - ai
-    assert panel <= {c._ws_command for c in COMMANDS}
+    # strict again (ai2): the AI page uses every AI command, so panel and integration match exactly
+    assert panel == {c._ws_command for c in COMMANDS}
+    assert {c._ws_command for c in AI_COMMANDS} <= panel
 
 
 async def test_cloud_login_poll_concurrent_sync_returns_pending_not_expired(hass):

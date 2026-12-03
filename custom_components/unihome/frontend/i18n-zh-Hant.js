@@ -53,7 +53,7 @@ export default {
  type_cover: "窗簾", type_sensor: "感測器", type_binary_sensor: "偵測器", type_vacuum: "掃地機",
  type_lock: "門鎖", type_humidifier: "加濕器", type_media_player: "音箱", type_gateway: "閘道",
  type_camera: "攝影機", type_event: "無線開關", type_button: "按鍵", type_other: "其他",
- nav_import: "匯入篩選", nav_customizes: "型號自訂", nav_migrate: "切換助理", flt_title: "匯入篩選", flt_homes: "家庭", flt_homes_hint: "不勾選 = 全部家庭。僅在區網發現且無家庭資訊的裝置一律保留。",
+ nav_import: "匯入篩選", nav_customizes: "型號自訂", nav_migrate: "切換助理", nav_ai: "AI", flt_title: "匯入篩選", flt_homes: "家庭", flt_homes_hint: "不勾選 = 全部家庭。僅在區網發現且無家庭資訊的裝置一律保留。",
  flt_no_homes: "登入雲端帳號後可依家庭篩選", flt_rooms: "房間", flt_connection: "連線方式", flt_models: "型號", flt_devices: "裝置",
  flt_include: "僅匯入已勾選", flt_exclude: "排除已勾選", flt_logic: "條件組合", flt_or: "任一符合 (OR)", flt_and: "全部符合 (AND)",
  flt_match: "台裝置將被匯入", flt_hint: "被排除的裝置不會在 HA 建立裝置或實體，也不會輪詢或訂閱。儲存即刻生效，無需重啟。",

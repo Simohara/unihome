@@ -308,20 +308,20 @@
       }
     },
     "ai_command": {
-      "name": "AI command",
-      "description": "Admins only: give UniHome AI a command in plain words. It acts only on devices you allowed for AI; locks, doors, valves, heaters, cooking appliances, alarm panels and cameras wait for a confirm in the UniHome panel. Returns the plan.",
+      "name": "Comando de IA",
+      "description": "Somente administradores: dê à IA do UniHome um comando com palavras simples. Ela só age nos dispositivos permitidos para a IA; fechaduras, portas, válvulas, aquecedores, eletrodomésticos de cozinha, painéis de alarme e câmeras aguardam uma confirmação no painel do UniHome. Retorna o plano.",
       "fields": {
         "text": {
-          "name": "Text",
-          "description": "What to do, in plain words"
+          "name": "Texto",
+          "description": "O que fazer, com palavras simples"
         },
         "dry_run": {
-          "name": "Dry run",
-          "description": "Only plan; run nothing"
+          "name": "Simulação",
+          "description": "Só planejar, sem executar nada"
         },
         "language": {
-          "name": "Language",
-          "description": "Answer language, e.g. zh-Hans or en; empty = Home Assistant's language"
+          "name": "Idioma",
+          "description": "Idioma da resposta, ex.: zh-Hans ou en; vazio = idioma do Home Assistant"
         }
       }
     }
