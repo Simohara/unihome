@@ -27,6 +27,7 @@ class VirtualLoop(asyncio.SelectorEventLoop):
         self.io_grace = io_grace
         self.iterations = 0          # selector polls: a busy loop shows up here
         self.skips = 0               # times the clock jumped to the next timer
+        self.exec_pending = 0        # executor jobs running: they take no virtual time
         sel = self._selector
         real_select = sel.select
 
@@ -37,6 +38,8 @@ class VirtualLoop(asyncio.SelectorEventLoop):
                 return events
             if timeout is not None and timeout <= 0:
                 return events
+            if self.exec_pending:               # a thread is working: wait for it in real time
+                return real_select(0.05)
             if len(sel.get_map()) > 1:          # sockets besides the self-pipe: let I/O land
                 events = real_select(self.io_grace if timeout is None else min(timeout, self.io_grace))
                 if events:
@@ -52,6 +55,16 @@ class VirtualLoop(asyncio.SelectorEventLoop):
 
     def time(self) -> float:
         return self.vt
+
+    def run_in_executor(self, executor, func, *args):
+        fut = super().run_in_executor(executor, func, *args)
+        self.exec_pending += 1
+
+        def done(_f) -> None:
+            self.exec_pending -= 1
+
+        fut.add_done_callback(done)
+        return fut
 
     def advance(self, seconds: float) -> None:
         self.vt += seconds

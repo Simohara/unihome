@@ -10,7 +10,7 @@ from unihome.core.types import DeviceInfo
 from unihome.transports.gateway_root import GatewayRootConfig
 from unihome.transports.gateway_root.mqtt_bridge import GatewayRootTransport
 
-from .rig import Dials, FlakyBroker, Snap, settle
+from .rig import Dials, FlakyBroker, Snap, free_port, real_pause, settle
 from .vclock import run
 
 
@@ -45,4 +45,102 @@ def test_gateway_root_down_at_boot_connects_when_the_broker_comes_up(monkeypatch
     assert max(gaps) <= 300 + 1, max(gaps)            # extended_delay never above 300 s
     assert iters < len(tries) * 30, (iters, len(tries))
     assert waited <= 301, waited
+    assert end.within(base), (base, end)
+
+
+def _bounded(tries, *, lo: float, hi: float, span: float) -> None:
+    gaps = Dials.gaps(tries)
+    assert len(tries) >= span / hi - 1, (len(tries), span, hi)
+    assert gaps and max(gaps) <= hi + 1, max(gaps)
+    assert min(gaps[3:] or gaps) >= lo, sorted(gaps)[:5]
+
+
+def test_central_mips_hub_down_at_boot_then_up(monkeypatch):
+    from unihome.transports.central_mips import CentralMipsTransport, StaticCertProvider
+
+    from ..central.fakes import FakeHub as CentralHub
+    from ..central.fakes import Pki
+
+    pki = Pki()
+
+    async def main(loop):
+        dials = Dials(loop, monkeypatch)
+        hub = CentralHub(pki.server_context())
+        hub.port = free_port()
+        base = Snap.take(loop)
+        t = CentralMipsTransport(EventBus(), {"host": "127.0.0.1", "port": hub.port},
+                                 cert_provider=StaticCertProvider(pki.client_bundle()))
+        await t.start()
+        it0 = loop.iterations
+        await asyncio.sleep(2 * 3600)
+        iters = loop.iterations - it0
+        tries = dials.times(f"127.0.0.1:{hub.port}")
+        await hub.start()
+        t_up = loop.time()
+        while t.state != "connected" and loop.time() - t_up < 900:
+            await asyncio.sleep(1)
+        waited = loop.time() - t_up
+        state = t.state
+        await t.stop()
+        await hub.stop()
+        await settle()
+        await real_pause(0.2)
+        await settle()
+        return tries, iters, waited, state, base, Snap.take(loop)
+
+    tries, iters, waited, state, base, end = run(main, monkeypatch=monkeypatch)
+    assert state == "connected", waited
+    _bounded(tries, lo=6.0 * 0.8, hi=300.0, span=2 * 3600)
+    assert iters < len(tries) * 30, (iters, len(tries))
+    assert waited <= 301, waited
+    assert end.within(base, timers=1), (base, end)
+
+
+def test_xiaomihub_link_and_broker_down_at_boot_then_up(sockdir, monkeypatch):
+    import os
+
+    from unihome.transports.xiaomihub import XhubConfig
+    from unihome.transports.xiaomihub.link import LinkConfig, LinkedXiaomiHubTransport
+
+    from ..link.test_transport import ref_server
+    from ..xhub.fakes import FakeBroker, FakeHub
+
+    async def main(loop):
+        dials = Dials(loop, monkeypatch)
+        path = os.path.join(sockdir, "l.sock")
+        port = free_port()
+        base = Snap.take(loop)
+        t = LinkedXiaomiHubTransport(
+            EventBus(), XhubConfig(mqtt_ports=(port,), http_ports=(free_port(),)),
+            LinkConfig(socket_paths=(path,), tcp_port=0))
+        await t.start()
+        it0 = loop.iterations
+        await asyncio.sleep(3600)
+        iters = loop.iterations - it0
+        mqtt_tries = dials.times(f"127.0.0.1:{port}")
+        broker = await FakeBroker().start(port)
+        hub = FakeHub(broker)
+        hub.availability(True)
+        hub.add_mesh_switch("5001")
+        t_up = loop.time()
+        while not t.health.connected and loop.time() - t_up < 600:
+            await asyncio.sleep(1)
+        mqtt_wait = loop.time() - t_up
+        srv = await ref_server().start_unix(path)
+        t_up = loop.time()
+        while t.channel != "link-unix" and loop.time() - t_up < 600:
+            await asyncio.sleep(1)
+        link_wait = loop.time() - t_up
+        channel = t.channel
+        await t.stop()
+        await srv.stop()
+        await broker.stop()
+        await settle()
+        return mqtt_tries, iters, mqtt_wait, link_wait, channel, base, Snap.take(loop)
+
+    tries, iters, mqtt_wait, link_wait, channel, base, end = run(main, monkeypatch=monkeypatch)
+    assert channel == "link-unix", (mqtt_wait, link_wait)
+    _bounded(tries, lo=5.0 * 0.8, hi=120 * 1.2, span=3600)
+    assert iters < 3600 / 0.2, iters               # link loop: socket missing -> backoff, not a spin
+    assert mqtt_wait <= 120 * 1.2 + 10 and link_wait <= 30 * 1.2 + 2, (mqtt_wait, link_wait)
     assert end.within(base), (base, end)
