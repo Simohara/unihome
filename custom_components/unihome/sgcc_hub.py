@@ -63,6 +63,33 @@ def _year_spans(start: dt.date, end: dt.date) -> list[tuple[str, str]]:
     return spans
 
 
+def _stat_meta_kwargs(ha_stats: Any, ha_stat_models: Any, item: dict[str, Any]) -> dict[str, Any]:
+    """Build StatisticMetaData fields that exist on the running HA (floor 2024.7 up to current).
+
+    ``mean_type`` arrived in HA 2025.4 (replacing ``has_mean``) and ``unit_class`` in 2025.11;
+    older releases reject unknown metadata columns, so each field is sent only when the running
+    HA declares it.
+    """
+    declared = getattr(ha_stat_models.StatisticMetaData, "__annotations__", {})
+    kw: dict[str, Any] = {
+        "has_sum": True,
+        "name": item["name"],
+        "source": item["source"],
+        "statistic_id": item["statistic_id"],
+        "unit_of_measurement": item["unit_of_measurement"],
+    }
+    mean_type_cls = getattr(ha_stats, "StatisticMeanType", None)
+    if mean_type_cls is not None:
+        kw["mean_type"] = mean_type_cls(item["mean_type"])
+        if "has_mean" in declared:
+            kw["has_mean"] = False
+    else:
+        kw["has_mean"] = False
+    if "unit_class" in declared:
+        kw["unit_class"] = item["unit_class"]
+    return kw
+
+
 class SgccHub:
     """In-process State Grid (95598) fetcher and HA Energy statistics publisher."""
 
@@ -256,15 +283,7 @@ class SgccHub:
             return 0
 
         for item in series_list:
-            meta: Any = ha_stat_models.StatisticMetaData(
-                mean_type=ha_stats.StatisticMeanType(item["mean_type"]),
-                has_sum=True,
-                name=item["name"],
-                source=item["source"],
-                statistic_id=item["statistic_id"],
-                unit_class=item["unit_class"],
-                unit_of_measurement=item["unit_of_measurement"],
-            )
+            meta: Any = ha_stat_models.StatisticMetaData(**_stat_meta_kwargs(ha_stats, ha_stat_models, item))
             rows = [
                 ha_stat_models.StatisticData(
                     start=dt.datetime.fromisoformat(st["start"]),
