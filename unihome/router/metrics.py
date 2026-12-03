@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, insort
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,6 +19,39 @@ def _ranked(s: list[float], q: float) -> float:
     return s[min(rank, len(s)) - 1]
 
 
+class Window(list):
+    """The newest ``maxlen`` items, oldest first: ``deque(maxlen=n)`` semantics on a plain list.
+
+    A router keeps four of these pairs per device (per path, per op); an empty ``deque`` holds a
+    600 byte block, a list with a few samples about a sixth of that. Windows are at most a few
+    hundred long, so dropping the oldest sample is a short memmove."""
+
+    __slots__ = ("maxlen",)
+
+    def __init__(self, maxlen: int) -> None:
+        super().__init__()
+        self.maxlen = maxlen
+
+    def append(self, item: Any) -> None:
+        if self.maxlen <= 0:
+            return
+        if len(self) >= self.maxlen:
+            del self[0]
+        list.append(self, item)
+
+    def appendleft(self, item: Any) -> None:
+        if self.maxlen <= 0:
+            return
+        if len(self) >= self.maxlen:
+            self.pop()
+        self.insert(0, item)
+
+    def popleft(self) -> Any:
+        if not self:
+            raise IndexError("pop from an empty window")
+        return self.pop(0)
+
+
 @dataclass(slots=True)
 class PathStats:
     window: int = 512
@@ -32,9 +64,9 @@ class PathStats:
     hedge_wins: int = 0        # hedge answered first
     cancelled: int = 0         # lost a hedge race
     explored: int = 0          # read sent here first to measure this path
-    lat_ms: deque = field(default_factory=deque)
+    lat_ms: Window = field(default_factory=lambda: Window(0))
     # (monotonic ts, ok) of recent attempts; feeds fail_rate() for path demotion
-    outcomes: deque = field(default_factory=lambda: deque(maxlen=32))
+    outcomes: Window = field(default_factory=lambda: Window(32))
     last_fail: float | None = None   # ts of the newest failed outcome (fast "no recent failure")
     last_ok: float | None = None     # ts of the newest successful outcome
     outcomes_window: int = 32
@@ -44,8 +76,8 @@ class PathStats:
     def __post_init__(self) -> None:
         self.window = max(0, int(self.window))
         self.outcomes_window = max(1, int(self.outcomes_window))
-        self.lat_ms = deque(maxlen=self.window)
-        self.outcomes = deque(maxlen=self.outcomes_window)
+        self.lat_ms = Window(self.window)
+        self.outcomes = Window(self.outcomes_window)
 
     def add_latency(self, ms: float) -> None:
         if not math.isfinite(ms):
