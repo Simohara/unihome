@@ -803,3 +803,17 @@ What this shows:
 * `async_poll_once` skips every device that has any push-capable transport. `central_mips` reports
   `supports_push` for the whole hub, so the devices the hub cannot push for (`pushAvailable: false`) are never polled
   and stay stale until a restart.
+
+### Item 2: push first
+
+* `CentralMipsTransport.has_push(did)`: true only while the link is up, the device's push is subscribed and the
+  device is online. The runtime poll loop already asks `has_push` per device (miio LAN has it), so subscribed devices
+  are skipped and the rest are polled. Before: 0 of the 6 devices without push polled per round; after: 5 of 6 (the
+  sixth sat behind the router's circuit breaker the failing 54-device refresh had opened; it is polled next round).
+* A device-list change (`devListChange`) whose re-read failed was dropped, so a device added to the hub then had no
+  push subscription and was not polled until the next reconnect. It is now kept and retried (0.5 s doubling to 30 s,
+  the first failure logs the same INFO line as before, retries only DEBUG); a dropped link clears it because the
+  reconnect reads the whole list and subscribes again.
+* Already right and now pinned: subscriptions only for `pushAvailable` devices, again after every reconnect and after
+  a device-list change.
+* Tests: `tests/hub2/test_push.py` (5 of 6 failed on main).
