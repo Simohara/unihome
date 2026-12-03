@@ -766,3 +766,62 @@ The factors (3x, p50 5x, memory 1.3x + 8 MB) are unchanged.
   the 5 s calm interval without any device, availability or device-list event is no longer noticed (before: noticed
   if it was down at a 1 s look). A health-change callback on the transport contract (`unihome/transports/base.py`,
   `core/types.py`) would remove both the polling and this gap; that is a contract request, not done here.
+
+## R11 ui5: device pushes patch single cards, measured in a real browser
+
+R10 left one item open: after a push the devices page replaced the whole `main` with one `innerHTML` assignment, and
+nobody had checked the browser's own cost (parse, style, layout) because Node has no DOM. R11 ui5 measures it in headless
+Chrome (chrome-headless-shell from the Playwright cache, `scripts/ui_probe.py`, `tests/panel/browser_probe.js`) against
+`frontend/demo.html?devices=500` served on 127.0.0.1 only, with fake data, and then changes the page so a push touches
+only the card that changed.
+
+**How the numbers were taken.** One headless Chrome at a time, closed after each run. A "push" is the real
+`_onPush`/`set hass` call followed by the same `_paint()` the animation frame would run and a forced style and layout of
+`main`, so JavaScript, `innerHTML` parse, style recalculation and layout are all in the figure (GPU raster is not). Each
+kind of push really changes what the page shows: an online flip (offline chip count changes too), a path flip
+(local/cloud badge and chip counts), a light brightness step (HA state change), and a `p50_ms` push that changes nothing
+shown. 20 pushes per kind per run; 7 runs of before and after, alternated, median of the run medians. The Mac was busy
+with other lanes (load average 50 to 60), so absolute milliseconds are higher than on an idle machine; the before and
+after runs saw the same load. Before is main 433146e; after is this branch. Node numbers are `bench/panel_bench.mjs`
+(500 devices, 15 rounds, dom shim: JavaScript only), 7 alternated runs.
+
+| 500 devices | Before | After |
+| --- | --- | --- |
+| Browser: first paint from an empty page (JS + parse + layout) | 37.5 ms | 37.9 ms |
+| Browser: push that changes one card (online flip) | 38.3 ms, 500 cards replaced | 5.4 ms, 1 card replaced |
+| Browser: path flip (badge + chip counts) | 37.3 ms, 500 cards replaced | 4.9 ms, 1 card replaced |
+| Browser: HA state change of one light | 37.8 ms, 500 cards replaced | 5.0 ms, 1 card replaced |
+| Browser: push that changes nothing shown (`p50_ms`) | 3.8 ms, 0 replaced | 4.6 ms, 0 replaced |
+| Node (JS only): first render | 18.5 ms | 20.4 ms |
+| Node (JS only): device push | 4.9 ms | 5.2 ms |
+| Node (JS only): HA state change | 3.7 ms | 3.6 ms |
+
+A push that changes one card is about 7 times cheaper in the browser (38 ms to 5 ms), and 499 of 500 cards keep their
+DOM node. The JavaScript share is not smaller: building the page as a tree costs about 1 ms more per paint at 500 cards
+(node first render +2 ms, push +0.3 ms, within the noise of a loaded machine) and the unchanged-push case is 0.8 ms
+slower in the browser because the tree is compared card by card instead of one string. The first paint is unchanged:
+it still builds and parses everything once.
+
+### What changed
+
+* `unihome-panel.js`: `_devTree()` builds the devices page as a tree (toolbar, chips, a section per room, a keyed grid
+  of cards, id = device id). `_paint()` compares it with the last tree and, when the page around the cards is the same,
+  edits only the nodes that differ: a card is replaced in place, inserted, removed or moved by id; the chips and counters
+  are replaced one by one; the search box is left alone while its text is already in it. A replaced control that had
+  focus gets focus again (same position in the new card). The joined markup is built only for a full repaint. Anything
+  that does not line up (a room appears or goes, the banner or chips come and go, language, theme, toast, a card list
+  that is not what the DOM holds) falls back to the old full repaint of `main`. `_p_devices()` still returns the same
+  markup (compared once with main's output for six page states in three languages, whitespace between tags aside; the browser probe compares the patched page with a full repaint on every run).
+* `tests/panel/test_browser_probe.py` (skipped without Chrome): scroll position, a typed search text with its caret, a
+  focused card button (the same element), the open device dialog with typed text and focus: all survive 100 pushes
+  (online, state, path, no-op in rotation, real animation frames), at most one card replaced per push, and the patched
+  page equals a from-scratch repaint; plus twelve layout changes (new room, device moved or removed, renamed, list
+  replaced and reversed, search text, room chip) that must equal a full repaint. On main the same probe loses the card
+  focus on 100 of 100 pushes and replaces all 43 shown cards on each.
+
+### Looked at, not changed
+
+* Caching each card's markup per device would remove most of the 3 to 5 ms of JavaScript, but a card also depends on
+  the HA state objects of its entities, the path labels of `status.transports` and fields the panel changes in place
+  (`d.path`, `d.pinned`, `d.bindkey`), so a cache needs those in its key. Not done; the browser cost was the 33 ms.
+* The Advanced -> paths page still repaints all rows on a push (it is not a card list).

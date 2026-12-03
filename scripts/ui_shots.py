@@ -39,9 +39,12 @@ SHOTS = [
 ]
 
 
-def _browser() -> str:
-    if len(sys.argv) > 1:
-        return sys.argv[1]
+def _browser(explicit: str | None = None) -> str:
+    """Browser path: ``explicit`` (empty string = detect), else the first command-line argument, else detect."""
+    if explicit is None and len(sys.argv) > 1:
+        explicit = sys.argv[1]
+    if explicit:
+        return explicit
     found = sorted(glob.glob(os.path.expanduser(
         "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell")))
     if found:
