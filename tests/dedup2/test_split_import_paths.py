@@ -56,3 +56,32 @@ def test_migrate_cmd_reexports_are_the_same_objects():
                 continue
             if callable(value) or isinstance(value, type):
                 assert getattr(migrate_cmd, name) is value, (sub.__name__, name)
+
+
+# Every top-level name of custom_components/unihome/websocket.py before the R10 split.
+WEBSOCKET_NAMES = """
+_LOG MAX_DID _runtime _need_rt _need_cloud_flow _activate_cloud_after_login
+_resolve_masked_secret _save_gateway_entry _fail ws_devices ws_status ws_logs ws_subscribe
+ws_cloud_login_start ws_cloud_login_poll ws_cloud_oauth_submit ws_root_detect
+ws_root_attach ws_root_plan ws_root_execute ws_settings_get ws_settings_set ws_path_set
+_filters_body ws_filters_get ws_filters_preview ws_filters_set ws_spec_refresh
+ws_display_set ws_gateway_control ws_central_ssh_probe ws_central_ssh_save
+ws_central_ssh_clear ws_central_host_save ws_central_host_clear ws_ecosystems
+ws_ecosystem_action ws_esphome_action ws_sgcc_status ws_sgcc_save ws_sgcc_sync
+ws_haier_probe ws_haier_save ws_customizes_get ws_customizes_search ws_customizes_set
+ws_migration_scan ws_migration_backups ws_migration_backup ws_migration_apply
+ws_migration_restore ws_migration_export ws_migration_delete ws_migration_import COMMANDS
+async_register_commands
+""".split()
+
+
+def test_websocket_keeps_old_names_and_registers_every_command():
+    from custom_components.unihome import websocket, websocket_ai
+
+    for name in WEBSOCKET_NAMES:
+        assert hasattr(websocket, name), name
+    handlers = [n for n in WEBSOCKET_NAMES if n.startswith("ws_")]
+    assert len(handlers) == 44
+    assert list(websocket.COMMANDS[: len(handlers)]) == [getattr(websocket, n) for n in handlers]
+    assert tuple(websocket.COMMANDS[len(handlers):]) == tuple(websocket_ai.AI_COMMANDS)
+    assert websocket._LOG.name == "custom_components.unihome.websocket"
