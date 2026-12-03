@@ -175,7 +175,7 @@ class AiManager:
         try:
             await self.steward.run_once()
         except Exception as e:
-            _LOG.warning("AI steward run failed: %s", type(e).__name__)
+            _LOG.debug("AI steward run failed: %s", type(e).__name__)   # not in the HA log
 
     # ------------------------------------------------------------- inputs
 

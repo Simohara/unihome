@@ -1,0 +1,351 @@
+// AI page (lane ai2): command preview and run, confirms, audit with undo, rules, steward,
+// per-device "allow AI control" switches. Loaded only when the page is opened.
+// Talks only to the admin websocket commands in websocket_ai.py (names come from the panel's WS map).
+import { AI_STR } from "./ai-i18n.js";
+
+export const RISKS = ["lock", "opener", "valve", "heater", "cooking", "alarm", "camera"];
+const OPS = { eq: "=", ne: "≠", gt: ">", ge: "≥", lt: "<", le: "≤" };
+// page-only styles, theme variables only (the panel's CSS stays the same size)
+const AI_CSS = ".ai-page textarea{width:100%;box-sizing:border-box;resize:vertical}.ai-page h3{font-size:14px;margin:14px 0 6px}"
+  + ".ai-dev.risky{border-left:3px solid var(--uh-warn);padding-left:10px}.ai-room+.ai-room{margin-top:8px}"
+  + ".ai-rule{margin-top:12px;box-shadow:none;border:1px solid var(--uh-div)}.ai-audit{font-size:13px}";
+
+export function aiStrings(lang) {
+  return Object.assign({}, AI_STR.en, AI_STR[lang] || {});
+}
+
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmtV(v, s) {
+  if (v === true) return s.on;
+  if (v === false) return s.off;
+  if (Array.isArray(v)) return v.map((x) => fmtV(x, s)).join(", ");
+  if (v == null) return "–";
+  return String(v);
+}
+
+function fmtTime(ts) {
+  if (!ts) return "–";
+  const d = new Date(ts * 1000);
+  return isNaN(d) ? "–" : d.toLocaleString();
+}
+
+function riskPill(risk, s, esc) {
+  if (!risk) return "";
+  return `<span class="pill warn" title="${esc(s.risk_hint)}">${esc(s.risk)}: ${esc(s["risk_" + risk] || risk)}</span>`;
+}
+
+function stepLine(st, s, esc) {
+  const what = st.kind === "set" ? `${esc(st.target)} → <b>${esc(fmtV(st.value, s))}</b>` : `${esc(st.target)}(${esc(fmtV(st.args || [], s))})`;
+  return `<li><b>${esc(st.name || st.did)}</b> · ${what} ${riskPill(st.risk, s, esc)}${st.needs_confirm ? ` <span class="pill warn">${esc(s.needs_confirm)}</span>` : ""}</li>`;
+}
+
+function days(list, s) {
+  const names = String(s.day_names).split(",");
+  if (!Array.isArray(list) || list.length >= 7) return s.every_day;
+  return list.map((d) => names[d] || String(d)).join(" ");
+}
+
+function cmp(c, name, s, esc) {
+  const op = c.op === "changed" ? esc(s.op_changed) : `${esc(OPS[c.op] || c.op)} ${esc(fmtV(c.value, s))}`;
+  return `${esc(name(c.device))} · ${esc(c.prop)} ${op}`;
+}
+
+export function triggerText(t, name, s, esc = escHtml) {
+  if (t.type === "state") return cmp(t, name, s, esc);
+  if (t.type === "time") return `${esc(s.at)} ${esc(t.at)} (${esc(days(t.days, s))})`;
+  if (t.type === "interval") return `${esc(s.every)} ${esc(t.minutes)} ${esc(s.min)}`;
+  return esc(JSON.stringify(t));
+}
+
+export function conditionText(c, name, s, esc = escHtml) {
+  if (c.type === "state") return cmp(c, name, s, esc);
+  if (c.type === "time") return `${esc(c.after)}–${esc(c.before)}`;
+  return esc(JSON.stringify(c));
+}
+
+export function actionText(a, name, s, esc = escHtml) {
+  if (a.prop) return `${esc(name(a.device))} · ${esc(a.prop)} → ${esc(fmtV(a.value, s))}`;
+  return `${esc(name(a.device))} · ${esc(a.action)}(${esc(fmtV(a.args || [], s))})`;
+}
+
+function ruleCard(r, name, s, esc, icon) {
+  const st = r.status || "pending";
+  const pill = st === "enabled" ? "ok" : st === "pending" ? "warn" : "";
+  const list = (xs, fn) => (xs && xs.length ? `<ul class="plan">${xs.map((x) => `<li>${fn(x, name, s, esc)}</li>`).join("")}</ul>` : "–");
+  const acts = [];
+  if (st !== "enabled") acts.push(`<button class="btn sm pri" data-a="lazy" data-mod="ai" data-fn="rule_approve" data-rid="${esc(r.id)}">${icon("check", 15)}${esc(s.approve)}</button>`);
+  if (st === "enabled") acts.push(`<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="rule_disable" data-rid="${esc(r.id)}">${icon("pause", 15)}${esc(s.pause)}</button>`);
+  acts.push(`<button class="btn sm danger" data-a="lazy" data-mod="ai" data-fn="rule_delete" data-rid="${esc(r.id)}">${icon("delete-outline", 15)}${esc(s.delete)}</button>`);
+  return `<div class="card ai-rule"><h2>${icon("timer-outline", 18)}<span>${esc(r.name || s.rule)}</span><span class="sp"></span><span class="pill ${pill}">${esc(s["r_" + st] || st)}</span></h2>
+${r.text ? `<p class="muted">“${esc(r.text)}”</p>` : ""}${r.summary ? `<p>${esc(r.summary)}</p>` : ""}
+${r.error ? `<div class="banner err">${icon("alert-circle-outline", 16)}<div>${esc(r.error)}</div></div>` : ""}
+<div class="kv"><span>${esc(s.when)}</span><span>${list(r.triggers, triggerText)}</span>
+<span>${esc(s.only_if)}</span><span>${list(r.conditions, conditionText)}</span>
+<span>${esc(s.then)}</span><span>${list(r.actions, actionText)}</span>
+<span>${esc(s.limits)}</span><span class="num">${esc(s.cooldown)} ${esc(r.cooldown_s ?? "–")} ${esc(s.sec)} · ${esc(s.per_hour)} ${esc(r.max_per_hour ?? "–")}</span>
+${r.last_run ? `<span>${esc(s.last_run)}</span><span class="num">${esc(fmtTime(r.last_run))} · ${esc(s.runs_hour)} ${esc(r.runs_last_hour ?? 0)}</span>` : ""}
+${r.skipped ? `<span>${esc(s.skipped)}</span><span>${esc(r.skipped)}</span>` : ""}</div>
+<div class="acts mt">${acts.join("")}</div></div>`;
+}
+
+function undoable(r) {
+  return r.ok && r.kind === "set" && !r.undone && r.before != null && r.source !== "undo";
+}
+
+export function render({ data, busy, esc = escHtml, icon, draft, lang, rooms }) {
+  const s = aiStrings(lang);
+  if (!data || !data.st) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${esc(s.loading)}</p></div>`;
+  const st = data.st, d = draft || {}, b = busy || new Set();
+  const devs = st.devices || [];
+  const names = {};
+  for (const x of devs) names[x.did] = x.name || x.did;
+  const name = (did) => names[did] || did;
+  const spin = (k, ic) => (b.has(k) ? icon("refresh", 16, "spin") : icon(ic, 16));
+  const on = !!st.enabled, acts = !!st.actions_enabled;
+  const steward = st.steward || {};
+  const lastErr = data.lastErr || (steward.last && steward.last.error) || "";
+
+  // status
+  const models = data.models || [];
+  const modelSel = models.length ? `<label class="field"><span>${esc(s.model)}</span><select data-ch="lazy" data-mod="ai" data-fn="model">
+<option value="" ${!data.settings || !data.settings.ai_model ? "selected" : ""}>${esc(s.model_auto)}</option>
+${models.map((m) => `<option value="${esc(m)}" ${data.settings && data.settings.ai_model === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>` : "";
+  const status = `<div class="card"><h2>${icon("robot-outline")}<span>${esc(s.title)}</span><span class="sp"></span>
+<button class="ib" data-a="lazy" data-mod="ai" data-fn="refresh" title="${esc(s.refresh)}" aria-label="${esc(s.refresh)}">${icon("refresh", 18)}</button></h2>
+<p class="muted" style="margin-top:0">${esc(s.hint)}</p>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="enable" ${on ? "checked" : ""}><span>${esc(s.enabled)}</span></label>
+<div class="kv" style="margin-top:10px">
+<span>${esc(s.endpoint)}</span><span>${st.endpoint ? `<code>${esc(st.endpoint)}</code>${st.detected ? ` <span class="pill">${esc(s.detected)}</span>` : ""}` : `<span class="pill warn">${esc(s.not_found)}</span>`}</span>
+<span>${esc(s.model)}</span><span>${st.model ? `<code>${esc(st.model)}</code>` : "–"}</span>
+<span>${esc(s.key)}</span><span>${esc(st.key_set ? s.key_set : s.key_none)}</span>
+<span>${esc(s.actions)}</span><span><span class="pill ${acts ? "ok" : "err"}">${esc(acts ? s.on : s.actions_stopped)}</span></span>
+<span>${esc(s.last_error)}</span><span>${lastErr ? `<span class="err">${esc(lastErr)}</span>` : esc(s.none)}</span></div>
+${modelSel}
+<div class="acts mt"><button class="btn sm" data-a="lazy" data-mod="ai" data-fn="detect" ${b.has("ai:detect") ? "disabled" : ""}>${spin("ai:detect", "magnify")}${esc(s.detect)}</button>
+<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="models" ${b.has("ai:models") ? "disabled" : ""}>${spin("ai:models", "tune")}${esc(s.models_load)}</button>
+${acts ? `<button class="btn sm danger" data-a="lazy" data-mod="ai" data-fn="stop">${icon("stop", 16)}${esc(s.stop_all)}</button>` : `<button class="btn sm pri" data-a="lazy" data-mod="ai" data-fn="resume">${icon("play", 16)}${esc(s.resume)}</button>`}
+<button class="btn sm" data-a="nav" data-p="settings">${icon("cog-outline", 16)}${esc(s.more_settings)}</button></div>
+<p class="muted" style="font-size:12px">${icon("information-outline", 14)} ${esc(s.privacy)}</p></div>`;
+
+  const offBanner = on ? "" : `<div class="banner warn">${icon("alert-outline")}<div>${esc(s.off_banner)}</div></div>`;
+
+  // command box + preview
+  const pv = data.preview, plan = pv && pv.plan;
+  let preview = "";
+  if (pv) {
+    const steps = (plan && plan.steps) || [];
+    const risky = steps.some((x) => x.needs_confirm);
+    preview = `<div class="ai-preview mt">
+${pv.error ? `<div class="banner err">${icon("alert-circle-outline", 16)}<div>${esc(s.plan_failed)}: <code>${esc(pv.error)}</code>${pv.answer ? ` · ${esc(pv.answer)}` : ""}</div></div>` : ""}
+${plan && plan.reply ? `<p>${esc(plan.reply)}</p>` : ""}
+${plan ? `<h3>${esc(s.steps)}</h3>${steps.length ? `<ol class="plan">${steps.map((x) => stepLine(x, s, esc)).join("")}</ol>` : `<p class="muted">${esc(s.no_steps)}</p>`}` : ""}
+${plan && plan.rejected && plan.rejected.length ? `<h3>${esc(s.rejected)}</h3><ul class="plan">${plan.rejected.map((r) => `<li class="muted">${esc(r.device || "#" + r.index)}: ${esc(r.reason)}</li>`).join("")}</ul>` : ""}
+${risky ? `<div class="banner warn">${icon("shield-alert-outline", 16)}<div>${esc(s.risky_note)}</div></div>` : ""}
+<div class="acts">${pv.plan_id ? `<button class="btn pri" data-a="lazy" data-mod="ai" data-fn="run" ${b.has("ai:run") ? "disabled" : ""}>${spin("ai:run", "play")}${esc(s.run)}</button>
+<button class="btn" data-a="lazy" data-mod="ai" data-fn="discard">${icon("close", 16)}${esc(s.discard)}</button>` : `<button class="btn" data-a="lazy" data-mod="ai" data-fn="clear">${icon("close", 16)}${esc(s.close)}</button>`}</div></div>`;
+  }
+  const res = data.result;
+  const result = res ? `<div class="ai-result mt">${(res.done || []).length ? `<h3>${esc(s.done)}</h3><ul class="plan">${res.done.map((x) => stepLine(x, s, esc)).join("")}</ul>` : ""}
+${(res.skipped || []).length ? `<h3>${esc(s.skipped)}</h3><ul class="plan">${res.skipped.map((x) => `<li>${esc(x.name || x.did)} · ${esc(x.target)}: <span class="muted">${esc(x.why)}</span></li>`).join("")}</ul>` : ""}
+${!(res.done || []).length && !(res.skipped || []).length ? `<p class="muted">${esc(s.no_steps)}</p>` : ""}</div>` : "";
+  const text = d.text || "";
+  const command = `<div class="card"><h2>${icon("console")}<span>${esc(s.cmd_title)}</span></h2>
+<div class="form"><textarea data-bind="lazy.ai.text" rows="2" maxlength="500" placeholder="${esc(s.cmd_ph)}" aria-label="${esc(s.cmd_title)}">${esc(text)}</textarea>
+<div class="acts"><button class="btn pri" data-a="lazy" data-mod="ai" data-fn="preview" ${!text.trim() || b.has("ai:preview") || !on ? "disabled" : ""}>${spin("ai:preview", "magnify")}${esc(s.preview)}</button></div></div>
+${preview}${result}</div>`;
+
+  // pending confirms
+  const pend = st.pending_list || [];
+  const pending = `<div class="card"><h2>${icon("shield-alert-outline")}<span>${esc(s.pending_title)}</span><span class="sp"></span><span class="muted num">${pend.length}</span></h2>
+${pend.length ? pend.map((p) => `<div class="row" style="display:block"><ol class="plan">${(p.steps || []).map((x) => stepLine(x, s, esc)).join("")}</ol>
+<p class="muted">${esc(p.reason)} · ${esc(Math.max(0, Math.ceil((p.expires_in || 0) / 60)))} ${esc(s.min_left)}</p>
+<div class="acts"><button class="btn sm pri" data-a="lazy" data-mod="ai" data-fn="p_confirm" data-pid="${esc(p.plan_id)}">${icon("check", 15)}${esc(s.confirm)}</button>
+<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="p_reject" data-pid="${esc(p.plan_id)}">${icon("close", 15)}${esc(s.reject)}</button></div></div>`).join("") : `<p class="muted">${esc(s.pending_none)}</p>`}</div>`;
+
+  // audit
+  const audit = data.audit || [];
+  const seen = new Set();
+  const auditRows = audit.map((r) => {
+    let undo = "";
+    if (undoable(r) && !seen.has(r.batch)) {
+      seen.add(r.batch);
+      undo = `<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="undo" data-batch="${esc(r.batch)}">${icon("undo", 15)}${esc(s.undo)}</button>`;
+    }
+    const change = r.kind === "set" ? `${esc(fmtV(r.before, s))} → ${esc(fmtV(r.after ?? r.value, s))}` : `${esc(fmtV(r.value, s))}`;
+    return `<div class="row ai-audit"><span class="muted num">${esc(fmtTime(r.ts))}</span><span class="pill">${esc(r.source)}</span>
+<span><b>${esc(r.name || r.did)}</b> · ${esc(r.target)} ${change}</span>${riskPill(r.risk, s, esc)}
+<span class="pill ${r.ok ? "ok" : "err"}">${esc(r.ok ? s.ok : s.failed)}</span>${r.undone ? `<span class="pill">${esc(s.undone)}</span>` : ""}
+${r.error ? `<span class="err">${esc(r.error)}</span>` : ""}<span class="sp"></span>${undo}</div>`;
+  }).join("");
+  const auditCard = `<div class="card"><h2>${icon("text-box-outline")}<span>${esc(s.audit_title)}</span><span class="sp"></span>
+${audit.some(undoable) ? `<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="undo">${icon("undo", 15)}${esc(s.undo_last)}</button>` : ""}</h2>
+${audit.length ? auditRows : `<p class="muted">${esc(s.audit_none)}</p>`}</div>`;
+
+  // rules
+  const rules = st.rule_list || [];
+  const rtext = d.rule || "";
+  const rulesCard = `<div class="card"><h2>${icon("timer-outline")}<span>${esc(s.rules_title)}</span><span class="sp"></span><span class="muted num">${rules.length}</span></h2>
+<p class="muted" style="margin-top:0">${esc(s.rules_hint)}</p>
+<div class="form"><textarea data-bind="lazy.ai.rule" rows="2" maxlength="500" placeholder="${esc(s.rule_ph)}" aria-label="${esc(s.rules_title)}">${esc(rtext)}</textarea>
+<div class="acts"><button class="btn pri" data-a="lazy" data-mod="ai" data-fn="compile" ${!rtext.trim() || b.has("ai:compile") || !on ? "disabled" : ""}>${spin("ai:compile", "check")}${esc(s.compile)}</button></div></div>
+${rules.length ? rules.map((r) => ruleCard(r, name, s, esc, icon)).join("") : `<p class="muted">${esc(s.rule_none)}</p>`}</div>`;
+
+  // steward
+  const last = steward.last;
+  const stewardCard = `<div class="card"><h2>${icon("home-automation")}<span>${esc(s.steward_title)}</span></h2>
+<p class="muted" style="margin-top:0">${esc(s.steward_hint)}</p>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="steward" ${data.settings && data.settings.ai_steward ? "checked" : ""}><span>${esc(s.steward_title)}</span></label>
+<div class="kv" style="margin-top:10px"><span>${esc(s.steward_every)}</span><span class="num">${esc(Math.round((steward.interval_s || 900) / 60))} ${esc(s.min)}</span>
+<span>${esc(s.steward_last)}</span><span>${last ? `${esc(last.answer || "–")}${last.error ? ` <span class="err">${esc(last.error)}</span>` : ""}` : "–"}</span></div></div>`;
+
+  // devices grouped by room
+  const groups = {};
+  for (const x of devs) {
+    const room = (rooms && rooms[x.did]) || s.no_room;
+    (groups[room] = groups[room] || []).push(x);
+  }
+  const roomNames = Object.keys(groups).sort((a, z) => (a === s.no_room) - (z === s.no_room) || a.localeCompare(z));
+  const allowedN = devs.filter((x) => x.allowed).length;
+  const devCard = `<div class="card"><h2>${icon("devices")}<span>${esc(s.dev_title)}</span><span class="sp"></span><span class="muted num">${allowedN} / ${devs.length}</span></h2>
+<p class="muted" style="margin-top:0">${esc(s.dev_hint)}</p>
+${devs.length ? roomNames.map((room) => `<section class="ai-room"><h3>${esc(room)}</h3>${groups[room].sort((a, z) => String(a.name).localeCompare(String(z.name))).map((x) => `<div class="row ai-dev${x.risk ? " risky" : ""}">
+<span><b>${esc(x.name)}</b></span>${riskPill(x.risk, s, esc)}${x.has_spec === false ? `<span class="pill">${esc(s.no_spec)}</span>` : ""}<span class="sp"></span>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="allow" data-did="${esc(x.did)}" ${x.allowed ? "checked" : ""} ${x.has_spec === false && !x.allowed ? "disabled" : ""} aria-label="${esc(s.allow)}: ${esc(x.name)}"><span>${esc(s.allow)}</span></label></div>`).join("")}</section>`).join("") : `<p class="muted">${esc(s.dev_none)}</p>`}</div>`;
+
+  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
+}
+
+function errCode(e) {
+  return (e && (e.code || e.message)) || String(e);
+}
+
+async function call(panel, type, args) {
+  const ai = panel._s.ai;
+  try {
+    return await panel._ws(type, args);
+  } catch (e) {
+    if (ai) ai.lastErr = errCode(e);
+    throw e;
+  }
+}
+
+export async function load(panel, WS) {
+  const s = panel._s;
+  const ai = (s.ai = s.ai || {});
+  const [st, audit, set] = await Promise.all([
+    call(panel, WS.AI_STATUS), call(panel, WS.AI_AUDIT, { limit: 50 }), call(panel, WS.AI_SETTINGS_GET),
+  ]);
+  ai.st = st || {};
+  ai.audit = (audit && audit.audit) || [];
+  ai.settings = (set && set.options) || {};
+}
+
+async function refresh(panel, WS) {
+  await load(panel, WS);
+  return panel._render();
+}
+
+async function busyCall(panel, key, fn) {
+  if (panel._busy.has(key)) return undefined;
+  return panel._withBusy(key, fn);
+}
+
+async function setOpt(panel, WS, key, value) {
+  const r = await call(panel, WS.AI_SETTINGS_SET, { options: { [key]: value } });
+  panel._s.ai.settings = (r && r.options) || panel._s.ai.settings;
+  return refresh(panel, WS);
+}
+
+export async function handleAction({ fn, el, ds, panel, WS }) {
+  const s = panel._s;
+  const ai = (s.ai = s.ai || {});
+  const d = ((s.lazyDraft = s.lazyDraft || {}).ai = s.lazyDraft.ai || {});
+  const lang = panel._effLang();
+  const t = aiStrings(lang);
+  switch (fn) {
+    case "refresh": ai.lastErr = ""; return refresh(panel, WS);
+    case "enable": return setOpt(panel, WS, "ai_enabled", !!el.checked);
+    case "steward": return setOpt(panel, WS, "ai_steward", !!el.checked);
+    case "resume": return setOpt(panel, WS, "ai_actions_enabled", true);
+    case "model": return setOpt(panel, WS, "ai_model", String(el.value || ""));
+    case "stop": await call(panel, WS.AI_STOP); return refresh(panel, WS);
+    case "detect": {
+      const r = await busyCall(panel, "ai:detect", () => call(panel, WS.AI_DETECT));
+      if (r === undefined) return;
+      panel._toast(r && r.found ? `${t.found}: ${r.found.base_url || ""}` : t.not_found);
+      return refresh(panel, WS);
+    }
+    case "models": {
+      const r = await busyCall(panel, "ai:models", () => call(panel, WS.AI_MODELS));
+      if (r === undefined) return;
+      ai.models = (r && r.models) || [];
+      if (!ai.models.length) panel._toast(t.no_models);
+      return panel._render();
+    }
+    case "preview": {
+      const text = String(d.text || "").trim();
+      if (!text) return;
+      const r = await busyCall(panel, "ai:preview", () => call(panel, WS.AI_PLAN, { text, language: lang }));
+      if (r === undefined) return;
+      ai.preview = r || {};
+      ai.result = null;
+      if (r && r.error) ai.lastErr = r.error;
+      return panel._render();
+    }
+    case "run": {
+      const pid = ai.preview && ai.preview.plan_id;
+      if (!pid) return;
+      const r = await busyCall(panel, "ai:run", () => call(panel, WS.AI_RUN, { plan_id: pid, confirm: true }));
+      if (r === undefined) return;
+      ai.result = r || {};
+      ai.preview = null;
+      d.text = "";
+      return refresh(panel, WS);
+    }
+    case "discard": {
+      const pid = ai.preview && ai.preview.plan_id;
+      if (pid) await call(panel, WS.AI_DISCARD, { plan_id: pid });
+      ai.preview = null;
+      return refresh(panel, WS);
+    }
+    case "clear": ai.preview = null; ai.result = null; return panel._render();
+    case "p_confirm": {
+      ai.result = await call(panel, WS.AI_RUN, { plan_id: ds.pid, confirm: true });
+      return refresh(panel, WS);
+    }
+    case "p_reject": await call(panel, WS.AI_DISCARD, { plan_id: ds.pid }); return refresh(panel, WS);
+    case "undo": {
+      const args = ds.batch !== undefined && ds.batch !== "" ? { batch: Number(ds.batch) } : {};
+      const r = await call(panel, WS.AI_UNDO, args);
+      panel._toast(`${t.undo}: ${(r && r.done ? r.done.length : 0)}`);
+      return refresh(panel, WS);
+    }
+    case "compile": {
+      const text = String(d.rule || "").trim();
+      if (!text) return;
+      const r = await busyCall(panel, "ai:compile", () => call(panel, WS.AI_RULE_COMPILE, { text, language: lang }));
+      if (r === undefined) return;
+      d.rule = "";
+      const rr = await call(panel, WS.AI_RULES);
+      ai.st = { ...ai.st, rule_list: (rr && rr.rules) || [] };
+      panel._toast(t.rule_made);
+      return panel._render();
+    }
+    case "rule_approve": case "rule_disable": case "rule_delete": {
+      if (fn === "rule_delete" && typeof window !== "undefined" && window.confirm && !window.confirm(t.delete_q)) return;
+      const type = { rule_approve: WS.AI_RULE_APPROVE, rule_disable: WS.AI_RULE_DISABLE, rule_delete: WS.AI_RULE_DELETE }[fn];
+      const r = await call(panel, type, { rule_id: ds.rid });
+      ai.st = { ...ai.st, rule_list: (r && r.rules) || [] };
+      return panel._render();
+    }
+    case "allow": {
+      const allowed = !!el.checked;
+      const r = await call(panel, WS.AI_ALLOW, { did: ds.did, allowed });
+      const list = (r && r.allowed) || [];
+      ai.st = { ...ai.st, allowed: list, devices: (ai.st.devices || []).map((x) => ({ ...x, allowed: list.includes(x.did) })) };
+      return panel._render();
+    }
+  }
+  return undefined;
+}

@@ -53,7 +53,7 @@ export default {
  type_cover: "Tenda", type_sensor: "Sensore", type_binary_sensor: "Rilevatore", type_vacuum: "Aspirapolvere",
  type_lock: "Serratura", type_humidifier: "Umidificatore", type_media_player: "Altoparlante", type_gateway: "Gateway",
  type_camera: "Telecamera", type_event: "Interruttore wireless", type_button: "Pulsante", type_other: "Altro",
- nav_import: "Importa", nav_customizes: "Modelli", nav_migrate: "Migra", flt_title: "Filtri di importazione", flt_homes: "Case", flt_homes_hint: "Nessuna selezionata = tutte. I dispositivi trovati solo su LAN senza casa restano inclusi.",
+ nav_import: "Importa", nav_customizes: "Modelli", nav_migrate: "Migra", nav_ai: "IA", flt_title: "Filtri di importazione", flt_homes: "Case", flt_homes_hint: "Nessuna selezionata = tutte. I dispositivi trovati solo su LAN senza casa restano inclusi.",
  flt_no_homes: "Accedi al cloud per filtrare per casa", flt_rooms: "Stanze", flt_connection: "Connessione", flt_models: "Modelli", flt_devices: "Dispositivi",
  flt_include: "Importa solo selezionati", flt_exclude: "Escludi selezionati", flt_logic: "Tra condizioni", flt_or: "Almeno una (OR)", flt_and: "Tutte (AND)",
  flt_match: "dispositivi verranno importati", flt_hint: "Gli esclusi non creano entità né vengono interrogati o sottoscritti. Effetto immediato al salvataggio.",

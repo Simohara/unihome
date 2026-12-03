@@ -62,6 +62,27 @@ Two top-level pages (R5, "simple panel"):
   * **settings**: form built from the `settings_get` schema, reset per field,
     one Save bar; panel language.
 
+* **AI** (`/unihome/ai`, lane ai2, loaded on first open: `ai-view.js` + `ai-i18n.js` with the
+  page's strings in all 13 languages). Built only on the admin-only commands in
+  `websocket_ai.py`; it never calls an AI endpoint itself. Cards:
+  * status: the AI switch (`ai_settings_set {ai_enabled}`), endpoint found, model, key set or not,
+    last error (the last failed AI command or plan error, or the steward's), **Find service**
+    (`ai_detect`), **Load models** (`ai_models`, then a select writes `ai_model`), the one stop
+    switch (`ai_stop`; `ai_settings_set {ai_actions_enabled: true}` allows actions again), the
+    privacy line, a link to Settings for address and key;
+  * command: text -> **Preview steps** (`ai_plan {text, language}`, nothing runs) -> **Run**
+    (`ai_run {plan_id, confirm: true}`) or **Discard** (`ai_discard`); risky steps are marked;
+  * waiting for your confirm: `pending_list` from `ai_status`, minutes left, confirm (`ai_run`)
+    or reject (`ai_discard`);
+  * audit (`ai_audit {limit: 50}`, live rows from the `ai_audit` push event) with **Undo** per
+    batch (`ai_undo {batch}`) and **Undo last** (`ai_undo`);
+  * rules: text -> `ai_rule_compile` -> `ai_rules`; each rule shows its triggers, conditions,
+    actions and limits in words, with approve / pause / delete (`ai_rule_approve`,
+    `ai_rule_disable`, `ai_rule_delete`, delete asks first);
+  * steward switch (`ai_settings_set {ai_steward}`), interval and last result;
+  * per-device **允许 AI 控制** switches (`ai_allow {did, allowed}`) grouped by room, risk class
+    shown and risky rows marked; a device without a spec cannot be switched on.
+
 Old links keep working: `/unihome/hubs` opens Advanced -> hubs, `/unihome/overview`
 opens Advanced -> paths. In narrow mode the header shows the HA menu button
 (`hass-toggle-menu`).

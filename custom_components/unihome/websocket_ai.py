@@ -69,7 +69,8 @@ def _fail(connection: Any, msg: dict, e: Exception) -> None:
     if isinstance(code, str) and code.startswith("ai_"):
         connection.send_error(msg["id"], code, str(e)[:200])
         return
-    _LOG.warning("%s failed: %s", msg.get("type"), type(e).__name__)
+    # the panel gets the error; nothing goes to the HA log (user, 2026-12-03)
+    _LOG.debug("%s failed: %s", msg.get("type"), type(e).__name__)
     connection.send_error(msg["id"], "failed", f"failed: {type(e).__name__}")
 
 

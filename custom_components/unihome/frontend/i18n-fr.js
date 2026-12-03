@@ -53,7 +53,7 @@ export default {
  type_cover: "Rideau", type_sensor: "Capteur", type_binary_sensor: "Détecteur", type_vacuum: "Aspirateur",
  type_lock: "Serrure", type_humidifier: "Humidificateur", type_media_player: "Enceinte", type_gateway: "Passerelle",
  type_camera: "Caméra", type_event: "Interrupteur sans fil", type_button: "Bouton", type_other: "Autre",
- nav_import: "Importer", nav_customizes: "Modèles", nav_migrate: "Migrer", flt_title: "Filtres d'importation", flt_homes: "Maisons", flt_homes_hint: "Aucune cochée = toutes. Les appareils locaux LAN sans maison sont toujours conservés.",
+ nav_import: "Importer", nav_customizes: "Modèles", nav_migrate: "Migrer", nav_ai: "IA", flt_title: "Filtres d'importation", flt_homes: "Maisons", flt_homes_hint: "Aucune cochée = toutes. Les appareils locaux LAN sans maison sont toujours conservés.",
  flt_no_homes: "Connectez-vous au cloud pour filtrer par maison", flt_rooms: "Pièces", flt_connection: "Connexion", flt_models: "Modèles", flt_devices: "Appareils",
  flt_include: "Importer uniquement cochés", flt_exclude: "Exclure cochés", flt_logic: "Entre conditions", flt_or: "Au moins une (OR)", flt_and: "Toutes (AND)",
  flt_match: "appareils seront importés", flt_hint: "Les exclus n'ont ni appareil ni entité HA et ne sont ni interrogés ni abonnés. Effet immédiat à l'enregistrement.",
