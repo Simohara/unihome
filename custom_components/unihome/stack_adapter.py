@@ -49,7 +49,20 @@ def prop_key(did: str, siid: int, piid: int) -> Any:
 
 # ------------------------------------------------------------------ options
 
-def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
+CENTRAL_SSH_KNOWN_HOSTS = "unihome_central_ssh_known_hosts"
+
+
+def central_ssh_known_hosts(config_dir: str | None) -> str:
+    """UniHome's own SSH host-key file under ``<config>/.storage`` (kept across restarts and
+    container updates, unlike ``~/.ssh`` in the HA container). Empty without a config dir."""
+    if not config_dir:
+        return ""
+    import os
+
+    return os.path.join(str(config_dir), ".storage", CENTRAL_SSH_KNOWN_HOSTS)
+
+
+def to_stack_options(options: Mapping[str, Any], *, config_dir: str | None = None) -> dict[str, Any]:
     """HA config-entry options (see const.DEFAULT_OPTIONS) -> ``build_stack`` options."""
     from unihome.stack import DEFAULT_XIAOMIHUB_HOST, DEFAULT_XIAOMIHUB_PORT
 
@@ -68,7 +81,11 @@ def to_stack_options(options: Mapping[str, Any]) -> dict[str, Any]:
     cssh = options.get("central_ssh")
     if isinstance(cssh, Mapping) and cssh.get("enabled") and cssh.get("host"):
         cm = transports.setdefault("central_mips", {"enabled": None})
-        cm.setdefault("options", {})["ssh"] = dict(cssh)
+        ssh_opts = dict(cssh)
+        kh = central_ssh_known_hosts(config_dir)
+        if kh:
+            ssh_opts["known_hosts"] = kh
+        cm.setdefault("options", {})["ssh"] = ssh_opts
         if options.get("central_client_id"):
             cm["options"].setdefault("client_id", str(options["central_client_id"]))
     xh = options.get("xiaomihub") or {}
@@ -291,10 +308,10 @@ def make_providers(*, account: Any, options: Mapping[str, Any], spec_loader: Any
 
 
 async def build(factory: Callable[..., Any], options: Mapping[str, Any], bus: Any, providers: Any,
-                parts: Any = None) -> Any:
+                parts: Any = None, *, config_dir: str | None = None) -> Any:
     kw = {"parts": parts} if parts is not None else {}
     try:
-        stack = await maybe_await(factory(to_stack_options(options), bus, providers, **kw))
+        stack = await maybe_await(factory(to_stack_options(options, config_dir=config_dir), bus, providers, **kw))
     except (ImportError, RuntimeError) as e:
         raise StackUnavailable(str(e)) from e
     if getattr(stack, "hub", None) is None:

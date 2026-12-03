@@ -625,6 +625,7 @@ async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) 
     from unihome.transports.central_mips.ssh_bridge import CentralSshConfig, probe_central_ssh
 
     from .redact import MASK
+    from .stack_adapter import central_ssh_known_hosts
 
     stored = rt.option("central_ssh") or {}
     host = str(msg.get("host") or "").strip()
@@ -640,6 +641,7 @@ async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) 
             user=str(msg.get("user") or "root"),
             key_path=str(msg.get("key_path") or ""),
             password=pwd,
+            known_hosts=central_ssh_known_hosts(getattr(getattr(hass, "config", None), "config_dir", None)),
         ).validated()
     except ValueError as e:
         connection.send_error(msg["id"], "invalid_settings", str(e))

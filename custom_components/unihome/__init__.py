@@ -140,10 +140,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if callable(exec_job):
             await exec_job(rt_mod.integration_version)
     try:
+        config_dir = getattr(getattr(hass, "config", None), "config_dir", None)
         providers = sa.make_providers(account=account, options=options, spec_loader=spec_loader,
-                                      config_dir=getattr(getattr(hass, "config", None), "config_dir", None),
+                                      config_dir=config_dir,
                                       probe=data.get(INJECT_PROBE), hass=hass, entry=entry)
-        stack = await sa.build(factory, options, bus, providers, data.get(INJECT_STACK_PARTS))
+        stack = await sa.build(factory, options, bus, providers, data.get(INJECT_STACK_PARTS),
+                               config_dir=config_dir)
     except sa.StackUnavailable as e:
         raise ConfigEntryNotReady(str(e)) from e
     except ValueError as e:       # StackOptionsError: stored options are malformed
