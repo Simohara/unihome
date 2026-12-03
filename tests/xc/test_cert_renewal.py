@@ -16,6 +16,7 @@ from unihome.transports.central_mips import CertSlot, CentralMipsTransport
 from unihome.transports.central_mips import mqtt as M
 from unihome.transports.central_mips.renew import RENEW_MARGIN, CertRenewer, cert_not_after
 
+from tests.helpers import wait_until
 from tests.central.dnsbuild import FakeBrowser, profile, response
 from tests.central.fakes import FakeHub, Pki, _name, _pem_key
 
@@ -34,11 +35,7 @@ def pem_valid_for(seconds: float) -> str:
 
 
 async def until(pred, timeout=3.0):
-    end = time.monotonic() + timeout
-    while not pred():
-        if time.monotonic() > end:
-            raise AssertionError("condition not met")
-        await asyncio.sleep(0.01)
+    await wait_until(pred, timeout, msg="condition not met", clock=time.monotonic)
 
 
 # ----------------------------------------------------------------------- renewer

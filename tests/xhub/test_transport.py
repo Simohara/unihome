@@ -13,6 +13,7 @@ from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, Trans
 from unihome.transports.base import NotSupported, TransportError
 from unihome.transports.xiaomihub import XhubConfig, XiaomiHubTransport
 from unihome.transports.xiaomihub import protocol as P
+from tests.helpers import poll_until
 
 from .fakes import FakeBroker, FakeHub, FakeHubHttp, nid_of
 
@@ -31,12 +32,7 @@ class Rig:
 
 
 async def until(pred, timeout=2.0):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if pred():
-            return True
-        await asyncio.sleep(0.01)
-    return pred()
+    return await poll_until(pred, timeout)
 
 
 @pytest.fixture

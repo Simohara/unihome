@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from unihome.daemon.mqtt import MqttClient, topic_matches
+from tests.helpers import wait_until as until
 
 from .fake_broker import FakeBroker
 
@@ -13,13 +14,6 @@ async def broker():
     await b.start()
     yield b
     await b.stop()
-
-
-async def until(pred, timeout=3.0):
-    end = asyncio.get_running_loop().time() + timeout
-    while not pred():
-        assert asyncio.get_running_loop().time() < end, "condition not reached"
-        await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("flt,topic,ok", [
