@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 import datetime as dt
 import logging
@@ -258,6 +259,11 @@ class SgccHub:
             return updated_ids
         finally:
             self.cooldown_until = max(self.cooldown_until, float(api.cooldown_until or 0.0))
+            # one SGCCApi (cookie jar, HTTP opener) per sync: release it, also after a failure
+            close = getattr(api, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
 
     def _prepare_statistics_sync(self, cfg: dict[str, Any], account_ids: list[str]) -> list[dict[str, Any]]:
         override = str(cfg.get("tariff_override") or "")

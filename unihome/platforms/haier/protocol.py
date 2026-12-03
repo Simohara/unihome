@@ -144,6 +144,10 @@ def unpack_frame(buf: bytes, *, aes_key: bytes | None = None) -> tuple[UHomeFram
         if aes_key is None:
             raise HaierProtocolError("encrypted frame received without key")
         body = _decrypt_payload(body, aes_key)
+    elif aes_key is not None:
+        # A device with a key never sends plaintext; accepting it would let anyone on the TCP
+        # path downgrade or forge replies (same rule as encrypted BTHome frames).
+        raise HaierProtocolError("plaintext frame rejected: a key is configured")
     return UHomeFrame(version=version, msg_type=msg_type, seq=seq, encrypted=encrypted, payload=body), total
 
 

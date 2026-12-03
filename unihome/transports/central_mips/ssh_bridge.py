@@ -12,7 +12,7 @@ or ``127.0.0.1:18883``) without flash writes on the router:
 
 Security invariants:
 * Host, user, port, and key path are strictly validated (no option injection).
-* Passwords never appear in argv, logs, or repr (passed via ephemeral 0700 ``SSH_ASKPASS``).
+* Passwords never appear in argv, logs, or repr (read by an ephemeral 0700 ``SSH_ASKPASS`` script from a 0600 file that is deleted after auth).
 * Never auto-probes without explicit user-configured host.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import contextlib
 import logging
 import os
 import re
+import shlex
 import socket
 import stat
 import tempfile
@@ -153,6 +154,7 @@ class CentralSshProbe:
     lan_direct_open: bool = False
     recommended_mode: str = "ssh_tunnel"
     error: str = ""
+    legacy_rsa: bool = False  # the hub only answered after re-enabling ssh-rsa (old dropbear)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -245,24 +247,55 @@ def _pick_free_loopback_port() -> int:
 
 
 def _make_askpass(password: str) -> tuple[str, dict[str, str]]:
-    """Create a 0700 ephemeral SSH_ASKPASS script without placing the password in argv."""
+    """Create an ephemeral SSH_ASKPASS script that reads the password from a 0600 file.
+
+    The password is never in ``ssh``'s environment (readable through ``/proc/<pid>/environ``
+    by the same uid for the whole tunnel lifetime). It sits in ``<script>.pw`` (mode 0600), which
+    ``_remove_askpass`` deletes as soon as authentication is over."""
     fd, path = tempfile.mkstemp(prefix="uh-askpass-")
+    pw_path = path + ".pw"
     try:
-        os.fchmod(fd, stat.S_IRWXU)
-        # Write raw script reading password from a sibling env var so the file contains no secret.
-        script = b"#!/bin/sh\nprintf '%s\\n' \"$UNIHOME_SSH_PASS\"\n"
-        os.write(fd, script)
-    finally:
-        os.close(fd)
+        try:
+            pw_fd = os.open(pw_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(pw_fd, password.encode("utf-8") + b"\n")
+            finally:
+                os.close(pw_fd)
+            os.fchmod(fd, stat.S_IRWXU)
+            os.write(fd, f"#!/bin/sh\nexec cat -- {shlex.quote(pw_path)}\n".encode())
+        finally:
+            os.close(fd)
+    except BaseException:
+        _remove_askpass(path)
+        raise
     env = dict(os.environ)
+    env.pop("UNIHOME_SSH_PASS", None)
     env["SSH_ASKPASS"] = path
     env["SSH_ASKPASS_REQUIRE"] = "force"
     env["DISPLAY"] = env.get("DISPLAY") or "none"
-    env["UNIHOME_SSH_PASS"] = password
     return path, env
 
 
-def _base_ssh_argv(cfg: CentralSshConfig) -> list[str]:
+def _remove_askpass(path: str) -> None:
+    """Delete the askpass script and its password file (both best effort)."""
+    for p in (path + ".pw", path):
+        with contextlib.suppress(OSError):
+            os.unlink(p)
+
+
+# ssh's own wording when it cannot agree on a host key or signature algorithm with an old
+# dropbear hub that only offers ssh-rsa.
+_LEGACY_RSA_MARKERS = ("no matching host key type", "no mutual signature", "no hostkey alg")
+
+
+def needs_legacy_rsa(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    return any(m in low for m in _LEGACY_RSA_MARKERS)
+
+
+def _base_ssh_argv(cfg: CentralSshConfig, *, legacy_rsa: bool = False) -> list[str]:
+    """ssh argv prefix. ``legacy_rsa`` re-enables ``ssh-rsa`` (SHA-1) for old dropbear hubs; it is
+    only used for a retry after a modern handshake failed, never as the default."""
     argv = [
         "ssh",
         "-T",
@@ -273,9 +306,12 @@ def _base_ssh_argv(cfg: CentralSshConfig) -> list[str]:
     if cfg.known_hosts:
         # quoted for paths with spaces; "%" would otherwise be read as an ssh token
         argv += ["-o", 'UserKnownHostsFile="{}"'.format(cfg.known_hosts.replace("%", "%%"))]
+    if legacy_rsa:
+        argv += [
+            "-o", "HostKeyAlgorithms=+ssh-rsa",
+            "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
+        ]
     argv += [
-        "-o", "HostKeyAlgorithms=+ssh-rsa",
-        "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3",
     ]
@@ -327,10 +363,16 @@ async def probe_central_ssh(
     argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", _PROBE_CMD]
     askpass_path: str | None = None
     env: dict[str, str] | None = None
+    legacy = False
     try:
         if cfg.password:
             askpass_path, env = await asyncio.to_thread(_make_askpass, cfg.password)
         rc, out, err = await runner(argv, env, cfg.connect_timeout + 4.0)
+        if rc != 0 and needs_legacy_rsa(err):
+            # Old dropbear hub: retry once with ssh-rsa re-enabled.
+            legacy = True
+            argv = _base_ssh_argv(cfg, legacy_rsa=True) + [f"{cfg.user}@{cfg.host}", _PROBE_CMD]
+            rc, out, err = await runner(argv, env, cfg.connect_timeout + 4.0)
     except TimeoutError:
         if lan_open:
             return CentralSshProbe(
@@ -357,8 +399,7 @@ async def probe_central_ssh(
         return CentralSshProbe(reachable=False, host=cfg.host, error=f"SSH error: {type(exc).__name__}")
     finally:
         if askpass_path:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(os.unlink, askpass_path)
+            await asyncio.to_thread(_remove_askpass, askpass_path)
     if rc != 0:
         if lan_open:
             return CentralSshProbe(
@@ -372,7 +413,9 @@ async def probe_central_ssh(
             )
         msg = (err or out).strip().splitlines()[:1]
         return CentralSshProbe(reachable=False, host=cfg.host, error=(msg[0][:160] if msg else f"SSH exit {rc}"))
-    return parse_probe_output(cfg.host, out, lan_port=cfg.lan_port, lan_direct_open=lan_open)
+    result = parse_probe_output(cfg.host, out, lan_port=cfg.lan_port, lan_direct_open=lan_open)
+    result.legacy_rsa = legacy
+    return result
 
 
 async def _wait_tcp_open(host: str, port: int, timeout: float, proc: Any = None) -> None:
@@ -421,6 +464,9 @@ class CentralSshBridge:
             self._direct_probe_fn = None
         self._proc: Any = None
         self._askpass: str | None = None
+        self._legacy_rsa = False
+        self._err_tail = ""
+        self._err_task: asyncio.Task[None] | None = None
         self.endpoint: tuple[str, int] | None = None
         self.remote_port: int = 0
         self.use_tls: bool = False
@@ -458,6 +504,7 @@ class CentralSshBridge:
             if not probe.reachable:
                 raise CentralSshError(probe.error or "router SSH unreachable")
             remote_port = probe.local_mips_port or 18883
+            self._legacy_rsa = self._legacy_rsa or bool(getattr(probe, "legacy_rsa", False))
             plaintext = probe.plaintext_available if cfg.plaintext else False
             if mode == "lan_direct" and not probe.has_socat:
                 mode = "ssh_tunnel"
@@ -465,43 +512,50 @@ class CentralSshBridge:
         self.use_tls = not plaintext
         self.active_mode = mode
 
-        if mode == "lan_direct":
-            # RAM-only socat forwarder on router: dies immediately when SSH closes, zero flash writes.
-            remote_cmd = lan_direct_command(cfg.lan_port, remote_port)
-            argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", remote_cmd]
-            target_host, target_port = cfg.host, cfg.lan_port
-        else:
-            local_port = _pick_free_loopback_port()
-            argv = _base_ssh_argv(cfg) + [
-                "-N",
-                "-o", "ExitOnForwardFailure=yes",
-                "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
-                f"{cfg.user}@{cfg.host}",
-            ]
-            target_host, target_port = "127.0.0.1", local_port
+        def build_argv(legacy: bool) -> tuple[list[str], str, int]:
+            if mode == "lan_direct":
+                # RAM-only socat forwarder on router: dies immediately when SSH closes, zero flash writes.
+                remote_cmd = lan_direct_command(cfg.lan_port, remote_port)
+                return (
+                    _base_ssh_argv(cfg, legacy_rsa=legacy) + [f"{cfg.user}@{cfg.host}", remote_cmd],
+                    cfg.host,
+                    cfg.lan_port,
+                )
+            return (
+                _base_ssh_argv(cfg, legacy_rsa=legacy) + [
+                    "-N",
+                    "-o", "ExitOnForwardFailure=yes",
+                    "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
+                    f"{cfg.user}@{cfg.host}",
+                ],
+                "127.0.0.1",
+                local_port,
+            )
 
+        local_port = _pick_free_loopback_port() if mode != "lan_direct" else 0
         env: dict[str, str] | None = None
         if cfg.password:
             self._askpass, env = await asyncio.to_thread(_make_askpass, cfg.password)
         try:
-            if self._spawn_fn is not None:
-                self._proc = await self._spawn_fn(argv, env)
-            else:
-                self._proc = await asyncio.create_subprocess_exec(
-                    *argv,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    env=env,
-                )
-            await self._wait_fn(target_host, target_port, cfg.connect_timeout, self._proc)
+            legacy = self._legacy_rsa
+            while True:
+                argv, target_host, target_port = build_argv(legacy)
+                try:
+                    await self._launch(argv, env, target_host, target_port, cfg.connect_timeout)
+                    break
+                except CentralSshError:
+                    # A modern handshake that an old dropbear hub rejects: retry once with ssh-rsa.
+                    if legacy or not needs_legacy_rsa(await self._stderr_text()):
+                        raise
+                    legacy = True
+                    self._legacy_rsa = True
+                    await self._kill_proc()
         except BaseException:
             await self.stop()
             raise
         finally:
             if self._askpass:
-                with contextlib.suppress(OSError):
-                    await asyncio.to_thread(os.unlink, self._askpass)
+                await asyncio.to_thread(_remove_askpass, self._askpass)
                 self._askpass = None
         self.endpoint = (target_host, target_port)
         _LOG.info(
@@ -510,11 +564,48 @@ class CentralSshBridge:
         )
         return self.endpoint
 
-    async def stop(self) -> None:
+    async def _launch(self, argv: list[str], env: dict[str, str] | None, host: str, port: int, timeout: float) -> None:
+        self._err_tail = ""
+        if self._spawn_fn is not None:
+            self._proc = await self._spawn_fn(argv, env)
+        else:
+            self._proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+        stream = getattr(self._proc, "stderr", None)
+        if stream is not None and callable(getattr(stream, "read", None)):
+            self._err_task = asyncio.create_task(self._drain_stderr(stream))
+        await self._wait_fn(host, port, timeout, self._proc)
+
+    async def _drain_stderr(self, stream: Any) -> None:
+        """Keep the last 2 KB of ssh's stderr and discard the rest, so the pipe never fills."""
+        with contextlib.suppress(Exception):
+            while chunk := await stream.read(1024):
+                self._err_tail = (self._err_tail + chunk.decode("utf-8", "replace"))[-2048:]
+
+    async def _stderr_text(self) -> str:
+        task = self._err_task
+        if task is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(asyncio.shield(task), 1.0)
+        return self._err_tail
+
+    async def _kill_proc(self) -> None:
         proc, self._proc = self._proc, None
+        task, self._err_task = self._err_task, None
+        await kill_process(proc)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def stop(self) -> None:
         self.endpoint = None
         if self._askpass:
-            with contextlib.suppress(OSError):
-                os.unlink(self._askpass)
+            _remove_askpass(self._askpass)
             self._askpass = None
-        await kill_process(proc)
+        await self._kill_proc()
