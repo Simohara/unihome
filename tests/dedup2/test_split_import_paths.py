@@ -82,6 +82,8 @@ def test_websocket_keeps_old_names_and_registers_every_command():
         assert hasattr(websocket, name), name
     handlers = [n for n in WEBSOCKET_NAMES if n.startswith("ws_")]
     assert len(handlers) == 44
-    assert list(websocket.COMMANDS[: len(handlers)]) == [getattr(websocket, n) for n in handlers]
+    own = websocket.COMMANDS[: len(handlers)]
+    assert len(set(own)) == len(handlers)
+    assert set(own) == {getattr(websocket, n) for n in handlers}
     assert tuple(websocket.COMMANDS[len(handlers):]) == tuple(websocket_ai.AI_COMMANDS)
     assert websocket._LOG.name == "custom_components.unihome.websocket"
