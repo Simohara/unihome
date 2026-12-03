@@ -679,3 +679,90 @@ are wall clock on a loaded Mac and noisy. `tests/te2e/home.py` got three knobs (
   pinned by `test_set_props_path_fail_codes_failover_and_count_failure`).
 * The slow-call threshold (3 s), the cache-miss gap (300 s) and the keep-alive (120 s) are constants/config defaults,
   not panel settings.
+
+## R10 perf5: setup CPU and RSS at 2000 devices, panel repaint, idle wake-ups
+
+Lane `perf5` (2026-12-03). Machine: Mac, 10 cores, load average 14 to 20 from other lanes the whole time, so
+absolute milliseconds are noisy; every before/after below is the median of alternating runs (the number of runs is
+stated), and call counts, RSS and wake-up counts are exact. "Main" is 35ac997. `bench/scale.py` and the new panel
+bench were copied into the main checkout so both sides are measured by the same tool.
+
+### Baseline on main 35ac997
+
+`python -m bench.gate`: 37 of 37 metrics ok (one run; `router.candidates_us_6` failed once in five runs at load 46,
+89 us against a 53 us limit; that metric was already flaky on the old baseline).
+
+`python -m bench.scale --sizes 50,500,2000 --profile 25` (first run, with the HA device registry stub as it was):
+
+| Devices | Entities | ready | setup CPU | RSS after setup (imports 35.7 MB) |
+| --- | --- | --- | --- | --- |
+| 50 | 250 | 481 ms | 362 ms | 66.7 MB |
+| 500 | 2500 | 925 ms | 906 ms | 79.1 MB |
+| 2000 | 10000 | 3725 ms | 3637 ms | 120.2 MB |
+
+Top of the 2000-device profile by own time: `tests/ha/stubs/.../device_registry.async_get_device` 882 ms of 3637 ms
+(8000 calls, a linear scan of every device; real Home Assistant keeps an index). That is the stub, not UniHome, so
+`bench.scale` now gives the stub an identifier index (same answers, tested). With it, main costs 1070 ms CPU at 2000
+devices. By cumulative time, per device: `EntityManager.async_add_device` (2 calls per device) 52 %, the initial
+`Hub.refresh` read 15 %, `hub.entities` (building the descriptions) 20 %.
+
+Memory at 2000 devices (tracemalloc, `--mem 25`, 55 MB traced): HA entity stub 9 MB, imports 8 MB,
+`unihome/router/metrics.py` 6.1 MB (8000 `PathStats`, two empty-ish `deque(maxlen)` each, about 380 bytes per deque),
+`custom_components/unihome/entity.py` 6 MB, `unihome/core/entities.py` 5 MB, `runtime.py` 4 MB.
+
+Idle (push-only, 50 devices, 20 s window): 1.25 loop wake-ups/s, 0.13 ms CPU/s. `bench.scale` now counts callbacks by
+name: 20 of the 25 wake-ups are `Supervisor.tick`, the rest are one-shot timers.
+
+Panel (`python -m bench.panel`, Node with `tests/panel/dom_shim.mjs`, 500 devices, 3 runs of 15 pushes): first paint
+about 160 ms, one `device` push 140 ms, one HA state change 140 ms, a state change of an entity the page does not show
+0.4 ms. All three repaints rebuild all 500 cards (`cards` count 500). Node has no DOM, so this is the JavaScript share;
+the browser's `innerHTML` parse and layout come on top.
+
+### What was done (each item is one commit with an equivalence test)
+
+| # | Change | Before (main) | After | Test |
+| --- | --- | --- | --- | --- |
+| 1 | Panel: `get t` copied about 700 translation keys (`Object.assign`) on every read, once or more per device card; it now keeps the object until the language or one of the two string tables is replaced. `_effLang` keeps its last answer. | 500 devices, median of 3 alternating node runs: first paint 160, 155, 152 ms; device push 143, 140, 139 ms; HA state change 138, 143, 139 ms | 15.7, 15.6, 16.6 ms; 3.4, 3.3, 3.5 ms; 2.9, 2.8, 3.0 ms | `tests/perf5/panel_t_equiv.mjs` (every page in all 13 languages gives identical markup with and without the cache; the cache follows HA language, loaded languages and replaced tables) |
+| 2 | `EntityManager.async_add_device` returns at once when the spec, the customizes, the model, the `rssi` flag, `hide_non_standard`, `link_stats` and the device's display options are the same as at its last complete build. At start-up every device was added twice (hub device event and `async_add_all`) and the second call built every description again. | 2000 devices, 3 alternating runs, setup CPU 1321 / 1184 / 1610 ms (median 1321) | 1098 / 1155 / 1089 ms (median 1098), `hub.entities` calls per device 2 -> 1 | `tests/perf5/test_add_device_skip.py`: scripted run (repeat, link_stats on, rssi appears, spec replaced, hide_non_standard off, display options, rebuild) leaves identical state with and without the skip; changed inputs and a missing spec still build |
+| 3 | `build_entities_for_model` keeps one finished build per (spec object, model) in the `Customizes` object and hands out copies (`_clone_desc`, containers copied). Keyed by the spec object because the build reads the whole spec, not only the plan's shape. | per device a full build (`build` 120 us) | one build per model; copy 10 us | `tests/perf5/test_entity_build_cache.py`: 6 specs x 25 shipped models plus `""` and an unknown model equal a fresh build; callers cannot reach each other's objects; a different spec object is not served from the cache |
+| 4 | `PathStats` windows are a plain-list `Window` with `deque(maxlen)` behaviour (append, appendleft, popleft, maxlen). The router keeps 4 `PathStats` per device (path, path+op, per device). | RSS after setup at 2000 devices 117.6 MB (median of 3), 500 devices 75.8 MB | 110.8 MB, 74.1 MB | `tests/perf5/test_path_stats_window.py`: hypothesis sequences against a frozen copy of the old class (percentiles, snapshot, fail_rate, sorted copy, last_fail/last_ok) |
+| 5 | Supervisor timer: 5 s interval after 5 quiet looks (every path up, no read queued), never past the silence-check deadline; a device, availability or device-list event brings the 1 s interval back at once. | 1.25 wake-ups/s, 20 `tick` calls per 20 s | 0.25 wake-ups/s (poll window; 0.65/s in the 20 s right after start-up), 8 `tick` calls per 20 s | `tests/perf5/test_supervisor_calm.py` with a fake loop and clock |
+| 6 | Gate: `scale.500.*` and the three panel metrics (optional: absent without node counts as `skipped`), baselines of the stable metrics tightened to the worst of 5 runs, never loosened | limits up to 3x a baseline measured at load 86 | see below | `tests/perf5/test_bench_tools.py`, `tests/perf/test_gate.py` |
+
+Combined, median of 5 alternating runs of `python -m bench.scale --idle 0.3` (main with the same bench tool vs this branch):
+
+| Devices | setup CPU main | setup CPU now | ready main | ready now | RSS after setup main | RSS now |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 232 ms | 244 ms | 413 ms | 421 ms | 63.6 MB | 63.5 MB |
+| 500 | 439 ms | 381 ms | 476 ms | 443 ms | 75.9 MB | 74.2 MB |
+| 2000 | 1071 ms | 871 ms | 1138 ms | 940 ms | 117.4 MB | 110.6 MB |
+
+No gain at 50 devices (inside the noise); the bench has two models, so the build cache gets the best case. A home with
+many different models shares fewer builds. The panel numbers (item 1) do not depend on the model mix.
+
+Items 2 and 3 together cut about 18 % of setup CPU at 2000 devices, item 4 about 6 % of RSS.
+
+### Gate baselines tightened (worst of 5 runs, load about 15)
+
+xiaomihub.set_confirmed min/p50 0.298/0.586 -> 0.232/0.305 ms; push_to_bus 0.101/0.162 -> 0.087/0.108;
+gateway_root.get_cold p50 0.338 -> 0.298; set_echoed p50 0.435 -> 0.287; central_mips.get_1 0.585/0.873 -> 0.481/0.678;
+set_1 0.557/0.990 -> 0.396/0.522; miio_lan.get_16 0.354/0.761 -> 0.351/0.405; get_40 p50 2.099 -> 1.074;
+cloud_http.get_1 p50 0.503 -> 0.365; cloud_mqtt.push_to_bus min 0.092 -> 0.084; router.get_1_routed p50 0.954 -> 0.202;
+get_16_routed 0.391/1.053 -> 0.199/0.322; set_1_routed 0.154/0.341 -> 0.078/0.130; 3paths_get_1_routed 0.800/1.386 ->
+0.237/0.641; startup.imports_ms 434 -> 191; startup.daemon_ready_ms 108 -> 60; scale.50.ready_ms 1836 -> 780;
+scale.50.start_cpu_ms 388 -> 320. New: scale.500.start_cpu_ms 512, rss 76.2 MB, entities 2500, push-only wake-ups
+cap 3.0; panel.first_render_ms 20.3, push_ms 5.7, hass_change_ms 5.3 (a return to the full repaint, 140 ms, now fails).
+The factors (3x, p50 5x, memory 1.3x + 8 MB) are unchanged.
+
+### Looked at, not changed
+
+* Router per read: about 60 us in `_order` plus 25 us in `_attempt` for a read that reaches several paths; the
+  single-path case already takes an early return. No single spot is more than about 10 % of a read, and changing
+  the ordering code risks the routing rules that R5 to R9 pinned, so it stays.
+* Panel DOM: after a push the page still replaces the whole `main` with one `innerHTML` assignment. Patching only the
+  changed card needs a real browser to check scroll, focus and open dialogs; not done. The JavaScript share of a push
+  is now 3.4 ms, the server only sends the dirty devices (`_flush_panel`).
+* Idle: the supervisor timer reads `transport.health.connected` by polling. A path that drops and comes back within
+  the 5 s calm interval without any device, availability or device-list event is no longer noticed (before: noticed
+  if it was down at a 1 s look). A health-change callback on the transport contract (`unihome/transports/base.py`,
+  `core/types.py`) would remove both the polling and this gap; that is a contract request, not done here.
