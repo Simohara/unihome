@@ -40,7 +40,17 @@
 | 4 | miio 局域网(UDP,批量读取) | 本地 |
 | 5 | 云端推送,然后云端请求 | 云端,作为最后的退路 |
 
-每张设备卡片采用单行紧凑布局，直接展示亮度滑条、快捷图标按钮、当前链路和 p50 延迟，可以在详情里固定某一条路径。
+每张设备卡片采用单行紧凑布局，直接展示亮度滑条、快捷图标按钮、当前链路和 p50 延迟；点击卡片即可打开**全面对标米家 App 的四合一原生弹窗**。
+
+![设备详情与功能设置 / Device detail & settings](docs/ui/device-dialog.png)
+
+### 设备详情弹窗与功能设置（v0.1.10–v0.1.13）
+
+* **四合一控制与状态中心**：设备控制（灯具动态光球/四大场景/色温光谱/彩光色盘、空调/风扇拨盘、窗帘开合动画、多键立式开关、小爱语音/静默指令工坊）、功能设置、状态与日志（Bento 实时看板 + 折叠未启用扩展项）、通用与网络（行内改名与分配房间，实时同步 HA 注册表）。
+* **米家同款「功能设置」**：统一收纳上电状态、指示灯、童锁、延时、灵敏度、转无线开关等高级配置；即使对应实体未在 HA 启用，仍可通过本地 MIoT 直连读写，或一键在 HA 中启用。
+* **中文化与丝滑体验**：链路名、状态、选项枚举全面中文化并保留原始 HA 服务键值，列表与弹窗均支持无跳变平滑更新与滚动位置保活。
+
+![功能设置标签页 / Function settings](docs/ui/device-settings.png)
 
 ![总览 / overview](docs/ui/overview.png)
 
@@ -48,8 +58,8 @@
 
 已通过 `xiaomi_home`、`xiaomi_miot`、`xiaomi_miio`、`xiaomi_ble`、`aqara_gateway` 或 `xiaomi_gateway3` 部署了大量实体的用户，可使用内置 **切换助理（Migrate 标签页）** 或离线 CLI `unihome migrate` 一键无感接管：
 
-* **全量扫描匹配**：按 DID / BLE ID / MAC / MIoT 规格自动匹配设备与实体，区分同域精确移交、跨域提醒及 `automations.yaml` / `scripts.yaml` / `scenes.yaml` / Lovelace 看板引用影响，支持 Dry-Run 预演。
-* **零破坏保留**：原样接管原有 `entity_id`，并完整迁移区域、标签、别名、自定义名称、图标及选项，自动化和看板无需逐条重写。
+* **全量扫描匹配**：按 DID / BLE ID / MAC / MIoT 规格自动匹配设备与实体，区分同域精确移交、跨域提醒及 `!include*` 拆分 YAML（`automations` / `scripts` / `scenes`）与 Lovelace 看板引用影响，支持 Dry-Run 预演与幂等防重。
+* **零破坏保留**：原样接管原有 `entity_id`，并完整迁移区域、标签、别名、自定义名称、图标及选项，且严格保护第三方集成实体不被覆盖。
 * **SHA-256 校验快照与一键无损回滚**：切换前自动保存注册表与配置条目快照；支持导出/导入/验证并一键回滚恢复原状。
 * **双模式运行**：侧边栏面板一键操作、HA 服务（`unihome.migrate_takeover` / `unihome.migrate_restore`），或停用 HA 时直接离线运行 `unihome migrate scan|backup|apply|restore`。
 
@@ -57,9 +67,9 @@
 
 ### 多路并行选优、硬件快速直连与多生态聚合
 
-* **硬件中枢快速直连（<5ms）**：具备路由器 SSH 权限时，面板支持切换「局域网直连（内存转发，不写闪存）」与「SSH 隧道」绕过外部 mTLS（见「网关与中枢」页）。
-* **并行选优与防重稳态**：针对只读/不可达等 MIoT 错误码（`-4003`、`-4004`、`-32601`、`-4001`、`-10006` 等）与动作错误响应自动故障切换；并发相同 `set_props` 写入自动去重合并；本地推送延迟优异时智能跳过冗余探测，显著降低 CPU 与 socket 开销。
-* **多生态零开销中心 & 完整 HA 集成**：统一聚合 Thread/OTBR、Zigbee（ZHA / Z2M / deCONZ）、Aqara、Matter、HomeKit、BLE、ESPHome、大家电与国家电网 95598 用电统计；内置 15,185 款 MIoT 机型词典、安全脱敏诊断（`diagnostics`）与设备事件触发器（`device_trigger`）。
+* **硬件中枢快速直连（<5ms）与精准线速延迟**：具备路由器 SSH 权限时，面板支持切换「局域网直连（内存转发，不写闪存）」与「SSH 隧道」绕过外部 mTLS（见「网关与中枢」页）；`Hub.refresh()` 自动跳过未启用扩展寄存器，精准测量单次 RPC 线速延迟（蓝牙 Mesh 开关/传感器中位数 `~5–8ms`），收紧休眠 BLE 设备超时（`1.2s`）并隔离 `-10006` 超时统计。
+* **自动云端待命与全链路过滤静默**：本地登录态就绪时自动待命 `cloud_mqtt`/`cloud_http` 兜底，防止慢推送链路反向抢占高速本地中枢；针对只读/不可达等 MIoT 错误码自动故障切换、并发写去重、多中枢独立熔断与证书指纹固定；被导入筛选排除的设备同步取消底层 MQTT 订阅并在全面板静默。
+* **多生态零开销中心 & 完整 HA 集成**：统一聚合 Thread/OTBR、Zigbee（ZHA / Z2M / deCONZ）、Aqara、Matter、HomeKit、BLE、ESPHome、摄像头一键流预览、大家电与国家电网 95598 用电统计；内置 15,185 款 MIoT 机型词典、安全脱敏诊断（`diagnostics`）与设备事件触发器（`device_trigger`）。
 
 ![硬件中枢快速直连 / Hub fast-link](docs/ui/hubs.png)
 
@@ -131,7 +141,15 @@ Only the login needs the internet, and only during setup. Device control picks t
 | 4 | miio LAN (UDP, batched reads) | local |
 | 5 | cloud push, then cloud request | cloud, last resort |
 
-Each device card uses a compact single-row layout with inline brightness sliders, quick icon buttons, the active path and p50 latency. The details view can pin a device to one path.
+Each device card uses a compact single-row layout with inline brightness sliders, quick icon buttons, the active path and p50 latency. Clicking any card opens a **4-tab Mi Home–style Device Detail & Settings modal**.
+
+![Device detail & settings](docs/ui/device-dialog.png)
+
+### Device Detail Modal & Function Settings (v0.1.10–v0.1.13)
+
+* **4-Tab Control & Telemetry Dialog**: **Control** (glowing light orb, 4 scenes, Kelvin/RGB swatches, climate/fan dials, dual-panel curtain animation, multi-gang wall paddles, XiaoAI speaker TTS & command studio), **Function Settings**, **Status & Logs** (Bento sensor grid + folded disabled extensions), and **General & Network** (inline HA name & room sync, route pinning).
+* **Mi Home Function Settings**: Power-on state, LED indicator, child lock, delay-off, radar sensitivity, and flex/wireless mode stay controllable via direct local MIoT RPC even when disabled in HA—or enable any entity in one click.
+* **Zero Scroll-Jump & Full Localization**: Equality-guarded DOM updates preserve scroll offsets while displaying clean localized transport labels, entity states, and options without mutating HA service option values.
 
 ![Overview](docs/ui/overview.png)
 
@@ -139,8 +157,8 @@ Each device card uses a compact single-row layout with inline brightness sliders
 
 Already invested in `xiaomi_home`, `xiaomi_miot`, `xiaomi_miio`, `xiaomi_ble`, `aqara_gateway`, or `xiaomi_gateway3`? Use the built-in **Migrate tab** or offline CLI `unihome migrate` for seamless zero-hassle cutover:
 
-* **Full Registry & Automation Scan**: Automatically matches devices and entities by DID / BLE ID / MAC / MIoT spec, flags cross-domain changes, and audits `automations.yaml`, `scripts.yaml`, `scenes.yaml`, and Lovelace dashboard references with Dry-Run previews.
-* **Entity & Metadata Preservation**: Hands over original `entity_id`s alongside areas, labels, aliases, custom names, icons, and entity options so existing automations keep working untouched.
+* **Full Registry & Split-YAML Scan**: Automatically matches devices and entities by DID / BLE ID / MAC / MIoT spec, flags cross-domain changes, audits `!include*` split YAML (`automations` / `scripts` / `scenes`) and Lovelace dashboard references with Dry-Run previews, and stays idempotent on repeat runs.
+* **Entity & Conflict Protection**: Hands over original `entity_id`s alongside areas, labels, aliases, custom names, icons, and entity options while safeguarding third-party entities from unintended overwrites.
 * **SHA-256 Verified Backups & One-Click Rollback**: Snapshots registries and config entries before every apply, with export/import verification and lossless restore.
 * **Panel, HA Services & Offline CLI**: Run from the sidebar panel, HA services (`unihome.migrate_takeover` / `unihome.migrate_restore`), or standalone `unihome migrate scan|backup|apply|restore`.
 
@@ -148,9 +166,9 @@ Already invested in `xiaomi_home`, `xiaomi_miot`, `xiaomi_miio`, `xiaomi_ble`, `
 
 ### Multi-Path Routing Optimization & Multi-Ecosystem Hub
 
-* **Hardware Central Hub Fast-Link (<5ms)**: Toggle between RAM-only LAN Direct and SSH Tunneling to bypass external mTLS overhead without writing to router flash.
-* **Parallel Path Selection & Stability**: Automatic transport failover on read-only/unreachable MIoT status codes (`-4003`, `-4004`, `-32601`, `-4001`, `-10006`, etc.) and action error responses, in-flight `set_props` write coalescing, push-path smart explore skipping, and per-device state cleanup on removal.
-* **Zero-Overhead Multi-Ecosystem Hub & HA Parity**: Aggregates Thread/OTBR, Zigbee (ZHA / Z2M / deCONZ), Aqara, Matter, HomeKit, BLE, ESPHome, appliances, and SGCC 95598 energy stats alongside 15,185 bundled MIoT models, redacted HA diagnostics, and device automation triggers.
+* **Hardware Central Hub Fast-Link (<5ms) & Accurate Wire RTT**: Toggle between RAM-only LAN Direct and SSH Tunneling to bypass external mTLS overhead without writing to router flash; `Hub.refresh()` skips disabled vendor registers, measures per-RPC wire RTT (~5–8 ms median across BLE Mesh switches/sensors), tightens sleepy-BLE timeouts (`1.2s`), and isolates `-10006` hub timeouts from latency averages.
+* **Automatic Cloud Standby & Complete Filter Isolation**: Automatically enables `cloud_mqtt`/`cloud_http` standby failover when authenticated, prevents slower push paths from overtaking faster local hubs, runs per-hub breakers with cert pinning, and unsubscribes excluded devices from transport MQTT subscriptions.
+* **Zero-Overhead Multi-Ecosystem Hub & HA Parity**: Aggregates Thread/OTBR, Zigbee (ZHA / Z2M / deCONZ), Aqara, Matter, HomeKit, BLE, ESPHome, camera streaming, appliances, and SGCC 95598 energy stats alongside 15,185 bundled MIoT models, redacted HA diagnostics, and device automation triggers.
 
 ![Hub fast-link](docs/ui/hubs.png)
 

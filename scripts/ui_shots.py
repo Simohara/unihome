@@ -22,6 +22,8 @@ OUT = ROOT / "docs" / "ui"
 
 SHOTS = [
     ("devices.png", "1280,1100", "page=devices"),
+    ("device-dialog.png", "1280,1020", "page=devices&dev=100001"),
+    ("device-settings.png", "1280,1020", "page=devices&dev=100001&tab=settings"),
     ("devices-dark-en.png", "1280,1100", "page=devices&theme=dark&lang=en"),
     ("mobile-dark.png", "390,844", "page=devices&theme=dark&narrow=1"),
     ("ecosystems.png", "1280,1000", "page=ecosystems"),

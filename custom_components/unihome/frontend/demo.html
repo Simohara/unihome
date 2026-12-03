@@ -346,6 +346,7 @@ if (qs.get("wizard")) setTimeout(async () => {
   if (step >= 4) await panel._act("wiz_exec", document.body);
 }, 300);
 if (qs.get("cloudflow")) setTimeout(() => panel._act("cloud_start", document.body), 300);
+if (qs.get("dev")) setTimeout(() => panel._act("dev_open", { dataset: { did: qs.get("dev"), tab: qs.get("tab") || "" } }), 300);
 
 document.getElementById("b-theme").onclick = () => { document.body.classList.toggle("dark"); document.body.classList.toggle("light"); };
 document.getElementById("b-lang").onclick = () => { hass.language = hass.language.startsWith("zh") ? "en" : "zh-Hans"; hass.locale = { language: hass.language }; setHass(); panel._render(); };
