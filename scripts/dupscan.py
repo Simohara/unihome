@@ -72,14 +72,8 @@ def owner_of(rel: str) -> str:
         return "perf5"
     if rel.startswith(_CC):
         name = rel[len(_CC):]
-        top = name.split("/", 1)[0]
-        if "/" in name and top not in _DEDUP2_CC:
-            # sub-packages split out of an owned module keep its owner
-            if top.split(".")[0] + ".py" in _DEDUP2_CC or top.startswith(
-                ("ws_", "eco_", "_migrate")
-            ):
-                return "dedup2"
-        if name in _DEDUP2_CC or top.startswith(("ws_", "ecosystem")):
+        # modules split out of an owned file in R10 (ws_*, eco_*) keep its owner
+        if name in _DEDUP2_CC or name.startswith(("ws_", "eco_")):
             return "dedup2"
         if name in _PERF5_CC:
             return "perf5"
