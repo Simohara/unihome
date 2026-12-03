@@ -1,0 +1,423 @@
+"""Find duplicated code in the repo (stdlib only).
+
+Two detectors:
+
+* ``functions``: every ``def`` / ``async def`` whose body, with the docstring
+  dropped and local names, strings and numbers replaced by placeholders, has
+  the same AST dump as another function's. Groups whose bodies are tiny
+  (fewer than ``--min-lines`` source lines) are left out.
+* ``windows``: runs of at least ``--window`` normalized tokens (names -> N,
+  strings -> S, numbers -> 0, comments and layout dropped) that appear in more
+  than one place. Overlapping hits are merged into line ranges.
+
+Usage::
+
+    python scripts/dupscan.py                  # markdown report on stdout
+    python scripts/dupscan.py --json           # machine readable
+    python scripts/dupscan.py --paths unihome  # only some trees
+
+Owners come from docs/lanes/R10.md (``owner_of``); paths nobody owns in R10
+are reported as ``-``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import copy
+import hashlib
+import io
+import json
+import keyword
+import sys
+import tokenize
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PATHS = ("unihome", "custom_components", "bench", "scripts", "tests")
+SKIP_PARTS = {"third_party", ".venv", "__pycache__", "node_modules", "rootfs"}
+
+_CC = "custom_components/unihome/"
+_DEDUP2_CC = {
+    "websocket.py", "websocket_ai.py", "services.py", "migration.py", "ecosystems.py",
+    "import_xh.py", "sgcc_hub.py", "esphome_bridge.py", "diagnostics.py", "settings.py",
+    "config_flow.py", "update.py",
+}
+_PERF5_CC = {
+    "runtime.py", "entity.py", "alarm_control_panel.py", "binary_sensor.py", "button.py",
+    "camera.py", "climate.py", "cover.py", "device_tracker.py", "event.py", "fan.py",
+    "humidifier.py", "light.py", "lock.py", "media_player.py", "notify.py", "number.py",
+    "remote.py", "scene.py", "select.py", "sensor.py", "siren.py", "switch.py", "text.py",
+    "vacuum.py", "valve.py", "water_heater.py",
+}
+_STAB1_CC = {"__init__.py", "stack_adapter.py"}
+
+
+def owner_of(rel: str) -> str:
+    """R10 lane that owns ``rel`` (repo-relative, forward slashes)."""
+    if rel.startswith("tests/"):
+        return "tests"
+    if rel.startswith(("unihome/cli/",)):
+        return "dedup2"
+    if rel.startswith(("unihome/router/", "unihome/core/", "bench/")):
+        return "perf5"
+    if rel.startswith(
+        ("unihome/transports/", "unihome/net/", "unihome/ble/", "unihome/platforms/")
+    ) or rel == "unihome/stack.py":
+        return "stab1"
+    if rel.startswith(_CC + "frontend/"):
+        return "perf5"
+    if rel.startswith(_CC):
+        name = rel[len(_CC):]
+        top = name.split("/", 1)[0]
+        if "/" in name and top not in _DEDUP2_CC:
+            # sub-packages split out of an owned module keep its owner
+            if top.split(".")[0] + ".py" in _DEDUP2_CC or top.startswith(
+                ("ws_", "eco_", "_migrate")
+            ):
+                return "dedup2"
+        if name in _DEDUP2_CC or top.startswith(("ws_", "ecosystem")):
+            return "dedup2"
+        if name in _PERF5_CC:
+            return "perf5"
+        if name in _STAB1_CC:
+            return "stab1"
+    return "-"
+
+
+@dataclass(frozen=True)
+class Site:
+    path: str
+    start: int
+    end: int
+    name: str = ""
+
+    @property
+    def lines(self) -> int:
+        return self.end - self.start + 1
+
+    def label(self) -> str:
+        tail = f" `{self.name}`" if self.name else ""
+        return f"{self.path}:{self.start}-{self.end}{tail}"
+
+
+def iter_files(paths: Sequence[str], root: Path = ROOT) -> Iterable[Path]:
+    for p in paths:
+        base = root / p
+        if base.is_file() and base.suffix == ".py":
+            yield base
+            continue
+        if not base.is_dir():
+            continue
+        for f in sorted(base.rglob("*.py")):
+            if SKIP_PARTS.intersection(f.relative_to(root).parts):
+                continue
+            yield f
+
+
+# ---------------------------------------------------------------- functions
+
+
+class _Normalize(ast.NodeTransformer):
+    """Replace local names and literals so renamed copies compare equal."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+
+    def _n(self, name: str) -> str:
+        return self.names.setdefault(name, f"v{len(self.names)}")
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        return ast.copy_location(ast.Name(id=self._n(node.id), ctx=node.ctx), node)
+
+    def visit_arg(self, node: ast.arg) -> ast.AST:
+        return ast.copy_location(ast.arg(arg=self._n(node.arg), annotation=None), node)
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        v = node.value
+        if isinstance(v, str):
+            v = "S"
+        elif isinstance(v, bool) or v is None:
+            pass
+        elif isinstance(v, int | float | complex):
+            v = 0
+        return ast.copy_location(ast.Constant(value=v), node)
+
+
+def _strip_doc(body: list[ast.stmt]) -> list[ast.stmt]:
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        return body[1:]
+    return body
+
+
+def function_fingerprint(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, int]:
+    """(hash, body source lines) of a function body after normalisation."""
+    body = _strip_doc(list(node.body))
+    if not body:
+        return "", 0
+    lines = (body[-1].end_lineno or body[-1].lineno) - body[0].lineno + 1
+    norm = _Normalize()
+    sig = norm.visit(copy.deepcopy(node.args))
+    module = ast.Module(body=[norm.visit(copy.deepcopy(s)) for s in body], type_ignores=[])
+    dump = ast.dump(sig) + ast.dump(module)
+    return hashlib.sha1(dump.encode()).hexdigest(), lines
+
+
+def scan_functions(
+    files: Iterable[Path], root: Path = ROOT, min_lines: int = 4
+) -> list[list[Site]]:
+    groups: dict[str, list[Site]] = defaultdict(list)
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            key, lines = function_fingerprint(node)
+            if not key or lines < min_lines:
+                continue
+            groups[key].append(
+                Site(rel, node.lineno, node.end_lineno or node.lineno, node.name)
+            )
+    out = [sorted(g, key=lambda s: (s.path, s.start)) for g in groups.values() if len(g) > 1]
+    out.sort(key=lambda g: (-(len(g) - 1) * g[0].lines, g[0].path, g[0].start))
+    return out
+
+
+# ------------------------------------------------------------------ windows
+
+_SKIP_TOK = {
+    tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT,
+    tokenize.ENCODING, tokenize.ENDMARKER,
+}
+
+
+def normalized_tokens(text: str) -> list[tuple[str, int]]:
+    """(normalized token, line) pairs; docstring-like bare strings kept as S."""
+    out: list[tuple[str, int]] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in _SKIP_TOK:
+                continue
+            if tok.type == tokenize.NAME:
+                s = tok.string if tok.string in _KEYWORDS else "N"
+            elif tok.type == tokenize.STRING or tok.type in _FSTRING_TYPES:
+                s = "S"
+            elif tok.type == tokenize.NUMBER:
+                s = "0"
+            else:
+                s = tok.string
+            if s == "S" and out and out[-1][0] == "S":
+                continue  # implicit concatenation and f-string parts
+            out.append((s, tok.start[0]))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return []
+    return out
+
+
+_KEYWORDS = set(keyword.kwlist) | {"self", "cls"}
+_FSTRING_TYPES = {
+    getattr(tokenize, n) for n in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END")
+    if hasattr(tokenize, n)
+}
+
+
+def scan_windows(
+    files: Iterable[Path], root: Path = ROOT, window: int = 80
+) -> list[list[Site]]:
+    """Groups of line ranges that share at least ``window`` normalized tokens."""
+    toks: dict[str, list[tuple[str, int]]] = {}
+    index: dict[int, list[tuple[str, int]]] = defaultdict(list)
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        t = normalized_tokens(f.read_text(encoding="utf-8", errors="replace"))
+        if len(t) < window:
+            continue
+        toks[rel] = t
+        seq = [s for s, _ in t]
+        for i in range(0, len(seq) - window + 1):
+            h = hash(tuple(seq[i : i + window]))
+            index[h].append((rel, i))
+    # pairs of (a, b) start positions; extend greedily into maximal runs
+    pair_runs: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+    for hits in index.values():
+        if len(hits) < 2 or len(hits) > 50:
+            continue
+        for x in range(len(hits)):
+            for y in range(x + 1, len(hits)):
+                a, b = hits[x], hits[y]
+                if a[0] == b[0] and abs(a[1] - b[1]) < window:
+                    continue
+                pair_runs[(a[0], b[0])].append((a[1], b[1]))
+    ranges: list[tuple[Site, Site]] = []
+    for (pa, pb), starts in pair_runs.items():
+        starts.sort()
+        seen: set[tuple[int, int]] = set()
+        for ia, ib in starts:
+            if (ia, ib) in seen:
+                continue
+            ja, jb = ia, ib
+            # walk forward while consecutive windows also match
+            sa, sb = toks[pa], toks[pb]
+            while (
+                ja + window < len(sa) and jb + window < len(sb)
+                and sa[ja + window][0] == sb[jb + window][0]
+            ):
+                ja += 1
+                jb += 1
+            for k in range(ja - ia + 1):
+                seen.add((ia + k, ib + k))
+            end_a, end_b = ja + window - 1, jb + window - 1
+            ranges.append(
+                (Site(pa, sa[ia][1], sa[end_a][1]), Site(pb, sb[ib][1], sb[end_b][1]))
+            )
+    return _cluster(ranges)
+
+
+def _cluster(pairs: list[tuple[Site, Site]]) -> list[list[Site]]:
+    """Union pairs whose sites overlap into groups of distinct ranges."""
+    parent: dict[Site, Site] = {}
+
+    def find(s: Site) -> Site:
+        while parent.setdefault(s, s) != s:
+            parent[s] = parent[parent[s]]
+            s = parent[s]
+        return s
+
+    for a, b in pairs:
+        parent[find(a)] = find(b)
+    # ranges that overlap in the same file describe the same code: one group
+    by_path: dict[str, list[Site]] = defaultdict(list)
+    for s in list(parent):
+        by_path[s.path].append(s)
+    for items in by_path.values():
+        items.sort(key=lambda s: (s.start, s.end))
+        cur = items[0]
+        for s in items[1:]:
+            if s.start <= cur.end:
+                parent[find(s)] = find(cur)
+                if s.end > cur.end:
+                    cur = s
+            else:
+                cur = s
+    groups: dict[Site, list[Site]] = defaultdict(list)
+    for s in list(parent):
+        groups[find(s)].append(s)
+    out: list[list[Site]] = []
+    for sites in groups.values():
+        merged = _merge_overlaps(sites)
+        if len(merged) > 1:
+            out.append(merged)
+    out.sort(key=lambda g: (-sum(s.lines for s in g[1:]), g[0].path, g[0].start))
+    return out
+
+
+def _merge_overlaps(sites: list[Site]) -> list[Site]:
+    by_path: dict[str, list[Site]] = defaultdict(list)
+    for s in sites:
+        by_path[s.path].append(s)
+    out: list[Site] = []
+    for path, items in by_path.items():
+        items.sort(key=lambda s: s.start)
+        cur = items[0]
+        for s in items[1:]:
+            if s.start <= cur.end:
+                cur = Site(path, cur.start, max(cur.end, s.end))
+            else:
+                out.append(cur)
+                cur = s
+        out.append(cur)
+    return sorted(out, key=lambda s: (s.path, s.start))
+
+
+# ------------------------------------------------------------------- report
+
+
+def _owners(group: Sequence[Site]) -> str:
+    return ", ".join(sorted({owner_of(s.path) for s in group}))
+
+
+def render_markdown(
+    funcs: list[list[Site]], wins: list[list[Site]], limit: int = 60
+) -> str:
+    lines: list[str] = []
+    dup_f = sum((len(g) - 1) * g[0].lines for g in funcs)
+    dup_w = sum(sum(s.lines for s in g[1:]) for g in wins)
+    lines.append(
+        f"Function groups: {len(funcs)} (about {dup_f} duplicated lines). "
+        f"Token-window groups: {len(wins)} (about {dup_w} duplicated lines)."
+    )
+    lines.append("")
+    by_owner: dict[str, int] = defaultdict(int)
+    for g in funcs:
+        for o in {owner_of(s.path) for s in g}:
+            by_owner[o] += 1
+    for g in wins:
+        for o in {owner_of(s.path) for s in g}:
+            by_owner[o] += 1
+    lines.append("| owner | groups touching it |")
+    lines.append("| --- | ---: |")
+    for o, n in sorted(by_owner.items(), key=lambda kv: -kv[1]):
+        lines.append(f"| {o} | {n} |")
+    lines.append("")
+    lines.append("### Identical function bodies (after renaming)")
+    lines.append("")
+    lines.append("| # | copies | lines each | owners | sites |")
+    lines.append("| ---: | ---: | ---: | --- | --- |")
+    for i, g in enumerate(funcs[:limit], 1):
+        sites = "<br>".join(s.label() for s in g)
+        lines.append(f"| F{i} | {len(g)} | {g[0].lines} | {_owners(g)} | {sites} |")
+    if len(funcs) > limit:
+        lines.append(f"| | | | | ... {len(funcs) - limit} smaller groups |")
+    lines.append("")
+    lines.append("### Repeated token runs")
+    lines.append("")
+    lines.append("| # | copies | lines | owners | sites |")
+    lines.append("| ---: | ---: | ---: | --- | --- |")
+    for i, g in enumerate(wins[:limit], 1):
+        sites = "<br>".join(s.label() for s in g)
+        lines.append(
+            f"| W{i} | {len(g)} | {max(s.lines for s in g)} | {_owners(g)} | {sites} |"
+        )
+    if len(wins) > limit:
+        lines.append(f"| | | | | ... {len(wins) - limit} smaller groups |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--paths", nargs="*", default=list(DEFAULT_PATHS))
+    ap.add_argument("--min-lines", type=int, default=4)
+    ap.add_argument("--window", type=int, default=80)
+    ap.add_argument("--limit", type=int, default=60)
+    ap.add_argument("--json", action="store_true")
+    ns = ap.parse_args(argv)
+    files = list(iter_files(ns.paths))
+    funcs = scan_functions(files, min_lines=ns.min_lines)
+    wins = scan_windows(files, window=ns.window)
+    if ns.json:
+        def enc(gs: list[list[Site]]) -> list[list[dict[str, object]]]:
+            return [
+                [{**s.__dict__, "owner": owner_of(s.path)} for s in g] for g in gs
+            ]
+        json.dump({"functions": enc(funcs), "windows": enc(wins)}, sys.stdout, indent=1)
+        print()
+    else:
+        print(render_markdown(funcs, wins, limit=ns.limit))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
