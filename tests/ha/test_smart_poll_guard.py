@@ -1,6 +1,7 @@
 """Tests for smart poll suppression (fresh last_seen and poll_only_if_no_local)."""
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,22 @@ from custom_components.unihome.runtime import LOCAL_KINDS, UniHomeRuntime
 from unihome.core.types import TransportKind
 
 from .conftest import light_info, plug_info
+
+
+class _WallClock:
+    """Stand-in for ``runtime.time`` with a fake ``time()`` for the runtime module only.
+
+    Patching ``time.time`` itself would also move the clock for every other module and thread
+    (event loop helpers, pytest, background tasks) while the test runs."""
+
+    def __init__(self, now) -> None:
+        self._now = now
+
+    def time(self) -> float:
+        return self._now() if callable(self._now) else self._now[0]
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
 
 
 def test_poll_only_if_no_local_default_schema_and_settings_roundtrip():
@@ -42,7 +59,7 @@ async def test_fresh_last_seen_suppresses_poll_and_stale_polls_normally(hass, ha
     rt._poll_interval = 60
 
     now_wall = [10_000.0]
-    monkeypatch.setattr(rt_mod.time, "time", lambda: now_wall[0])
+    monkeypatch.setattr(rt_mod, "time", _WallClock(now_wall))
 
     refreshed: list[str] = []
 
@@ -74,7 +91,7 @@ async def test_fresh_last_seen_uses_30s_floor_and_manual_poll_interval_zero_stil
     rt._poll_interval = 10
 
     now_wall = [20_000.0]
-    monkeypatch.setattr(rt_mod.time, "time", lambda: now_wall[0])
+    monkeypatch.setattr(rt_mod, "time", _WallClock(now_wall))
 
     refreshed: list[str] = []
 
@@ -143,7 +160,7 @@ def _stub_runtime(
 async def test_poll_only_if_no_local_skips_local_and_polls_cloud_only(monkeypatch):
     assert {"xiaomihub", "gateway_root", "central_mips", "miio_lan", "ble"} == LOCAL_KINDS
     now_wall = 30_000.0
-    monkeypatch.setattr(rt_mod.time, "time", lambda: now_wall)
+    monkeypatch.setattr(rt_mod, "time", _WallClock(lambda: now_wall))
 
     local_lan = _StubTransport(TransportKind.MIIO_LAN, {"d_local"}, push=False)
     cloud = _StubTransport(TransportKind.CLOUD_HTTP, {"d_local", "d_cloud"}, push=False)
@@ -172,7 +189,7 @@ async def test_poll_only_if_no_local_skips_local_and_polls_cloud_only(monkeypatc
 
 async def test_poll_only_if_no_local_false_polls_stale_non_push_local_devices(monkeypatch):
     now_wall = 40_000.0
-    monkeypatch.setattr(rt_mod.time, "time", lambda: now_wall)
+    monkeypatch.setattr(rt_mod, "time", _WallClock(lambda: now_wall))
 
     local_lan = _StubTransport(TransportKind.MIIO_LAN, {"d_local"}, push=False)
     cloud = _StubTransport(TransportKind.CLOUD_HTTP, {"d_cloud"}, push=False)

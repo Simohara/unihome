@@ -31,7 +31,10 @@ class UniHomeFan(UniHomeEntity, FanEntity):
         self._speed = (int(sr[0]), int(sr[1])) if sr and self.has("speed") else None
         # presets: fan level list, else working mode list
         self._preset_role = "fan_level" if self.vlist("fan_level") else ("mode" if self.vlist("mode") else None)
-        f = FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF
+        # TURN_ON / TURN_OFF exist from HA 2024.8; the floor is 2024.7, where turn_on/off need no flag.
+        f = FanEntityFeature(0)
+        for flag in ("TURN_ON", "TURN_OFF"):
+            f |= getattr(FanEntityFeature, flag, FanEntityFeature(0))
         if self._speed:
             f |= FanEntityFeature.SET_SPEED
             self._attr_speed_count = self._speed[1] - self._speed[0] + 1

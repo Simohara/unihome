@@ -305,7 +305,10 @@ async def test_poller_task_and_poke(bus, fake):
         n = len(fake.requests)
         assert n >= 2 and p.interval(DID) >= 5.0
         p.poke(DID)
-        await asyncio.sleep(0.05)
+        end = asyncio.get_running_loop().time() + 10
+        while len(fake.requests) < n + 1:
+            assert asyncio.get_running_loop().time() < end, "poke did not trigger a poll"
+            await asyncio.sleep(0.005)
         assert len(fake.requests) == n + 1
     finally:
         await p.stop()

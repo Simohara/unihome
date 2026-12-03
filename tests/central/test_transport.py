@@ -230,9 +230,11 @@ async def test_devlist_change_refreshes(tr, hub):
                            "specV2Access": True, "pushAvailable": True}
     hub.devices["1002"]["online"] = True
     await hub.devlist_change(["1003", "1002"])
-    await until(lambda: tr.can_reach("1003"))
-    assert ("1003", True, TransportKind.CENTRAL_MIPS) in avail
-    assert ("1002", True, TransportKind.CENTRAL_MIPS) in avail
+    # can_reach() turns True before _publish_devices() sends AVAILABILITY (a subscription sync is
+    # awaited in between), so wait for the events themselves, not for the device list.
+    await until(lambda: ("1003", True, TransportKind.CENTRAL_MIPS) in avail
+                and ("1002", True, TransportKind.CENTRAL_MIPS) in avail)
+    assert tr.can_reach("1003")
     method, payload = hub.requests[-1]
     assert method == "proxy/getDevList" and sorted(payload["filter"]["did"]) == ["1002", "1003"]
     await until(lambda: any("1003/property" in f for f in next(iter(hub.subs.values()))))

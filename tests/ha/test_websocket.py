@@ -74,8 +74,16 @@ async def test_subscribe_pushes_coalesced_device_events(hass, loaded, ws, harnes
     t = harness.transports[TransportKind.XIAOMIHUB]
     t.emit("1002", 2, 1, True)
     t.emit("1002", 3, 2, 3.0)
-    await asyncio.sleep(0.4)
-    dev = [m["event"] for m in conn.messages if m["event"]["event"] == "device"]
+
+    def device_events() -> list:
+        return [m["event"] for m in conn.messages if m["event"]["event"] == "device"]
+
+    end = asyncio.get_running_loop().time() + 10
+    while not device_events():
+        assert asyncio.get_running_loop().time() < end, "no device event pushed"
+        await asyncio.sleep(0.005)
+    await asyncio.sleep(0.1)        # a second, uncoalesced event would arrive within this window
+    dev = device_events()
     assert len(dev) == 1 and dev[0]["data"]["did"] == "1002"
     assert "paths" in dev[0]["data"]
     logging.getLogger("unihome.test").warning("hello panel")
