@@ -5,6 +5,20 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.11] - 2026-12-03
+
+### Improved
+
+* **Mi Home App–Benchmarked Device UI & Exquisite Craftsmanship (`device-view.js`, `unihome-panel.js`, `runtime.py`)**:
+  - **Refined Dashboard Cards**: Replaced the bordered card gear circle with a whisper-quiet hover/focus `⋯` action button on clean cards while keeping whole-card tap-to-open and right-side quick controls intact.
+  - **Category-Aware Mi Home Hero Stages**:
+    - Lights feature a dynamic glowing orb synced to power/Kelvin/RGB, 4 Mi Home light scene cards (`日光` / `温馨` / `阅读` / `夜灯`), thick 34px tactile pill sliders with 60fps live fill progress, Kelvin spectrum track, 7 mood color swatches + custom color wheel, and dynamic effects.
+    - Climate, fan, and humidifier devices display large tabular target dials with circular steppers and localized HVAC mode chips (`制冷`/`制热`/`除湿`/`送风`/`自动`); curtains animate dual-panel opening percentage visually with `0/25/50/100%` quick presets.
+    - Multi-gang wall switches (`2–4` switches) render as tactile vertical Mi Home switch paddles; single switches, locks, vacuums, and plugs surface live sibling sensor metrics (`W`/`kWh`/`°C`/`%`); gateways and child devices link bidirectionally with one-tap navigation.
+  - **General Settings (`通用设置`) & Full HA Registry Integration (`runtime.py`, `device-view.js`)**:
+    - Edit device display name and room assignment directly inside the modal via HA's device & area registries (`runtime.py` syncs user-customized names & areas into `unihome/devices`), plus one-click **Enable in HA** (`config/entity_registry/update`) for disabled entities.
+  - **Inset-Grouped Settings & Bento Sensor Grid**: Replaced cluttered rows with iOS/Mi Home–style grouped sections (`ios-group`), semantic tinted squircle icons, a 2-column Bento dashboard for live sensors, visual route topology (`device → path → HA`), `@starting-style` modal motion, and `8px` blurred backdrop.
+
 ## [0.1.10] - 2026-12-03
 
 ### Added

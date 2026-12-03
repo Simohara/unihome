@@ -1229,9 +1229,63 @@ class UniHomeRuntime:
             "excluded": len(self.excluded),
         }
 
+    def _reg_lookups(self) -> tuple[Any, Any]:
+        try:
+            from homeassistant.helpers import area_registry as ar
+            from homeassistant.helpers import device_registry as dr
+
+            return dr.async_get(self.hass), ar.async_get(self.hass)
+        except Exception:
+            return None, None
+
+    def _reg_name_and_room(
+        self,
+        did: str,
+        info: Any,
+        *,
+        _dev_reg: Any = None,
+        _area_reg: Any = None,
+    ) -> tuple[str, str | None]:
+        """Resolve user-customized HA device name and area name without exposing registry IDs."""
+        name = (getattr(info, "name", None) or getattr(info, "model", None) or did)
+        room = room_of(info)
+        dev_reg = _dev_reg
+        area_reg = _area_reg
+        if dev_reg is None:
+            dev_reg, area_reg = self._reg_lookups()
+        if dev_reg is not None:
+            try:
+                ha_dev = dev_reg.async_get_device(identifiers={(DOMAIN, did)})
+                if ha_dev is not None:
+                    custom = (getattr(ha_dev, "name_by_user", None) or "").strip()
+                    if custom:
+                        name = custom
+                    area_id = getattr(ha_dev, "area_id", None)
+                    if area_id and area_reg is not None:
+                        areas = getattr(area_reg, "areas", None)
+                        area = areas.get(area_id) if isinstance(areas, Mapping) else None
+                        if area is None:
+                            get_area = getattr(area_reg, "async_get_area", None)
+                            if callable(get_area):
+                                area = get_area(area_id)
+                        aname = getattr(area, "name", None) if area is not None else None
+                        if aname:
+                            room = str(aname)
+            except Exception:
+                pass
+        return str(name), room
+
     def rooms(self) -> list[str]:
         active = [d for d in self.hub.devices.values() if d.did not in self.excluded]
-        rooms = {r for r in (room_of(d) for d in active) if r}
+        dev_reg, area_reg = self._reg_lookups()
+        rooms = {
+            r
+            for r in (
+                self._reg_name_and_room(d.did, d, _dev_reg=dev_reg, _area_reg=area_reg)[1]
+                for d in active
+            )
+            if r
+        }
         if not self.hub.devices and self.account is not None:
             rooms |= {r for r in (self.account.summary().get("rooms") or [])}
         return sorted(rooms)
@@ -1241,9 +1295,17 @@ class UniHomeRuntime:
         routes = self._routes_batch(dids)
         transports = self._router_transports()
         manual_keys = {k.upper() for k in (self.option("ble_bindkeys") or {})}
+        dev_reg, area_reg = self._reg_lookups()
         return {
             "devices": [
-                self.device_payload(d, _route=routes.get(d), _transports=transports, _manual_keys=manual_keys)
+                self.device_payload(
+                    d,
+                    _route=routes.get(d),
+                    _transports=transports,
+                    _manual_keys=manual_keys,
+                    _dev_reg=dev_reg,
+                    _area_reg=area_reg,
+                )
                 for d in dids
             ],
             "rooms": self.rooms(),
@@ -1284,6 +1346,8 @@ class UniHomeRuntime:
         _route: Mapping[str, Any] | None = None,
         _transports: list[tuple[str, Any]] | None = None,
         _manual_keys: set[str] | None = None,
+        _dev_reg: Any = None,
+        _area_reg: Any = None,
     ) -> dict[str, Any]:
         """One ``unihome/devices`` row (docs/ui.md). Never carries tokens or keys."""
         info = self.hub.device(did)
@@ -1318,11 +1382,12 @@ class UniHomeRuntime:
                 grp_counts["control"] += 1
         primary = next((er for er in ent_rows if er.get("primary")), ent_rows[0] if ent_rows else None)
         dev_cat = (primary.get("platform") if primary else None) or ("gateway" if "gateway" in (info.model or "") else "other")
+        dev_name, dev_room = self._reg_name_and_room(did, info, _dev_reg=_dev_reg, _area_reg=_area_reg)
         row: dict[str, Any] = {
             "did": did,
-            "name": info.name or info.model or did,
+            "name": dev_name,
             "model": info.model,
-            "room": room_of(info),
+            "room": dev_room,
             "protocol": info.protocol,
             "online": self.available(did),
             "parent_did": info.parent_did,

@@ -247,7 +247,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--uh-pri,#03a9f4);
 .dev .st{font-size:15px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;flex:none;text-align:right}.dev .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dev .badge{font-size:11px;font-weight:500;padding:1px 6px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;align-self:center}
 .dev .badge.local{background:transparent;color:var(--uh-sec);padding:0 2px}.dev .badge.local::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--uh-ok);flex:none}
-.dev .speclnk{opacity:0;font-size:11px;border-bottom:0;transition:opacity .15s}.dev:hover .speclnk,.dev:focus-within .speclnk{opacity:.75}.dev-more{opacity:.55}.dev:hover .dev-more,.dev:focus-within .dev-more{opacity:1}
+.dev .speclnk{opacity:0;font-size:11px;border-bottom:0;transition:opacity .15s}.dev:hover .speclnk,.dev:focus-within .speclnk{opacity:.75}.dev-more{width:24px;height:24px;padding:0;margin-left:-3px;border:0;border-radius:8px;background:transparent;color:var(--uh-sec);font:600 14px/1 sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;flex:none;transition:opacity .15s,background .15s,color .15s}.dev:hover .dev-more,.dev:focus-within .dev-more{opacity:.75}.dev-more:hover{opacity:1;background:var(--uh-soft);color:var(--uh-pri)}@media (hover:none){.dev-more{opacity:.42}}
 .dev .br{flex:1;min-width:52px;max-width:120px;min-height:0;height:14px;margin:0;padding:0;border:0;background:none;accent-color:var(--uh-hkl,var(--uh-pri));cursor:pointer}
 .icbs{display:inline-flex;gap:4px;flex:none;align-items:center}
 .icb{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid var(--uh-div);background:var(--uh-s2);color:var(--primary-text-color);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s,border-color .15s}
@@ -613,9 +613,8 @@ class UniHomePanel extends HTMLElement {
   _onInput(e) {
     const el = e.target, k = el.dataset.bind;
     if (el.dataset.preview) {
-      const out = el.parentElement && el.parentElement.querySelector("output");
-      if (out) out.textContent = el.value + (el.dataset.unit || "");
-      return;
+      const m = this._mods && this._mods.device;
+      return m && m.onPreviewInput && m.onPreviewInput(el);
     }
     if (!k) return;
     if (k === "q" || k === "logQ" || k === "oauthCode") { this._s[k] = el.value; if (k !== "oauthCode") this._render(); }
@@ -1188,7 +1187,7 @@ ${dirty ? `<span class="dirty">● ${t.changed}</span><button class="btn" data-a
     return `<article class="card dev ${tone} ${d.online ? (active ? "lit" : "") : "off"}" data-a="dev_open" data-did="${esc(d.did)}">
 <div class="top"><div class="di ${tone} ${active && d.online ? "act" : ""}">${icon(deviceIcon(d, active && d.online), 20)}</div>
 <div class="t"><b title="${esc(d.name)}">${esc(d.name || d.did)}</b><div class="sub">${subBody}</div></div>
-${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}<button type="button" class="icb dev-more" data-a="dev_open" data-did="${esc(d.did)}" data-tab="settings" title="${esc(t.nav_settings)}" aria-label="${esc(t.nav_settings)}">${icon("tune", 14)}</button></div>
+${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}<button type="button" class="dev-more" data-a="dev_open" data-did="${esc(d.did)}" data-tab="settings" title="${esc(t.nav_settings)}" aria-label="${esc(t.nav_settings)}">⋯</button></div>
 </article>`;
   }
 

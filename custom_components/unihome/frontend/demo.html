@@ -85,12 +85,12 @@ const DEVICES = [
     { ...ent("sensor", "工作时长", "128", { unit_of_measurement: "h" }), entity_category: "diagnostic", siid: 4, piid: 1 },
   ], { why: "状态走推送，p50 5.8 毫秒，0 次失败", fallbacks: ["miio_lan", "cloud_http"], paths: paths(["xiaomihub", 5.8], ["miio_lan", 21.4], ["cloud_http", 176]), ip: "10.0.0.41" }),
   D("100002", "客厅空调", "xiaomi.aircondition.mt0", "客厅", "wifi", "central_mips", 17.9, [ent("climate", "空调", "cool", { current_temperature: 26.5, temperature: 24 }), ent("sensor", "室内湿度", "52", { unit_of_measurement: "%" }, { secondary: true })], { fallbacks: ["miio_lan", "cloud_http"], paths: paths(["central_mips", 17.9], ["miio_lan", 26.1], ["cloud_http", 190]) }),
-  D("100003", "客厅窗帘", "lumi.curtain.hagl05", "客厅", "zigbee", "gateway_root:10.0.0.20", 10.7, [ent("cover", "窗帘", "open", { current_position: 80 })], { fallbacks: ["central_mips", "cloud_http"], paths: paths(["gateway_root:10.0.0.20", 10.7], ["central_mips", 19.0], ["cloud_http", 201]) }),
+  D("100003", "客厅窗帘", "lumi.curtain.hagl05", "客厅", "zigbee", "gateway_root:10.0.0.20", 10.7, [ent("cover", "窗帘", "open", { current_position: 80 })], { parent_did: "100015", fallbacks: ["central_mips", "cloud_http"], paths: paths(["gateway_root:10.0.0.20", 10.7], ["central_mips", 19.0], ["cloud_http", 201]) }),
   D("100004", "温湿度计", "miaomiaoce.sensor_ht.t2", "卧室", "ble", "xiaomihub", 7.0, [ent("sensor", "温度", "23.4", { unit_of_measurement: "°C" }, { device_class: "temperature" }), ent("sensor", "湿度", "48", { unit_of_measurement: "%" }, { secondary: true, device_class: "humidity" })], { mac: "A4:C1:38:00:00:01", bindkey: "set", bindkey_source: "cloud" }),
   D("100005", "床头灯", "yeelink.light.bslamp2", "卧室", "wifi", "miio_lan", 23.2, [ent("light", "灯", "off")], { fallbacks: ["cloud_http"], ip: "10.0.0.57", paths: paths(["miio_lan", 23.2], ["cloud_http", 170]) }),
-  D("100006", "卧室插座", "cuco.plug.v3", "卧室", "wifi", "central_mips", 16.4, [ent("switch", "插座", "on"), ent("sensor", "功率", "12.6", { unit_of_measurement: "W" }, { secondary: true })], { pinned: "central_mips", fallbacks: ["miio_lan"], paths: paths(["central_mips", 16.4], ["miio_lan", 22.8]) }),
-  D("100007", "人体传感器", "lumi.motion.agl04", "走廊", "zigbee", "gateway_root:10.0.0.20", 9.8, [ent("binary_sensor", "有人", "off", {}, { device_class: "motion" })]),
-  D("100008", "门窗传感器", "lumi.magnet.agl02", "走廊", "zigbee", "gateway_root:10.0.0.20", 12.1, [ent("binary_sensor", "门", "on", {}, { device_class: "door" })]),
+  D("100006", "卧室双键开关", "lumi.switch.b2laus01", "卧室", "zigbee", "central_mips", 16.4, [ent("switch", "左键", "on"), { ...ent("switch", "右键", "off", {}), primary: false }, ent("sensor", "功率", "12.6", { unit_of_measurement: "W" }, { secondary: true })], { parent_did: "100015", pinned: "central_mips", fallbacks: ["miio_lan"], paths: paths(["central_mips", 16.4], ["miio_lan", 22.8]) }),
+  D("100007", "人体传感器", "lumi.motion.agl04", "走廊", "zigbee", "gateway_root:10.0.0.20", 9.8, [ent("binary_sensor", "有人", "off", {}, { device_class: "motion" })], { parent_did: "100015" }),
+  D("100008", "门窗传感器", "lumi.magnet.agl02", "走廊", "zigbee", "gateway_root:10.0.0.20", 12.1, [ent("binary_sensor", "门", "on", {}, { device_class: "door" })], { parent_did: "100015" }),
   D("100009", "扫地机器人", "roborock.vacuum.a15", "客厅", "wifi", "cloud_mqtt", 92, [ent("vacuum", "扫地机", "docked", { battery_level: 87 })], { why: "miio LAN 最近 3 次超时；云端推送更快", fallbacks: ["miio_lan", "cloud_http"], paths: paths(["cloud_mqtt", 92], ["miio_lan", 31], ["cloud_http", 188]) }),
   D("100010", "智能门锁", "loock.lock.v6", "玄关", "ble", "xiaomihub", 8.4, [ent("lock", "门锁", "locked")], { mac: "E8:00:00:00:00:02", bindkey: "set", bindkey_source: "cloud" }),
   D("100011", "加湿器", "deerma.humidifier.jsq5", "卧室", "wifi", null, null, [ent("humidifier", "加湿器", "unavailable")], { online: false, circuit: "open" }),
@@ -271,9 +271,15 @@ const HANDLERS = {
     : { executed: true, host: m.plan.host, message: "ok", results: m.plan.steps.filter((s) => !s.manual).map((s) => ({ description: s.description, stdout: "(demo) ok\n", stderr: "", exit_code: 0, ok: true })) },
 };
 
+const demoAreas = [{ area_id: "living", name: "客厅" }, { area_id: "bed", name: "卧室" }, { area_id: "study", name: "书房" }, { area_id: "hall", name: "走廊" }];
 const connection = {
   async sendMessagePromise(msg) {
     await new Promise((r) => setTimeout(r, 60));
+    if (msg.type === "config/device_registry/list") return DEVICES.map((d) => ({ id: `dev_${d.did}`, identifiers: [["unihome", d.did]] }));
+    if (msg.type === "config/device_registry/update") return { ok: true };
+    if (msg.type === "config/area_registry/list") return demoAreas;
+    if (msg.type === "config/area_registry/create") { const a = { area_id: `a_${Date.now()}`, name: msg.name }; demoAreas.push(a); return a; }
+    if (msg.type === "config/entity_registry/update") return { ok: true };
     const h = HANDLERS[msg.type];
     if (!h) throw { code: "unknown_command", message: `Unknown command ${msg.type}` };
     return h(msg);

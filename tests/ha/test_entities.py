@@ -142,3 +142,18 @@ async def test_entity_rows_exposes_spec_metadata_for_panel(hass, loaded):
     assert rows["light_2"]["siid"] == 2 and rows["light_2"]["piid"] == 1
     assert rows["light_2"]["entity_id"] == ents["1001_light_2"].entity_id
     assert rows["button_3_1"]["siid"] == 3 and rows["button_3_1"]["aiid"] == 1
+
+
+async def test_device_payload_reflects_ha_user_name_and_area(hass, loaded):
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+
+    entry, ents, t = loaded
+    reg = dr.async_get(hass)
+    ha_dev = reg.async_get_device({(DOMAIN, "1001")})
+    area = ar.async_get(hass).async_get_or_create("MasterBedroom")
+    reg.async_update_device(ha_dev.id, name_by_user="RenamedLamp", area_id=area.id)
+    row = entry.runtime_data.device_payload("1001")
+    assert row["name"] == "RenamedLamp"
+    assert row["room"] == "MasterBedroom"
+    assert ha_dev.id not in str(row)

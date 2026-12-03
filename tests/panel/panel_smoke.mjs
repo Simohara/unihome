@@ -270,6 +270,31 @@ const ctlDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, ico
 assert.match(ctlDlg, /data-mode="light_kt"/);
 assert.match(ctlDlg, /data-mode="light_rgb"/);
 assert.match(ctlDlg, /data-mode="light_fx"/);
+assert.match(ctlDlg, /mi-scene/);
+const sensDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "sensors", draft: {}, busy: new Set() });
+assert.match(sensDlg, /class="ios-group"/);
+// multi-gang switch paddles + gateway sub-device list
+const gwDev = { did: "gw1", name: "Gateway", model: "lumi.gateway.mgl03", room: "R", protocol: "wifi", online: true, path: "miio_lan", kind: "miio_lan", entities: [] };
+const sw2Dev = {
+  did: "sw2", name: "DualSwitch", model: "lumi.switch.b2laus01", parent_did: "gw1", room: "R", protocol: "zigbee", online: true, path: "miio_lan", kind: "miio_lan",
+  entities: [
+    { key: "switch_2", platform: "switch", name: "Left", primary: true, entity_id: "switch.left" },
+    { key: "switch_3", platform: "switch", name: "Right", entity_id: "switch.right" },
+  ],
+};
+hass.states["switch.left"] = { state: "on", attributes: {} };
+hass.states["switch.right"] = { state: "off", attributes: {} };
+el._s.devices.push(gwDev, sw2Dev);
+const swDlg = Dev.renderDeviceDialog({ dev: sw2Dev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.match(swDlg, /mi-paddle/);
+const gwDlg = Dev.renderDeviceDialog({ dev: gwDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.match(gwDlg, /data-fn="open_did" data-did="sw2"/);
+// preview input updates --pct and output
+const fakeOut = { textContent: "" };
+const fakeRange = { min: "0", max: "100", value: "65", dataset: { unit: "%" }, style: { props: {}, setProperty(k, v) { this.props[k] = v; } }, parentElement: { querySelector: () => fakeOut } };
+Dev.onPreviewInput(fakeRange);
+assert.equal(fakeRange.style.props["--pct"], "65.0%");
+assert.equal(fakeOut.textContent, "65%");
 const setDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "settings", draft: {}, busy: new Set() });
 assert.match(setDlg, /switch\.rich_mem/);
 assert.match(setDlg, /data-mode="miot_prop"/);
@@ -278,17 +303,38 @@ assert.match(el._devCard(richDev), /data-a="dev_open"/);
 assert.match(el._devCard(richDev), /data-tab="settings"/);
 const oldCallService = el._hass.callService;
 const oldDispatch = el.dispatchEvent;
+const oldWsConn = el._hass.connection;
+const wsRegCalls = [];
 el._hass.callService = async (d, s, p) => { svcCalls.push([d, s, p]); return { response: { ok: true } }; };
 el.dispatchEvent = (ev) => { moreInfoEvs.push(ev); };
+el._hass.connection = {
+  ...oldWsConn,
+  sendMessagePromise: async (m) => {
+    wsRegCalls.push(m);
+    if (m.type === "config/device_registry/list") return [{ id: "reg_101", identifiers: [["unihome", "101"]] }];
+    if (m.type === "config/area_registry/list") return [{ area_id: "ar_new", name: "StudyNew" }];
+    return { ok: true };
+  },
+};
 await Dev.handleChange({ el: { value: "4500" }, ds: { mode: "light_kt", eid: "light.rich" }, panel: el });
 await Dev.handleChange({ el: { value: "0" }, ds: { mode: "miot_prop", did: "101", siid: "3", piid: "2", vtype: "number" }, panel: el });
+await Dev.handleAction({ fn: "light_scene", ds: { eid: "light.rich", br: "90", k: "4500" }, panel: el });
+await Dev.handleAction({ fn: "light_rgb_preset", ds: { eid: "light.rich", rgb: "255,138,76" }, panel: el });
+await Dev.handleAction({ fn: "enable_ent", ds: { eid: "switch.rich_mem" }, panel: el });
+el._s.lazyDraft = { device: { edit_name: "NewLamp", edit_room: "StudyNew" } };
+await Dev.handleAction({ fn: "save_general", ds: { did: "101" }, panel: el });
 await Dev.handleAction({ fn: "more_info", ds: { eid: "light.rich" }, panel: el });
 assert.deepEqual(svcCalls[0], ["light", "turn_on", { entity_id: "light.rich", color_temp_kelvin: 4500 }]);
 assert.deepEqual(svcCalls[1], ["unihome", "set_property", { did: "101", siid: 3, piid: 2, value: 0 }]);
+assert.deepEqual(svcCalls[2], ["light", "turn_on", { entity_id: "light.rich", brightness_pct: 90, color_temp_kelvin: 4500 }]);
+assert.deepEqual(svcCalls[3], ["light", "turn_on", { entity_id: "light.rich", rgb_color: [255, 138, 76] }]);
+assert.ok(wsRegCalls.some((m) => m.type === "config/entity_registry/update" && m.entity_id === "switch.rich_mem" && m.disabled_by === null));
+assert.ok(wsRegCalls.some((m) => m.type === "config/device_registry/update" && m.device_id === "reg_101" && m.name_by_user === "NewLamp" && m.area_id === "ar_new"));
 assert.equal(moreInfoEvs[0].type, "hass-more-info");
 assert.equal(moreInfoEvs[0].detail.entityId, "light.rich");
 el._hass.callService = oldCallService;
 el.dispatchEvent = oldDispatch;
+el._hass.connection = oldWsConn;
 const Mig = await import(pathToFileURL(`${dir}/migration-view.js`));
 const migHtml = Mig.render({
   data: {
