@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-REGIONS: tuple[str, ...] = ("cn", "de", "sg", "us", "ru", "i2")
+from unihome.core.codes import CLOUD_REGIONS
+
+REGIONS: tuple[str, ...] = CLOUD_REGIONS
 
 ACCOUNT_BASE = "https://account.xiaomi.com"
 

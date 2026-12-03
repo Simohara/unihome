@@ -18,3 +18,6 @@ LOCK_ACTIONS = {
     4: "unlock_inside", 5: "lock_inside", 6: "child_lock_on", 7: "child_lock_off",
     8: "lock_outside", 15: "abnormal",
 }
+
+# Xiaomi cloud regions (the HA integration offers the same list in its login form)
+CLOUD_REGIONS: tuple[str, ...] = ("cn", "de", "sg", "us", "ru", "i2")
