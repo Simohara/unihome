@@ -766,3 +766,40 @@ The factors (3x, p50 5x, memory 1.3x + 8 MB) are unchanged.
   the 5 s calm interval without any device, availability or device-list event is no longer noticed (before: noticed
   if it was down at a 1 s look). A health-change callback on the transport contract (`unihome/transports/base.py`,
   `core/types.py`) would remove both the polling and this gap; that is a contract request, not done here.
+
+## R12 hub2: the central hub path (中枢网关) end to end
+
+The user said the central hub (`central_mips`, 54 devices) feels slow. Every number below comes from
+`tests/hub2/test_measure.py` on a realistic fake hub (`tests/hub2/realhub.py`), run with
+`UNIHOME_HUB2_SCALE=1 UNIHOME_HUB2_TIMINGS=<file> .venv/bin/python -m pytest -q -p no:cacheprovider tests/hub2/test_measure.py`.
+The path is the real one: HA entity -> runtime -> Hub -> router -> `CentralMipsTransport` -> TLS MQTT 5 on loopback
+-> fake hub, and back by the push the hub sends.
+
+Fake hub (seeded, the same every run): 54 devices; 3 sleepy BLE remotes answer after 2.5 s, 19 Mesh/BLE devices
+150-400 ms, 32 Wi-Fi devices 40-150 ms (each call +-15 % jitter); 6 devices have `pushAvailable: false`; the hub
+handles up to 8 requests at once (an assumption, the real hub's limit is unknown); a successful set is echoed as a
+property push 30 ms after the reply. Every device uses the harness light or plug spec (7 props read per refresh).
+
+### Item 1: baseline (main 433146e)
+
+| probe | result |
+|---|---|
+| write -> HA state, Wi-Fi plug (device 116 ms) | median 119 ms (102-128) |
+| write -> HA state, Mesh plug (device 153 ms) | median 160 ms (137-186) |
+| device change on the hub -> HA state (push) | median 0.9 ms |
+| refresh of 1 Wi-Fi device | median 737 ms |
+| refresh of 1 Mesh device | median 935 ms |
+| refresh of all 54 at once | **54 of 54 failed** after 10.0 s (router attempt timeout); hub saw at most **1** request at a time |
+| boot until every device is read | 50.8 s, and only 45 of 54 read |
+| `async_poll_once` | polled 0 devices; the 6 without push are never polled |
+
+What this shows:
+* Push is already fast (under 1 ms from the hub's push to the HA state). The feel of "slow" comes from writes
+  (the switch waits a full round trip before it moves), reads, and the 54-device refresh.
+* Reads are serialised across devices: `get_props` takes the global read slot (`_read_inflight`, 3) **before** the
+  per-device lock, so the 2nd and 3rd slots are held by keys of the same device that only wait for that lock. The hub
+  sees one request at a time; a full refresh of 54 devices (378 reads, about 75 s of device time in a row) runs past
+  the router's 10 s attempt cap and every device fails.
+* `async_poll_once` skips every device that has any push-capable transport. `central_mips` reports
+  `supports_push` for the whole hub, so the devices the hub cannot push for (`pushAvailable: false`) are never polled
+  and stay stale until a restart.
