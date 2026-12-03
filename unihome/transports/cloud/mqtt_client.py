@@ -28,26 +28,18 @@ from unihome.net.mqtt import (  # noqa: F401  (re-exported)
     CONNACK_REASONS, ConnectRefused, Credentials, MqttError, mqtt_string as _str, topic_matches,
 )
 
-_LOG = logging.getLogger(__name__)
+# packet types as the type nibble (the fake broker in tests speaks this form), re-exported;
+# MAX_PACKET is the 1 MiB cap on one broker packet (cloud pushes are small)
+from unihome.net.mqtt_nibble import (  # noqa: F401
+    CONNACK, CONNECT, DISCONNECT, MAX_PACKET, PINGREQ, PINGRESP, PUBACK, PUBCOMP, PUBLISH, PUBREC,
+    PUBREL, SUBACK, SUBSCRIBE, UNSUBACK, UNSUBSCRIBE, packet, read_packet,
+)
 
-# packet types as the type nibble (the fake broker in tests speaks this form)
-CONNECT, CONNACK, PUBLISH, PUBACK, PUBREC, PUBREL, PUBCOMP = 1, 2, 3, 4, 5, 6, 7
-SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK, PINGREQ, PINGRESP, DISCONNECT = 8, 9, 10, 11, 12, 13, 14
+_LOG = logging.getLogger(__name__)
 
 MessageHandler = Callable[[str, bytes, int, bool], Any]
 
-MAX_PACKET = 1 << 20  # 1 MiB cap on one broker packet (cloud pushes are small)
-
 _varint = _n.encode_remaining_length
-
-
-def packet(ptype: int, flags: int, body: bytes) -> bytes:
-    return _n.packet((ptype << 4) | flags, body)
-
-
-async def read_packet(reader: asyncio.StreamReader) -> tuple[int, int, bytes]:
-    hdr, body = await _n.read_packet(reader, MAX_PACKET)
-    return hdr >> 4, hdr & 0x0F, body
 
 
 def encode_connect(client_id: str, username: str | None, password: str | None,
