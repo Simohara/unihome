@@ -110,6 +110,36 @@ def _config_disabler_user() -> Any:
         return "user"
 
 
+def _coerce_enum(module: str, cls_name: str, val: Any) -> Any:
+    """Turn a snapshot string (``"user"``) back into HA's enum; HA rejects plain strings.
+
+    Unknown values fall back to the enum's ``USER`` member so a restore never fails half way."""
+    if val is None:
+        return None
+    try:
+        cls = getattr(__import__(module, fromlist=[cls_name]), cls_name)
+    except (ImportError, AttributeError):
+        return str(val)
+    if isinstance(val, cls):
+        return val
+    try:
+        return cls(str(getattr(val, "value", val)))
+    except ValueError:
+        return cls.USER
+
+
+def _entity_disabler(val: Any) -> Any:
+    return _coerce_enum("homeassistant.helpers.entity_registry", "RegistryEntryDisabler", val)
+
+
+def _entity_hider(val: Any) -> Any:
+    return _coerce_enum("homeassistant.helpers.entity_registry", "RegistryEntryHider", val)
+
+
+def _entry_disabler(val: Any) -> Any:
+    return _coerce_enum("homeassistant.config_entries", "ConfigEntryDisabler", val)
+
+
 def _optional_registry_map(hass: Any, module_name: str, attr_plural: str, id_attr: str) -> dict[str, str]:
     """Read optional HA registry (label/floor) without failing when unavailable."""
     try:
@@ -695,8 +725,8 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
             "area_id": s.get("area_id"),
             "labels": set(s.get("labels") or ()),
             "aliases": set(s.get("aliases") or ()),
-            "disabled_by": s.get("disabled_by"),
-            "hidden_by": s.get("hidden_by"),
+            "disabled_by": _entity_disabler(s.get("disabled_by")),
+            "hidden_by": _entity_hider(s.get("hidden_by")),
         }
         if cur_eid != orig_eid:
             occupant = ent_reg.entities.get(orig_eid)
@@ -739,7 +769,7 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
     for cs in cfg_snaps:
         cid = str(cs.get("entry_id") or "")
         if cid:
-            await _set_config_entry_disabled_by(hass, cid, cs.get("disabled_by"))
+            await _set_config_entry_disabled_by(hass, cid, _entry_disabler(cs.get("disabled_by")))
             restored_entries.append(cid)
 
     return {
