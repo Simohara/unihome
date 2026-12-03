@@ -700,7 +700,7 @@ class MiioLanTransport(Transport):
         if ok:
             dev.fails = 0
             dev.dead_until = 0.0
-            self.health.last_ok = time.time()
+            self.health.last_ok = time.monotonic()   # same clock as every other path (R11 events1)
             if dev.rpc_ok > 0:
                 self.health.last_error = ""
             if dev.online is not True:
