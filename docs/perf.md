@@ -811,7 +811,7 @@ it still builds and parses everything once.
   focus gets focus again (same position in the new card). The joined markup is built only for a full repaint. Anything
   that does not line up (a room appears or goes, the banner or chips come and go, language, theme, toast, a card list
   that is not what the DOM holds) falls back to the old full repaint of `main`. `_p_devices()` still returns the same
-  markup (checked against main's output for six states in two languages, whitespace between tags aside).
+  markup (compared once with main's output for six page states in three languages, whitespace between tags aside; the browser probe compares the patched page with a full repaint on every run).
 * `tests/panel/test_browser_probe.py` (skipped without Chrome): scroll position, a typed search text with its caret, a
   focused card button (the same element), the open device dialog with typed text and focus: all survive 100 pushes
   (online, state, path, no-op in rotation, real animation frames), at most one card replaced per push, and the patched
