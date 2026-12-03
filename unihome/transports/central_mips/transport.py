@@ -225,6 +225,7 @@ class CentralMipsTransport(Transport):
         self._bg_tasks.clear()
         await cancel_tasks((self._supervisor, self._refresh_task, self._drop_task, *bg), exclude_current=False)
         self._supervisor = self._refresh_task = self._drop_task = None
+        self._changed.clear()           # drop pending devlist re-reads so stop leaves no residue
         await self._drop("stopped", publish=True)
 
     async def _supervise(self) -> None:

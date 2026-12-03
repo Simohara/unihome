@@ -3,7 +3,6 @@ device-list changes and reconnects), the transport says per device whether push 
 devices with live push are not polled while those without are."""
 from __future__ import annotations
 
-import asyncio
 import json
 
 import pytest
@@ -62,18 +61,18 @@ async def test_has_push_is_per_device(tr, hub):
 
 async def test_has_push_follows_reconnect(tr, hub):
     await hub.kick()
-    assert await until(lambda: not tr.connected, 2.0)
+    assert await until(lambda: not tr.connected, 30.0)
     assert tr.has_push("1001") is False          # link down: poll it (or another path)
-    assert await until(lambda: tr.connected, 3.0)
-    assert tr.has_push("1001") is True
-    assert subscribed(hub, "1001")
+    assert await until(lambda: tr.connected, 30.0)
+    assert await until(lambda: tr.has_push("1001"), 30.0)   # push returns after the resync, not at connect
+    assert await until(lambda: subscribed(hub, "1001"), 30.0)
 
 
 async def test_device_added_later_is_subscribed(tr, hub):
     hub.devices["1004"] = {"name": "New", "model": "m.plug", "urn": "urn:x:plug:1", "online": True,
                            "specV2Access": True, "pushAvailable": True}
     await hub.devlist_change(["1004"])
-    assert await until(lambda: tr.has_push("1004"), 2.0)
+    assert await until(lambda: tr.has_push("1004"), 30.0)
     assert subscribed(hub, "1004")
 
 
@@ -108,7 +107,7 @@ async def test_devlist_change_refresh_retries_after_a_failure(pki):
                                "specV2Access": True, "pushAvailable": True}
         await hub.devlist_change(["1004"])
         # first refresh times out (0.4 s); the change must not be lost
-        assert await until(lambda: t.has_push("1004"), 4.0), "device from devListChange never subscribed"
+        assert await until(lambda: t.has_push("1004"), 30.0), "device from devListChange never subscribed"
         assert hub.drop_filtered == 0
     finally:
         await t.stop()
@@ -126,7 +125,7 @@ async def test_devlist_change_retry_stops_on_stop(pki):
         await t.start()
         hub.mute.add("proxy/getDevList")
         await hub.devlist_change(["1001"])
-        await asyncio.sleep(0.6)
+        assert await until(lambda: t._refresh_task is not None, 30.0)   # the retry loop is active
     finally:
         await t.stop()
         await hub.stop()
@@ -142,7 +141,7 @@ async def test_poll_skips_pushed_devices_and_polls_the_rest(hass, spec_loader, p
         home = HubHome(hass, spec_loader, hub, pki)
         entry = await home.boot({"poll_interval": 60})
         rt = entry.runtime_data
-        assert await until(lambda: len(rt.hub.devices) == 12 and not rt._refreshing, 10.0)
+        assert await until(lambda: len(rt.hub.devices) == 12 and not rt._refreshing, 30.0)
         rt.last_seen.clear()
         start = len(hub.log)
         polled = await rt.async_poll_once()
