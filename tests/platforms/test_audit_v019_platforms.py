@@ -37,11 +37,14 @@ async def test_esphome_updater_run_exec_kills_proc_on_cancel() -> None:
     killed = False
     waited = False
 
+    started = asyncio.Event()
+
     class _SlowProc:
         returncode = None
 
         async def communicate(self):
-            await asyncio.sleep(10)
+            started.set()
+            await asyncio.Event().wait()      # parked until the task is cancelled
             return b"", b""
 
         def kill(self) -> None:
@@ -58,7 +61,7 @@ async def test_esphome_updater_run_exec_kills_proc_on_cancel() -> None:
 
     with patch("unihome.platforms.esphome.updater.asyncio.create_subprocess_exec", side_effect=fake_exec):
         task = asyncio.create_task(_run_exec(["esphome", "version"], timeout_s=30.0))
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(started.wait(), 10)    # the process is running and being awaited
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
