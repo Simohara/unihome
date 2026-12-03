@@ -65,6 +65,7 @@ AI_RULE_DELETE: "unihome/ai_rule_delete",
 AI_VOICE_GET: "unihome/ai_voice_get",
 AI_VOICE_SET: "unihome/ai_voice_set",
 AI_VOICE_TEST: "unihome/ai_voice_test",
+AI_PIPELINE_CREATE: "unihome/ai_pipeline_create",
 };
 const FILTER_CATS = ["rooms", "connection", "models", "devices"];
 export const TYPE_ICONS = {

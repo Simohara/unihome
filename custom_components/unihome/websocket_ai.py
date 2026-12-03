@@ -16,6 +16,7 @@ the API key, a prompt or a model reply beyond the validated plan's short ``reply
   ``unihome/ai_rule_disable``, ``unihome/ai_rule_delete``.
 * ``unihome/ai_voice_get`` / ``unihome/ai_voice_set`` / ``unihome/ai_voice_test``: spoken answers
   and steward alerts on chosen speakers, with a test button.
+* ``unihome/ai_pipeline_create``: one click "UniHome AI voice pipeline" in HA's Assist.
 """
 from __future__ import annotations
 
@@ -424,9 +425,29 @@ async def ws_ai_voice_test(hass: HomeAssistant, connection: Any, msg: dict) -> N
     connection.send_result(msg["id"], res)
 
 
+@websocket_api.websocket_command({vol.Required("type"): "unihome/ai_pipeline_create"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ai_pipeline_create(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    from .ai_pipeline import PipelineError
+
+    ai = _ai(hass, connection, msg)
+    if ai is None:
+        return
+    try:
+        res = await ai.pipeline.create()
+    except PipelineError as e:
+        connection.send_error(msg["id"], e.code, str(e)[:200])
+        return
+    except Exception as e:
+        _fail(connection, msg, e)
+        return
+    connection.send_result(msg["id"], res)
+
+
 AI_COMMANDS = (
     ws_ai_status, ws_ai_settings_get, ws_ai_settings_set, ws_ai_detect, ws_ai_models,
     ws_ai_allow, ws_ai_plan, ws_ai_run, ws_ai_discard, ws_ai_audit, ws_ai_undo, ws_ai_stop,
     ws_ai_rules, ws_ai_rule_compile, ws_ai_rule_approve, ws_ai_rule_disable, ws_ai_rule_delete,
-    ws_ai_voice_get, ws_ai_voice_set, ws_ai_voice_test,
+    ws_ai_voice_get, ws_ai_voice_set, ws_ai_voice_test, ws_ai_pipeline_create,
 )

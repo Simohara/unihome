@@ -208,7 +208,7 @@ class AiVoice:
 
     def payload(self) -> dict[str, Any]:
         return {"voice": self.cfg.to_dict(), "candidates": self.candidates(),
-                "last": self.speaker.last}
+                "last": self.speaker.last, "pipeline": self.mgr.pipeline.status()}
 
 
 __all__ = ["AiVoice", "SPEAK_SOURCES"]

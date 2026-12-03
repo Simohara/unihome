@@ -71,13 +71,16 @@ const VOICE = {
     media_players: [{ id: "media_player.ke_ting", name: `Pod ${EVIL}`, via: "apple_tv", state: "idle" }, { id: "media_player.nest_hub", name: "Nest Hub", via: "cast", state: "idle" }],
     xiaoai: [{ did: "sp1", name: `Mi ${EVIL}` }], tts: ["tts.edge_tts", `tts.x${EVIL}`] },
   last: null,
+  pipeline: { agent: "conversation.unihome_ai", available: true, exists: false, id: null, prefer_local_intents: false, name: "" },
 };
+const PIPE = { action: "create", id: "p1", name: `UniHome AI${EVIL}`, warnings: ["stt_language_not_zh"], source: "OPENAI", status: {} };
 const VOICE_TEST = { ok: false, skipped: "", attempts: [{ kind: "media_player", id: "media_player.ke_ting", ok: false, method: "", error: `tts_failed${EVIL}` }] };
 const reply = (m) => {
   switch (m.type) {
     case P.WS.AI_VOICE_GET: return JSON.parse(JSON.stringify(VOICE));
     case P.WS.AI_VOICE_SET: VOICE.voice = { ...VOICE.voice, ...m.voice }; return JSON.parse(JSON.stringify(VOICE));
     case P.WS.AI_VOICE_TEST: return JSON.parse(JSON.stringify(VOICE_TEST));
+    case P.WS.AI_PIPELINE_CREATE: VOICE.pipeline = { ...VOICE.pipeline, exists: true, id: "p1", prefer_local_intents: true, name: "UniHome AI" }; return JSON.parse(JSON.stringify(PIPE));
     case P.WS.AI_STATUS: return JSON.parse(JSON.stringify(STATUS));
     case P.WS.AI_AUDIT: return { audit: JSON.parse(JSON.stringify(AUDIT)) };
     case P.WS.AI_SETTINGS_GET: case P.WS.AI_SETTINGS_SET: return { options: { ai_enabled: true, ai_steward: false, ai_model: "" }, schema: [], privacy: {} };
@@ -182,6 +185,10 @@ el._s.langPref = "en";
   assert.match(html, /<option value="sp1">Mi &lt;img/);
   assert.ok(html.includes("tts.x&lt;img"));
   assert.doesNotMatch(html, /<img src=x/);
+  // the pipeline card: not created yet, one button
+  assert.ok(html.includes(AI_STR.en.p_title) && html.includes(AI_STR.en.p_missing) && html.includes(AI_STR.en.p_guide));
+  assert.match(html, /data-fn="p_create"/);
+  assert.doesNotMatch(html, /data-fn="p_create" disabled/);
 }
 
 // ---- every action sends the right websocket command
@@ -338,6 +345,22 @@ assert.ok(types(ms).includes(P.WS.AI_VOICE_GET));
 ms = await act("v_test", { id: "" });
 assert.deepEqual(ms[0], { type: P.WS.AI_VOICE_TEST });
 
+// one-click voice pipeline: created, then shown as ready with its warnings (escaped)
+toasts.length = 0;
+ms = await act("p_create");
+assert.deepEqual(ms[0], { type: P.WS.AI_PIPELINE_CREATE });
+assert.ok(types(ms).includes(P.WS.AI_VOICE_GET), "the status is read again");
+assert.ok(toasts.some((t) => t.startsWith(AI_STR.en.p_made + "UniHome AI")));
+{
+  const html = el._p_ai();
+  assert.ok(html.includes(AI_STR.en.p_ready) && html.includes(AI_STR.en.p_local));
+  assert.ok(html.includes("stt_language_not_zh") && html.includes(AI_STR.en.p_warn));
+}
+PIPE.action = "update";
+await act("p_create");
+assert.ok(toasts.some((t) => t.startsWith(AI_STR.en.p_updated)));
+PIPE.action = "create";
+
 // a websocket error becomes the last error and a toast
 const orig = hass.connection.sendMessagePromise;
 hass.connection.sendMessagePromise = async (m) => { sent.push(m); allSent.push(m); throw { code: "ai_disabled", message: "AI control is off" }; };
@@ -359,7 +382,7 @@ assert.ok(el._p_ai().includes("pushed &lt;img"));
 
 // every command the page sends is one of the AI commands in the panel's WS map
 const aiCmds = new Set(Object.entries(P.WS).filter(([k]) => k.startsWith("AI_")).map(([, v]) => v));
-assert.equal(aiCmds.size, 20);
+assert.equal(aiCmds.size, 21);
 const seenAll = new Set();
 for (const m of sent) assert.ok(aiCmds.has(m.type), m.type);
 // over the whole run every AI command was used at least once
@@ -370,7 +393,7 @@ await act("p_reject", { pid: "p1" }); await act("undo");
 el._setLazy("lazy.ai.rule", "x"); await act("compile");
 await act("rule_approve", { rid: "r1" }); await act("rule_disable", { rid: "r1" }); await act("rule_delete", { rid: "r1" });
 await act("stop");
-await act("v_enable", {}, { checked: true }); await act("v_test", { id: "" });
+await act("v_enable", {}, { checked: true }); await act("v_test", { id: "" }); await act("p_create");
 for (const m of sent) seenAll.add(m.type);
 for (const c of aiCmds) assert.ok(seenAll.has(c), `never sent ${c}`);
 el._stop();

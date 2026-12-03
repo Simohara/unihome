@@ -40,6 +40,7 @@ from unihome.core import bus as topics
 from unihome.core.types import PropKey, PropValue
 
 from ._util import update_entry_options
+from .ai_pipeline import AiPipeline
 from .ai_voice import SPEAK_SOURCES, AiVoice
 from .const import DOMAIN, merged_options
 
@@ -90,6 +91,7 @@ class AiManager:
         self.book = RuleBook(self.engine, self.catalog)
         self.steward = Steward(self.service, lang=self._lang())
         self.voice = AiVoice(hass, self)
+        self.pipeline = AiPipeline(hass, self)
         self.executor.listeners.append(self._on_audit)
         self._unsub: Any = None
         self._tick_handle: asyncio.TimerHandle | None = None

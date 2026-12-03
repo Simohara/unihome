@@ -132,6 +132,17 @@ ${ttsSel}
 <label class="field"><span>${esc(s.v_quiet)}</span><span><input type="time" data-ch="lazy" data-mod="ai" data-fn="v_qfrom" value="${esc(q.from || "")}" aria-label="${esc(s.v_quiet)}"> – <input type="time" data-ch="lazy" data-mod="ai" data-fn="v_qto" value="${esc(q.to || "")}" aria-label="${esc(s.v_quiet)}"></span></label></div>`;
 }
 
+function pipelineCard(v, res, on, s, esc, icon, b) {
+  const p = (v && v.pipeline) || {};
+  if (p.available === false) return "";
+  const pill = p.exists ? `<span class="pill ok">${esc(s.p_ready)}</span>` : `<span class="pill warn">${esc(s.p_missing)}</span>`;
+  const warn = res && res.warnings && res.warnings.length ? `<div class="banner warn">${icon("alert-outline", 16)}<div>${esc(s.p_warn)} <code>${esc(res.warnings.join(", "))}</code></div></div>` : "";
+  return `<div class="card"><h2>${icon("robot-outline")}<span>${esc(s.p_title)}</span><span class="sp"></span>${pill}${p.exists && p.prefer_local_intents ? `<span class="pill">${esc(s.p_local)}</span>` : ""}</h2>
+<p class="muted" style="margin-top:0">${esc(s.p_hint)}</p>${warn}
+<div class="acts"><button class="btn pri" data-a="lazy" data-mod="ai" data-fn="p_create" ${!on || b.has("ai:pipe") ? "disabled" : ""}>${b.has("ai:pipe") ? icon("refresh", 16, "spin") : icon("plus", 16)}${esc(s.p_create)}</button></div>
+<p class="muted" style="font-size:12px">${esc(s.p_guide)}</p></div>`;
+}
+
 function undoable(r) {
   return r.ok && r.kind === "set" && !r.undone && r.before != null && r.source !== "undo";
 }
@@ -257,7 +268,7 @@ ${devs.length ? roomNames.map((room) => `<section class="ai-room"><h3>${esc(room
 <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="allow" data-did="${esc(x.did)}" ${x.allowed ? "checked" : ""} ${x.has_spec === false && !x.allowed ? "disabled" : ""} aria-label="${esc(s.allow)}: ${esc(x.name)}"><span>${esc(s.allow)}</span></label></div>`).join("")}</section>`).join("") : `<p class="muted">${esc(s.dev_none)}</p>`}</div>`;
 
   const voice = voiceCard(data.voice, data.voiceRes, s, esc, icon, b, d);
-  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${voice}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
+  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${voice}${pipelineCard(data.voice, data.pipeRes, on, s, esc, icon, b)}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
 }
 
 function errCode(e) {
@@ -348,6 +359,16 @@ async function voiceAction({ fn, el, ds, panel, WS, d }) {
     case "v_remove": return setVoice(panel, WS, { targets: targets.filter((t) => t.id !== ds.id) });
     case "v_up": return setVoice(panel, WS, { targets: moveTarget(targets, ds.id, -1) });
     case "v_down": return setVoice(panel, WS, { targets: moveTarget(targets, ds.id, 1) });
+    case "p_create": {
+      const r = await busyCall(panel, "ai:pipe", () => call(panel, WS.AI_PIPELINE_CREATE));
+      if (r === undefined) return undefined;
+      ai.pipeRes = r;
+      const t = aiStrings(panel._effLang());
+      panel._toast(`${r.action === "update" ? t.p_updated : t.p_made}${r.name || ""}`);
+      const g = await call(panel, WS.AI_VOICE_GET);
+      ai.voice = g || ai.voice;
+      return panel._render();
+    }
     case "v_test": {
       const args = ds.id ? { target: ds.id } : {};
       const r = await busyCall(panel, "ai:vtest", () => call(panel, WS.AI_VOICE_TEST, args));
@@ -367,7 +388,7 @@ export async function handleAction({ fn, el, ds, panel, WS }) {
   const d = ((s.lazyDraft = s.lazyDraft || {}).ai = s.lazyDraft.ai || {});
   const lang = panel._effLang();
   const t = aiStrings(lang);
-  if (fn.startsWith("v_")) return voiceAction({ fn, el, ds, panel, WS, d });
+  if (fn.startsWith("v_") || fn === "p_create") return voiceAction({ fn, el, ds, panel, WS, d });
   switch (fn) {
     case "refresh": ai.lastErr = ""; return refresh(panel, WS);
     case "enable": return setOpt(panel, WS, "ai_enabled", !!el.checked);

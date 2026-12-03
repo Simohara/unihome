@@ -40,7 +40,7 @@ WS_COMMANDS = {
     "unihome/ai_models", "unihome/ai_allow", "unihome/ai_plan", "unihome/ai_run", "unihome/ai_discard",
     "unihome/ai_audit", "unihome/ai_undo", "unihome/ai_stop", "unihome/ai_rules", "unihome/ai_rule_compile",
     "unihome/ai_rule_approve", "unihome/ai_rule_disable", "unihome/ai_rule_delete",
-    "unihome/ai_voice_get", "unihome/ai_voice_set", "unihome/ai_voice_test",     # R12 voice2
+    "unihome/ai_voice_get", "unihome/ai_voice_set", "unihome/ai_voice_test", "unihome/ai_pipeline_create",  # R12 voice2
 }
 
 

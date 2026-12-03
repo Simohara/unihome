@@ -482,3 +482,17 @@ Object.assign(AI_STR.tr, {
  p_create: "UniHome yapay zekâ ses hattını oluştur", p_made: "Oluşturuldu: ", p_updated: "Güncellendi: ", p_ready: "Ses hattı hazır", p_missing: "Henüz oluşturulmadı", p_local: "Önce yerel niyetler",
  p_guide: "Siri, Nest ve XiaoAI adımları: docs/voice.md",
 });
+// R12 voice2: warning line under the pipeline button
+Object.assign(AI_STR.zh, { p_warn: "请在“设置 → 语音助手”里检查语音识别和合成：" });
+Object.assign(AI_STR.en, { p_warn: "Check the speech settings in Settings → Voice assistants:" });
+Object.assign(AI_STR["zh-Hant"], { p_warn: "請在「設定 → 語音助理」檢查語音辨識和合成：" });
+Object.assign(AI_STR.de, { p_warn: "Prüfen Sie die Spracheinstellungen unter Einstellungen → Sprachassistenten:" });
+Object.assign(AI_STR.es, { p_warn: "Revisa los ajustes de voz en Ajustes → Asistentes de voz:" });
+Object.assign(AI_STR.fr, { p_warn: "Vérifiez les réglages vocaux dans Paramètres → Assistants vocaux :" });
+Object.assign(AI_STR.it, { p_warn: "Controlla le impostazioni vocali in Impostazioni → Assistenti vocali:" });
+Object.assign(AI_STR.ja, { p_warn: "「設定 → 音声アシスタント」で音声認識と音声合成を確認してください：" });
+Object.assign(AI_STR.nl, { p_warn: "Controleer de spraakinstellingen onder Instellingen → Spraakassistenten:" });
+Object.assign(AI_STR.pt, { p_warn: "Verifique as definições de voz em Definições → Assistentes de voz:" });
+Object.assign(AI_STR["pt-BR"], { p_warn: "Confira as configurações de voz em Configurações → Assistentes de voz:" });
+Object.assign(AI_STR.ru, { p_warn: "Проверьте настройки речи в «Настройки → Голосовые помощники»:" });
+Object.assign(AI_STR.tr, { p_warn: "Konuşma ayarlarını Ayarlar → Ses asistanları bölümünden kontrol edin:" });
