@@ -376,13 +376,16 @@ def test_hub_virtual_index_o1_cache():
 def test_ssh_argv_includes_dropbear_ssh_rsa_and_password_only_flags():
     from unihome.transports.central_mips.ssh_bridge import _base_ssh_argv
 
-    pw_argv = _base_ssh_argv(CentralSshConfig(enabled=True, host="10.0.0.2", password="secret").validated())
+    # R9 L2: ssh-rsa is only added for the legacy retry (tests/low1/test_low1_ssh_legacy_rsa.py).
+    pw_argv = _base_ssh_argv(CentralSshConfig(enabled=True, host="10.0.0.2", password="secret").validated(), legacy_rsa=True)
     assert "HostKeyAlgorithms=+ssh-rsa" in pw_argv
     assert "PubkeyAcceptedAlgorithms=+ssh-rsa" in pw_argv
     assert "PubkeyAuthentication=no" in pw_argv
     assert "PreferredAuthentications=password,keyboard-interactive" in pw_argv
 
-    key_argv = _base_ssh_argv(CentralSshConfig(enabled=True, host="10.0.0.2", key_path="/tmp/id_rsa").validated())
+    key_argv = _base_ssh_argv(
+        CentralSshConfig(enabled=True, host="10.0.0.2", key_path="/tmp/id_rsa").validated(), legacy_rsa=True
+    )
     assert "HostKeyAlgorithms=+ssh-rsa" in key_argv
     assert "IdentitiesOnly=yes" in key_argv
     assert "PubkeyAuthentication=no" not in key_argv
