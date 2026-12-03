@@ -29,18 +29,24 @@ from unihome.cli.migrate_cmd import (  # noqa: E402
     MigrationStalePlanError,
     _collect_affected_snapshots,
     assemble_migration_plan,
+    assert_plan_entries_current,
+    build_apply_result,
     build_backup_payload,
     build_dry_run_result,
+    build_restore_result,
     build_snapshot_identities,
-    classify_match_action,
+    classify_match_action,  # noqa: F401  (old import path)
+    classify_matches,
     delete_backup_file,
     export_backup_file,
     import_backup_file,
     list_backup_files,
     load_backup_file,
     next_parked_entity_id,
+    occupied_conflict,
+    restore_order,
     save_backup_file,
-    validate_match_record,
+    validate_match_record,  # noqa: F401  (old import path)
     validate_plan_sources,
 )
 
@@ -477,17 +483,14 @@ async def async_apply_migration(
     """Execute migration handover on live HA registries (with backup-first safety)."""
     validate_plan_sources(plan, sources)
 
-    matches = list(plan.get("matches") or [])
-    skipped = list(plan.get("cross_domain") or [])
-
     cfg_entries = getattr(hass, "config_entries", None)
-    if cfg_entries is not None:
-        for ce in list(plan.get("source_entries") or []) + list(plan.get("target_entries") or []):
-            cid = ce.get("entry_id")
-            if cid and hasattr(cfg_entries, "async_get_entry"):
-                live_ce = cfg_entries.async_get_entry(str(cid))
-                if live_ce is None or (ce.get("domain") and getattr(live_ce, "domain", None) != ce.get("domain")):
-                    raise MigrationStalePlanError(f"Config entry {cid} no longer matches plan; please re-scan.")
+    if cfg_entries is not None and hasattr(cfg_entries, "async_get_entry"):
+
+        def _entry(cid: str) -> tuple[bool, Any]:
+            live_ce = cfg_entries.async_get_entry(cid)
+            return live_ce is not None, getattr(live_ce, "domain", None)
+
+        assert_plan_entries_current(plan, _entry)
 
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
@@ -496,12 +499,7 @@ async def async_apply_migration(
     dev_reg = dr.async_get(hass)
     disabler_user = _registry_disabler_user()
 
-    classified: list[tuple[Mapping[str, Any], Any, Any]] = []
-    already_migrated: list[str] = []
-    conflicts: list[dict[str, Any]] = []
-
-    for m in matches:
-        validate_match_record(m, sources)
+    def _locate(m: Mapping[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
         src_entry = _find_live_entity(
             ent_reg,
             m["source_entity_id"],
@@ -532,20 +530,15 @@ async def async_apply_migration(
             if occ_entry is not None
             else None
         )
-        action, conflict = classify_match_action(
-            m,
-            src_found,
-            tgt_found,
-            occ_found,
-            rename_entity_ids=rename_entity_ids,
-            disable_source_entities=disable_source_entities,
-        )
-        if action == "already_migrated":
-            already_migrated.append(str(m["source_entity_id"]))
-        elif action == "conflict" and conflict is not None:
-            conflicts.append(conflict)
-        elif src_entry is not None and tgt_entry is not None:
-            classified.append((m, src_entry, tgt_entry))
+        return src_entry, tgt_entry, src_found, tgt_found, occ_found
+
+    classified, already_migrated, conflicts = classify_matches(
+        plan.get("matches") or [],
+        sources,
+        _locate,
+        rename_entity_ids=rename_entity_ids,
+        disable_source_entities=disable_source_entities,
+    )
 
     if dry_run:
         return build_dry_run_result(
@@ -570,21 +563,7 @@ async def async_apply_migration(
                 entries_to_disable.append(str(cid))
 
     if not classified and not entries_to_disable:
-        return {
-            "applied": False,
-            "dry_run": False,
-            "already_migrated": bool(already_migrated) and not conflicts,
-            "already_migrated_count": len(already_migrated),
-            "already_migrated_entities": already_migrated,
-            "conflicts": conflicts,
-            "backup_id": None,
-            "handed_over": [],
-            "metadata_copied": [],
-            "disabled_entities": [],
-            "disabled_entries": [],
-            "skipped_cross_domain": skipped,
-            "warnings": list(plan.get("warnings") or []),
-        }
+        return build_apply_result(plan, already_migrated=already_migrated, conflicts=conflicts)
 
     backup_id: str | None = None
     config_dir = _config_dir_of(hass)
@@ -666,22 +645,16 @@ async def async_apply_migration(
             await _set_config_entry_disabled_by(hass, cid, cfg_disabler)
             disabled_entries.append(cid)
 
-    did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
-    return {
-        "applied": did_mutate,
-        "dry_run": False,
-        "already_migrated": bool(already_migrated) and not did_mutate and not conflicts,
-        "already_migrated_count": len(already_migrated),
-        "already_migrated_entities": already_migrated,
-        "conflicts": conflicts,
-        "backup_id": backup_id,
-        "handed_over": handed_over,
-        "metadata_copied": metadata_copied,
-        "disabled_entities": disabled_entities,
-        "disabled_entries": disabled_entries,
-        "skipped_cross_domain": skipped,
-        "warnings": list(plan.get("warnings") or []),
-    }
+    return build_apply_result(
+        plan,
+        already_migrated=already_migrated,
+        conflicts=conflicts,
+        backup_id=backup_id,
+        handed_over=handed_over,
+        metadata_copied=metadata_copied,
+        disabled_entities=disabled_entities,
+        disabled_entries=disabled_entries,
+    )
 
 
 async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
@@ -701,13 +674,11 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
     disabler_user = _registry_disabler_user()
     snapshot_identities = build_snapshot_identities(ent_snaps)
 
-    # Restore target (UniHome) entities first to free original source entity_ids
-    target_snaps = [s for s in ent_snaps if s.get("platform") == TARGET_DOMAIN]
-    source_snaps = [s for s in ent_snaps if s.get("platform") != TARGET_DOMAIN]
     restored_entities: list[str] = []
     conflicts: list[dict[str, Any]] = []
 
-    for s in target_snaps + source_snaps:
+    # UniHome entities first, so their restore frees the source entity ids
+    for s in restore_order(ent_snaps):
         orig_eid = str(s["entity_id"])
         entry = _find_live_entity(
             ent_reg,
@@ -733,14 +704,7 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
             if occupant is not None and occupant is not entry:
                 occ_ident = (str(getattr(occupant, "platform", "")), str(getattr(occupant, "unique_id", "")))
                 if occ_ident not in snapshot_identities:
-                    conflicts.append({
-                        "reason": "occupied_by_third_party",
-                        "entity_id": orig_eid,
-                        "expected_platform": s.get("platform"),
-                        "expected_unique_id": s.get("unique_id"),
-                        "occupant_platform": occ_ident[0],
-                        "occupant_unique_id": occ_ident[1],
-                    })
+                    conflicts.append(occupied_conflict(s, orig_eid, occ_ident))
                     continue
                 parked = next_parked_entity_id(orig_eid, ent_reg.entities)
                 occ_upd: dict[str, Any] = {"new_entity_id": parked}
@@ -772,15 +736,13 @@ async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
             await _set_config_entry_disabled_by(hass, cid, _entry_disabler(cs.get("disabled_by")))
             restored_entries.append(cid)
 
-    return {
-        "restored": len(conflicts) == 0,
-        "partial": bool(conflicts and restored_entities),
-        "conflicts": conflicts,
-        "backup_id": payload["backup_id"],
-        "restored_entities": restored_entities,
-        "restored_devices": restored_devices,
-        "restored_config_entries": restored_entries,
-    }
+    return build_restore_result(
+        backup_id=payload["backup_id"],
+        conflicts=conflicts,
+        restored_entities=restored_entities,
+        restored_devices=restored_devices,
+        restored_entries=restored_entries,
+    )
 
 
 def list_backups(hass_or_dir: Any) -> list[dict[str, Any]]:

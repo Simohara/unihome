@@ -13,7 +13,7 @@ import re
 import stat
 import sys
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1817,6 +1817,133 @@ def build_snapshot_identities(ent_snaps: Sequence[Mapping[str, Any]]) -> set[tup
     }
 
 
+def assert_plan_entries_current(
+    plan: Mapping[str, Any], lookup: Callable[[str], tuple[bool, Any]]
+) -> None:
+    """Raise ``MigrationStalePlanError`` when a planned config entry is gone or changed domain.
+
+    ``lookup(entry_id)`` returns ``(exists, domain)`` for the current registry.
+    """
+    for ce in list(plan.get("source_entries") or []) + list(plan.get("target_entries") or []):
+        cid = ce.get("entry_id")
+        if not cid:
+            continue
+        exists, domain = lookup(str(cid))
+        if not exists or (ce.get("domain") and domain != ce.get("domain")):
+            raise MigrationStalePlanError(f"Config entry {cid} no longer matches plan; please re-scan.")
+
+
+def classify_matches(
+    matches: Iterable[Mapping[str, Any]],
+    sources: Sequence[str] | None,
+    locate: Callable[[Mapping[str, Any]], tuple[Any, Any, Any, Any, Any]],
+    *,
+    rename_entity_ids: bool,
+    disable_source_entities: bool,
+) -> tuple[list[tuple[Mapping[str, Any], Any, Any]], list[str], list[dict[str, Any]]]:
+    """Sort plan matches into ``(to_apply, already_migrated_ids, conflicts)``.
+
+    ``locate(match)`` returns ``(src, tgt, src_found, tgt_found, occ_found)``: the
+    registry rows (or ``None``) and the identity tuples ``classify_match_action`` reads.
+    """
+    classified: list[tuple[Mapping[str, Any], Any, Any]] = []
+    already_migrated: list[str] = []
+    conflicts: list[dict[str, Any]] = []
+    for m in matches:
+        validate_match_record(m, sources)
+        src, tgt, src_found, tgt_found, occ_found = locate(m)
+        action, conflict = classify_match_action(
+            m,
+            src_found,
+            tgt_found,
+            occ_found,
+            rename_entity_ids=rename_entity_ids,
+            disable_source_entities=disable_source_entities,
+        )
+        if action == "already_migrated":
+            already_migrated.append(str(m["source_entity_id"]))
+        elif action == "conflict" and conflict is not None:
+            conflicts.append(conflict)
+        elif src is not None and tgt is not None:
+            classified.append((m, src, tgt))
+    return classified, already_migrated, conflicts
+
+
+def build_apply_result(
+    plan: Mapping[str, Any],
+    *,
+    already_migrated: list[str],
+    conflicts: list[dict[str, Any]],
+    backup_id: str | None = None,
+    handed_over: list[dict[str, str]] | None = None,
+    metadata_copied: list[str] | None = None,
+    disabled_entities: list[str] | None = None,
+    disabled_entries: list[str] | None = None,
+) -> dict[str, Any]:
+    """Result dict of a (non dry-run) apply, shared by the live and offline paths."""
+    handed_over = [] if handed_over is None else handed_over
+    metadata_copied = [] if metadata_copied is None else metadata_copied
+    disabled_entities = [] if disabled_entities is None else disabled_entities
+    disabled_entries = [] if disabled_entries is None else disabled_entries
+    did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
+    return {
+        "applied": did_mutate,
+        "dry_run": False,
+        "already_migrated": bool(already_migrated) and not did_mutate and not conflicts,
+        "already_migrated_count": len(already_migrated),
+        "already_migrated_entities": already_migrated,
+        "conflicts": conflicts,
+        "backup_id": backup_id,
+        "handed_over": handed_over,
+        "metadata_copied": metadata_copied,
+        "disabled_entities": disabled_entities,
+        "disabled_entries": disabled_entries,
+        "skipped_cross_domain": list(plan.get("cross_domain") or []),
+        "warnings": list(plan.get("warnings") or []),
+    }
+
+
+def restore_order(ent_snaps: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """UniHome entities first, so their restore frees the source entity ids."""
+    target = [s for s in ent_snaps if s.get("platform") == TARGET_DOMAIN]
+    source = [s for s in ent_snaps if s.get("platform") != TARGET_DOMAIN]
+    return target + source
+
+
+def occupied_conflict(
+    snap: Mapping[str, Any], entity_id: str, occupant: tuple[str, str]
+) -> dict[str, Any]:
+    """Conflict record for a restore blocked by an entity outside the backup."""
+    return {
+        "reason": "occupied_by_third_party",
+        "entity_id": entity_id,
+        "expected_platform": snap.get("platform"),
+        "expected_unique_id": snap.get("unique_id"),
+        "occupant_platform": occupant[0],
+        "occupant_unique_id": occupant[1],
+    }
+
+
+def build_restore_result(
+    *,
+    backup_id: Any,
+    conflicts: list[dict[str, Any]],
+    restored_entities: list[str],
+    restored_devices: list[str],
+    restored_entries: list[str],
+) -> dict[str, Any]:
+    """Result dict of a restore, shared by the live and offline paths."""
+    return {
+        "restored": len(conflicts) == 0,
+        "partial": bool(conflicts and restored_entities),
+        "conflicts": conflicts,
+        "backup_id": backup_id,
+        "restored_entities": restored_entities,
+        "restored_devices": restored_devices,
+        "restored_config_entries": restored_entries,
+    }
+
+
 def offline_apply_migration(
     config_dir: str | Path,
     plan: Mapping[str, Any] | None = None,
@@ -1836,9 +1963,6 @@ def offline_apply_migration(
     else:
         validate_plan_sources(plan, sources)
 
-    matches = list(plan.get("matches") or [])
-    skipped = list(plan.get("cross_domain") or [])
-
     storage_dir = Path(config_dir) / ".storage"
     ent_doc = snap["ent_doc"]
     dev_doc = snap["dev_doc"]
@@ -1848,19 +1972,14 @@ def offline_apply_migration(
     cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
 
     cfg_by_id = {str(c.get("entry_id") or ""): c for c in cfg_rows if isinstance(c, dict) and c.get("entry_id")}
-    for ce in list(plan.get("source_entries") or []) + list(plan.get("target_entries") or []):
-        cid = ce.get("entry_id")
-        if cid:
-            row = cfg_by_id.get(str(cid))
-            if row is None or (ce.get("domain") and row.get("domain") != ce.get("domain")):
-                raise MigrationStalePlanError(f"Config entry {cid} no longer matches plan; please re-scan.")
 
-    classified: list[tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]]] = []
-    already_migrated: list[str] = []
-    conflicts: list[dict[str, Any]] = []
+    def _entry(cid: str) -> tuple[bool, Any]:
+        row = cfg_by_id.get(cid)
+        return row is not None, (row or {}).get("domain")
 
-    for m in matches:
-        validate_match_record(m, sources)
+    assert_plan_entries_current(plan, _entry)
+
+    def _locate(m: Mapping[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
         src_row = _find_offline_entity_row(
             ent_rows,
             m["source_entity_id"],
@@ -1883,20 +2002,15 @@ def offline_apply_migration(
             if occ_row is not None
             else None
         )
-        action, conflict = classify_match_action(
-            m,
-            src_found,
-            tgt_found,
-            occ_found,
-            rename_entity_ids=rename_entity_ids,
-            disable_source_entities=disable_source_entities,
-        )
-        if action == "already_migrated":
-            already_migrated.append(str(m["source_entity_id"]))
-        elif action == "conflict" and conflict is not None:
-            conflicts.append(conflict)
-        elif src_row is not None and tgt_row is not None:
-            classified.append((m, src_row, tgt_row))
+        return src_row, tgt_row, src_found, tgt_found, occ_found
+
+    classified, already_migrated, conflicts = classify_matches(
+        plan.get("matches") or [],
+        sources,
+        _locate,
+        rename_entity_ids=rename_entity_ids,
+        disable_source_entities=disable_source_entities,
+    )
 
     if dry_run:
         return build_dry_run_result(
@@ -1921,21 +2035,7 @@ def offline_apply_migration(
     )
 
     if not classified and not src_entry_ids_to_disable:
-        return {
-            "applied": False,
-            "dry_run": False,
-            "already_migrated": bool(already_migrated) and not conflicts,
-            "already_migrated_count": len(already_migrated),
-            "already_migrated_entities": already_migrated,
-            "conflicts": conflicts,
-            "backup_id": None,
-            "handed_over": [],
-            "metadata_copied": [],
-            "disabled_entities": [],
-            "disabled_entries": [],
-            "skipped_cross_domain": skipped,
-            "warnings": list(plan.get("warnings") or []),
-        }
+        return build_apply_result(plan, already_migrated=already_migrated, conflicts=conflicts)
 
     backup_id: str | None = None
     if backup:
@@ -2008,22 +2108,16 @@ def offline_apply_migration(
 
     _write_offline_registries(storage_dir, ent_doc, dev_doc, cfg_doc)
 
-    did_mutate = bool(handed_over or disabled_entities or metadata_copied or disabled_entries)
-    return {
-        "applied": did_mutate,
-        "dry_run": False,
-        "already_migrated": bool(already_migrated) and not did_mutate and not conflicts,
-        "already_migrated_count": len(already_migrated),
-        "already_migrated_entities": already_migrated,
-        "conflicts": conflicts,
-        "backup_id": backup_id,
-        "handed_over": handed_over,
-        "metadata_copied": metadata_copied,
-        "disabled_entities": disabled_entities,
-        "disabled_entries": disabled_entries,
-        "skipped_cross_domain": skipped,
-        "warnings": list(plan.get("warnings") or []),
-    }
+    return build_apply_result(
+        plan,
+        already_migrated=already_migrated,
+        conflicts=conflicts,
+        backup_id=backup_id,
+        handed_over=handed_over,
+        metadata_copied=metadata_copied,
+        disabled_entities=disabled_entities,
+        disabled_entries=disabled_entries,
+    )
 
 
 def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path) -> dict[str, Any]:
@@ -2054,13 +2148,10 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
         row["hidden_by"] = s.get("hidden_by")
         row["options"] = json.loads(json.dumps(s.get("options") or {}))
 
-    # Restore target (UniHome) entities first so original source entity_ids are freed
-    target_snaps = [s for s in ent_snaps if s.get("platform") == TARGET_DOMAIN]
-    source_snaps = [s for s in ent_snaps if s.get("platform") != TARGET_DOMAIN]
     restored_entities: list[str] = []
     conflicts: list[dict[str, Any]] = []
 
-    for s in target_snaps + source_snaps:
+    for s in restore_order(ent_snaps):
         orig_eid = str(s["entity_id"])
         row = _find_offline_entity_row(
             ent_rows,
@@ -2077,14 +2168,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
             if occupant is not None and occupant is not row:
                 occ_ident = (str(occupant.get("platform") or ""), str(occupant.get("unique_id") or ""))
                 if occ_ident not in snapshot_identities:
-                    conflicts.append({
-                        "reason": "occupied_by_third_party",
-                        "entity_id": orig_eid,
-                        "expected_platform": s.get("platform"),
-                        "expected_unique_id": s.get("unique_id"),
-                        "occupant_platform": occ_ident[0],
-                        "occupant_unique_id": occ_ident[1],
-                    })
+                    conflicts.append(occupied_conflict(s, orig_eid, occ_ident))
                     continue
                 parked = next_parked_entity_id(orig_eid, existing_eids)
                 existing_eids.discard(orig_eid)
@@ -2120,15 +2204,13 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
 
     _write_offline_registries(storage_dir, ent_doc, dev_doc, cfg_doc)
 
-    return {
-        "restored": len(conflicts) == 0,
-        "partial": bool(conflicts and restored_entities),
-        "conflicts": conflicts,
-        "backup_id": payload["backup_id"],
-        "restored_entities": restored_entities,
-        "restored_devices": restored_devices,
-        "restored_config_entries": restored_entries,
-    }
+    return build_restore_result(
+        backup_id=payload["backup_id"],
+        conflicts=conflicts,
+        restored_entities=restored_entities,
+        restored_devices=restored_devices,
+        restored_entries=restored_entries,
+    )
 
 
 # ---------------------------------------------------------------------------
