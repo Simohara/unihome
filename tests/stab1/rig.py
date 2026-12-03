@@ -66,3 +66,30 @@ async def settle(seconds: float = 1.0) -> None:
     for _ in range(5):
         await asyncio.sleep(0)
     await asyncio.sleep(seconds)
+
+
+class Dials:
+    """Records every outgoing TCP / Unix connect as ``(virtual time, target)``."""
+
+    def __init__(self, loop: VirtualLoop, monkeypatch) -> None:
+        self.loop = loop
+        self.log: list[tuple[float, str]] = []
+        real_tcp, real_unix = asyncio.open_connection, asyncio.open_unix_connection
+
+        async def tcp(host=None, port=None, *a, **kw):
+            self.log.append((loop.time(), f"{host}:{port}"))
+            return await real_tcp(host, port, *a, **kw)
+
+        async def unix(path=None, *a, **kw):
+            self.log.append((loop.time(), f"unix:{path}"))
+            return await real_unix(path, *a, **kw)
+
+        monkeypatch.setattr(asyncio, "open_connection", tcp)
+        monkeypatch.setattr(asyncio, "open_unix_connection", unix)
+
+    def times(self, target: str | None = None, since: float = 0.0) -> list[float]:
+        return [t for t, g in self.log if t >= since and (target is None or g == target)]
+
+    @staticmethod
+    def gaps(times: list[float]) -> list[float]:
+        return [b - a for a, b in zip(times, times[1:])]
