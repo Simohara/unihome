@@ -9,3 +9,5 @@ docs/OPT100H.md
 docs/lanes/
 docs/review/AUDIT_*.md
 .coverage
+build/
+*.egg-info/
