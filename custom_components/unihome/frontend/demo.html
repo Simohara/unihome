@@ -161,6 +161,10 @@ const fltChoices = () => { const cnt = (k) => { const m = {}; for (const d of DE
 
 // AI page (fake: no model is ever called; the plan is canned)
 const AI = { enabled: true, actions_enabled: true, steward: false, model: "", allowed: [], rules: [], pending: [], audit: [], batch: 0, plans: {} };
+const AIV = { enabled: false, targets: [], mode: "first", speak_answers: true, speak_alerts: true, tts_entity: "", quiet: { from: "", to: "" } };
+const aiVoice = () => ({ voice: JSON.parse(JSON.stringify(AIV)), last: null, candidates: {
+  media_players: [{ id: "media_player.ke_ting", name: "客厅 HomePod", via: "apple_tv", state: "idle" }, { id: "media_player.nest_hub", name: "Nest Hub", via: "cast", state: "idle" }],
+  xiaoai: [{ did: "sp1", name: "小爱音箱" }], tts: ["tts.edge_tts"] } });
 const aiRisk = (d) => (/lock/.test(d.model) ? "lock" : /heater|kettle|cooker/.test(d.model) ? "heater" : null);
 const aiDevices = () => DEVICES.map((d) => ({ did: d.did, name: d.name, allowed: AI.allowed.includes(d.did), risk: aiRisk(d), has_spec: true }));
 const aiStatus = () => ({ enabled: AI.enabled, actions_enabled: AI.actions_enabled, endpoint: "http://127.0.0.1:8092/v1", model: AI.model || "demo-model", detected: true, key_set: false, allowed: AI.allowed,
@@ -277,6 +281,9 @@ const HANDLERS = {
   "unihome/ai_rule_compile": (m) => { const r = aiRule(m.text); AI.rules.push(r); return { rule: r }; },
   "unihome/ai_rule_approve": (m) => aiRuleCmd(m, (r) => { r.status = "enabled"; }),
   "unihome/ai_rule_disable": (m) => aiRuleCmd(m, (r) => { r.status = "disabled"; }),
+  "unihome/ai_voice_get": () => aiVoice(),
+  "unihome/ai_voice_set": (m) => { Object.assign(AIV, m.voice || {}); return aiVoice(); },
+  "unihome/ai_voice_test": (m) => ({ ok: true, skipped: "", attempts: [{ kind: "media_player", id: m.target || (AIV.targets[0] || {}).id || "", ok: true, method: "tts.speak", error: "" }] }),
   "unihome/ai_rule_delete": (m) => { aiRuleCmd(m, () => {}); AI.rules = AI.rules.filter((x) => x.id !== m.rule_id); return { rule: null, rules: AI.rules }; },
   "unihome/display_set": (m) => ({ did: m.did, key: m.key, display: m.options }),
   "unihome/gateway_control": (m) => ({ plan: { action: m.action, gateway: m.gateway || "10.0.0.20", warning: m.action === "force_pair" ? "Local force pairing without cloud approval." : "", steps: [{ via: "mqtt", target: "zigbee/send", summary: `(demo) ${m.action}` }] }, ran: m.dry_run === false && m.confirm === m.action, dry_run: m.dry_run !== false, results: [] }),

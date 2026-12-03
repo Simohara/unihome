@@ -89,6 +89,49 @@ ${r.skipped ? `<span>${esc(s.skipped)}</span><span>${esc(r.skipped)}</span>` : "
 <div class="acts mt">${acts.join("")}</div></div>`;
 }
 
+function voiceCard(v, res, s, esc, icon, b, d) {
+  if (!v || !v.voice) return "";
+  const c = v.voice, cand = v.candidates || {};
+  const tg = c.targets || [];
+  const known = {};
+  for (const p of cand.media_players || []) known[p.id] = p;
+  for (const x of cand.xiaoai || []) known[x.did] = { name: x.name, via: "XiaoAI" };
+  const taken = new Set(tg.map((t) => t.id));
+  const opt = (id, label) => `<option value="${esc(id)}">${esc(label)}</option>`;
+  const mpOpts = (cand.media_players || []).filter((p) => !taken.has(p.id)).map((p) => opt(p.id, `${p.name}${p.via ? ` (${p.via})` : ""}`)).join("");
+  const xaOpts = (cand.xiaoai || []).filter((x) => !taken.has(x.did)).map((x) => opt(x.did, x.name)).join("");
+  const att = (res && res.attempts) || (v.last && v.last.attempts) || [];
+  const row = (t, i) => {
+    const k = known[t.id] || {};
+    const a = att.find((x) => x.id === t.id);
+    const mark = a ? `<span class="pill ${a.ok ? "ok" : "err"}" title="${esc(a.method || a.error || "")}">${esc(a.ok ? s.ok : s.failed)}${a.error ? `: ${esc(a.error)}` : ""}</span>` : "";
+    return `<div class="row"><span class="muted num">${i + 1}</span><span><b>${esc(t.name || k.name || t.id)}</b> <code>${esc(t.id)}</code>${k.via ? ` <span class="pill">${esc(k.via)}</span>` : ""}</span>${mark}<span class="sp"></span>
+<button class="ib" data-a="lazy" data-mod="ai" data-fn="v_up" data-id="${esc(t.id)}" title="${esc(s.v_up)}" aria-label="${esc(s.v_up)}" ${i === 0 ? "disabled" : ""}>${icon("chevron-up", 18)}</button>
+<button class="ib" data-a="lazy" data-mod="ai" data-fn="v_down" data-id="${esc(t.id)}" title="${esc(s.v_down)}" aria-label="${esc(s.v_down)}" ${i === tg.length - 1 ? "disabled" : ""}>${icon("chevron-down", 18)}</button>
+<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_test" data-id="${esc(t.id)}" ${b.has("ai:vtest") ? "disabled" : ""}>${icon("play", 15)}${esc(s.v_test)}</button>
+<button class="ib" data-a="lazy" data-mod="ai" data-fn="v_remove" data-id="${esc(t.id)}" title="${esc(s.delete)}" aria-label="${esc(s.delete)}">${icon("delete-outline", 18)}</button></div>`;
+  };
+  const tts = cand.tts || [];
+  const ttsSel = `<label class="field"><span>${esc(s.v_tts)}</span><select data-ch="lazy" data-mod="ai" data-fn="v_tts"><option value="" ${!c.tts_entity ? "selected" : ""}>${esc(s.v_tts_auto)}</option>
+${tts.map((t) => `<option value="${esc(t)}" ${c.tts_entity === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+  const q = { from: d.qf ?? (c.quiet || {}).from ?? "", to: d.qt ?? (c.quiet || {}).to ?? "" };
+  const pick = (key, opts, kind, ph) => (opts ? `<div class="acts"><select data-bind="lazy.ai.${key}" aria-label="${esc(ph)}"><option value="">${esc(ph)}</option>${opts}</select>
+<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_add" data-kind="${kind}">${icon("plus", 15)}${esc(s.v_add)}</button></div>` : "");
+  const failed = res && !res.ok;
+  const note = res ? `<p class="${failed ? "err" : "muted"}">${esc(failed ? (res.skipped ? `${s.failed}: ${res.skipped}` : s.v_failed) : s.v_spoken)}</p>` : "";
+  return `<div class="card"><h2>${icon("speaker")}<span>${esc(s.v_title)}</span><span class="sp"></span>
+<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_test" data-id="" ${b.has("ai:vtest") || !tg.length ? "disabled" : ""}>${icon("play", 15)}${esc(s.v_test_all)}</button></h2>
+<p class="muted" style="margin-top:0">${esc(s.v_hint)}</p>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="v_enable" ${c.enabled ? "checked" : ""}><span>${esc(s.v_enable)}</span></label>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="v_answers" ${c.speak_answers ? "checked" : ""}><span>${esc(s.v_answers)}</span></label>
+<label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="v_alerts" ${c.speak_alerts ? "checked" : ""}><span>${esc(s.v_alerts)}</span></label>
+<h3>${esc(s.v_targets)}</h3>${tg.length ? tg.map(row).join("") : `<p class="muted">${esc(s.v_none)}</p>`}
+${pick("v_mp", mpOpts, "media_player", s.v_add_mp)}${pick("v_xa", xaOpts, "xiaoai", s.v_add_xa)}${note}
+<label class="field"><span>${esc(s.v_mode)}</span><select data-ch="lazy" data-mod="ai" data-fn="v_mode"><option value="first" ${c.mode !== "all" ? "selected" : ""}>${esc(s.v_mode_first)}</option><option value="all" ${c.mode === "all" ? "selected" : ""}>${esc(s.v_mode_all)}</option></select></label>
+${ttsSel}
+<label class="field"><span>${esc(s.v_quiet)}</span><span><input type="time" data-ch="lazy" data-mod="ai" data-fn="v_qfrom" value="${esc(q.from || "")}" aria-label="${esc(s.v_quiet)}"> – <input type="time" data-ch="lazy" data-mod="ai" data-fn="v_qto" value="${esc(q.to || "")}" aria-label="${esc(s.v_quiet)}"></span></label></div>`;
+}
+
 function undoable(r) {
   return r.ok && r.kind === "set" && !r.undone && r.before != null && r.source !== "undo";
 }
@@ -213,7 +256,8 @@ ${devs.length ? roomNames.map((room) => `<section class="ai-room"><h3>${esc(room
 <span><b>${esc(x.name)}</b></span>${riskPill(x.risk, s, esc)}${x.has_spec === false ? `<span class="pill">${esc(s.no_spec)}</span>` : ""}<span class="sp"></span>
 <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="allow" data-did="${esc(x.did)}" ${x.allowed ? "checked" : ""} ${x.has_spec === false && !x.allowed ? "disabled" : ""} aria-label="${esc(s.allow)}: ${esc(x.name)}"><span>${esc(s.allow)}</span></label></div>`).join("")}</section>`).join("") : `<p class="muted">${esc(s.dev_none)}</p>`}</div>`;
 
-  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
+  const voice = voiceCard(data.voice, data.voiceRes, s, esc, icon, b, d);
+  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${voice}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
 }
 
 function errCode(e) {
@@ -233,9 +277,11 @@ async function call(panel, type, args) {
 export async function load(panel, WS) {
   const s = panel._s;
   const ai = (s.ai = s.ai || {});
-  const [st, audit, set] = await Promise.all([
+  const [st, audit, set, voice] = await Promise.all([
     call(panel, WS.AI_STATUS), call(panel, WS.AI_AUDIT, { limit: 50 }), call(panel, WS.AI_SETTINGS_GET),
+    call(panel, WS.AI_VOICE_GET),
   ]);
+  ai.voice = voice || null;
   ai.st = st || {};
   ai.audit = (audit && audit.audit) || [];
   ai.settings = (set && set.options) || {};
@@ -257,12 +303,71 @@ async function setOpt(panel, WS, key, value) {
   return refresh(panel, WS);
 }
 
+async function setVoice(panel, WS, patch) {
+  const ai = panel._s.ai;
+  const cur = (ai.voice && ai.voice.voice) || {};
+  ai.voice = await call(panel, WS.AI_VOICE_SET, { voice: { ...cur, ...patch } });
+  return panel._render();
+}
+
+function moveTarget(list, id, by) {
+  const i = list.findIndex((t) => t.id === id), j = i + by;
+  if (i < 0 || j < 0 || j >= list.length) return list;
+  const out = list.slice();
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+async function voiceAction({ fn, el, ds, panel, WS, d }) {
+  const ai = panel._s.ai;
+  const cur = (ai.voice && ai.voice.voice) || {};
+  const targets = cur.targets || [];
+  switch (fn) {
+    case "v_enable": return setVoice(panel, WS, { enabled: !!el.checked });
+    case "v_answers": return setVoice(panel, WS, { speak_answers: !!el.checked });
+    case "v_alerts": return setVoice(panel, WS, { speak_alerts: !!el.checked });
+    case "v_mode": return setVoice(panel, WS, { mode: el.value === "all" ? "all" : "first" });
+    case "v_tts": return setVoice(panel, WS, { tts_entity: String(el.value || "") });
+    case "v_qfrom": case "v_qto": {
+      // keep a half-filled pair in the draft; save once both ends are set (or both cleared)
+      d[fn === "v_qfrom" ? "qf" : "qt"] = String(el.value || "");
+      const q = { from: d.qf ?? (cur.quiet || {}).from ?? "", to: d.qt ?? (cur.quiet || {}).to ?? "" };
+      if (!q.from !== !q.to) return panel._render();
+      delete d.qf; delete d.qt;
+      return setVoice(panel, WS, { quiet: q });
+    }
+    case "v_add": {
+      const kind = ds.kind === "xiaoai" ? "xiaoai" : "media_player";
+      const id = String(kind === "xiaoai" ? d.v_xa || "" : d.v_mp || "");
+      if (!id || targets.some((t) => t.id === id)) return undefined;
+      const cand = (ai.voice && ai.voice.candidates) || {};
+      const hit = kind === "xiaoai" ? (cand.xiaoai || []).find((x) => x.did === id) : (cand.media_players || []).find((x) => x.id === id);
+      d[kind === "xiaoai" ? "v_xa" : "v_mp"] = "";
+      return setVoice(panel, WS, { targets: [...targets, { kind, id, name: (hit && hit.name) || "" }] });
+    }
+    case "v_remove": return setVoice(panel, WS, { targets: targets.filter((t) => t.id !== ds.id) });
+    case "v_up": return setVoice(panel, WS, { targets: moveTarget(targets, ds.id, -1) });
+    case "v_down": return setVoice(panel, WS, { targets: moveTarget(targets, ds.id, 1) });
+    case "v_test": {
+      const args = ds.id ? { target: ds.id } : {};
+      const r = await busyCall(panel, "ai:vtest", () => call(panel, WS.AI_VOICE_TEST, args));
+      if (r === undefined) return undefined;
+      ai.voiceRes = r;
+      const g = await call(panel, WS.AI_VOICE_GET);
+      ai.voice = g || ai.voice;
+      return panel._render();
+    }
+  }
+  return undefined;
+}
+
 export async function handleAction({ fn, el, ds, panel, WS }) {
   const s = panel._s;
   const ai = (s.ai = s.ai || {});
   const d = ((s.lazyDraft = s.lazyDraft || {}).ai = s.lazyDraft.ai || {});
   const lang = panel._effLang();
   const t = aiStrings(lang);
+  if (fn.startsWith("v_")) return voiceAction({ fn, el, ds, panel, WS, d });
   switch (fn) {
     case "refresh": ai.lastErr = ""; return refresh(panel, WS);
     case "enable": return setOpt(panel, WS, "ai_enabled", !!el.checked);

@@ -14,6 +14,8 @@ the API key, a prompt or a model reply beyond the validated plan's short ``reply
 * ``unihome/ai_discard``, ``unihome/ai_audit``, ``unihome/ai_undo``, ``unihome/ai_stop``.
 * ``unihome/ai_rules``, ``unihome/ai_rule_compile``, ``unihome/ai_rule_approve``,
   ``unihome/ai_rule_disable``, ``unihome/ai_rule_delete``.
+* ``unihome/ai_voice_get`` / ``unihome/ai_voice_set`` / ``unihome/ai_voice_test``: spoken answers
+  and steward alerts on chosen speakers, with a test button.
 """
 from __future__ import annotations
 
@@ -368,8 +370,63 @@ ws_ai_rule_approve = _rule_cmd("ai_rule_approve", "approve_rule")
 ws_ai_rule_disable = _rule_cmd("ai_rule_disable", "disable_rule")
 ws_ai_rule_delete = _rule_cmd("ai_rule_delete", "delete_rule")
 
+@websocket_api.websocket_command({vol.Required("type"): "unihome/ai_voice_get"})
+@websocket_api.require_admin
+@callback
+def ws_ai_voice_get(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    ai = _ai(hass, connection, msg)
+    if ai is not None:
+        connection.send_result(msg["id"], ai.voice.payload())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "unihome/ai_voice_set",
+    vol.Required("voice"): dict,
+})
+@websocket_api.require_admin
+@callback
+def ws_ai_voice_set(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    from unihome.ai.voice import VoiceError
+
+    ai = _ai(hass, connection, msg)
+    if ai is None:
+        return
+    try:
+        ai.voice.set(msg.get("voice"))
+    except VoiceError as e:
+        connection.send_error(msg["id"], "invalid_voice", str(e)[:200])
+        return
+    connection.send_result(msg["id"], ai.voice.payload())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "unihome/ai_voice_test",
+    vol.Optional("target"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ai_voice_test(hass: HomeAssistant, connection: Any, msg: dict) -> None:
+    ai = _ai(hass, connection, msg)
+    if ai is None:
+        return
+    target = msg.get("target")
+    if target is not None and (not isinstance(target, str) or not 0 < len(target) <= MAX_ID):
+        connection.send_error(msg["id"], "invalid_format", "target must be a saved target id")
+        return
+    try:
+        res = await ai.voice.test(target)
+    except KeyError:
+        connection.send_error(msg["id"], "not_found", "unknown target; save the targets first")
+        return
+    except Exception as e:
+        _fail(connection, msg, e)
+        return
+    connection.send_result(msg["id"], res)
+
+
 AI_COMMANDS = (
     ws_ai_status, ws_ai_settings_get, ws_ai_settings_set, ws_ai_detect, ws_ai_models,
     ws_ai_allow, ws_ai_plan, ws_ai_run, ws_ai_discard, ws_ai_audit, ws_ai_undo, ws_ai_stop,
     ws_ai_rules, ws_ai_rule_compile, ws_ai_rule_approve, ws_ai_rule_disable, ws_ai_rule_delete,
+    ws_ai_voice_get, ws_ai_voice_set, ws_ai_voice_test,
 )

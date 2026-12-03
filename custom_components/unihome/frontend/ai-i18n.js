@@ -351,3 +351,134 @@ AI_STR.tr = {
  risk: "Risk", risk_hint: "Bu cihazdaki adımlar onayınızı gerektirir", risk_lock: "kilit", risk_opener: "kapı/pencere/garaj açıcı", risk_valve: "gaz/su vanası",
  risk_heater: "ısıtıcı", risk_cooking: "mutfak cihazı", risk_alarm: "alarm paneli", risk_camera: "kamera gizliliği",
 };
+// R12 voice2: spoken answers and the voice pipeline (own translations)
+Object.assign(AI_STR.zh, {
+ v_title: "语音播报", v_hint: "输入指令得到的 AI 回答和 AI 管家提醒，可以在下面的音箱上说出来。默认关闭。语音助手（Assist）的回答由语音流程自己播报。",
+ v_enable: "播报 AI 回答和提醒", v_answers: "输入指令的回答", v_alerts: "AI 管家提醒", v_targets: "音箱（按备用顺序）", v_none: "还没有选择音箱。",
+ v_add_mp: "媒体播放器（HomePod、Nest、cast…）", v_add_xa: "小爱音箱", v_add: "添加", v_up: "上移", v_down: "下移", v_test: "测试", v_test_all: "测试语音",
+ v_tts: "语音合成（TTS）", v_tts_auto: "第一个可用的", v_mode: "某个音箱失败时", v_mode_first: "试下一个，第一个成功就停", v_mode_all: "每个音箱都播报",
+ v_quiet: "提醒静音时段（从 – 到）", v_spoken: "已播报。", v_failed: "没有音箱能播报。",
+ p_title: "Siri 和语音助手流程", p_hint: "创建一个 Assist 语音流程：使用 UniHome AI，优先用 Home Assistant 本地意图（简单命令保持很快），语音识别和合成沿用现在的设置。不会改动你的默认流程。",
+ p_create: "创建 UniHome AI 语音流程", p_made: "已创建：", p_updated: "已更新：", p_ready: "语音流程已就绪", p_missing: "还没有创建", p_local: "优先本地意图",
+ p_guide: "Siri、Nest、小爱的操作步骤见 docs/voice.md",
+});
+Object.assign(AI_STR.en, {
+ v_title: "Spoken answers", v_hint: "AI answers to typed commands and steward alerts can be spoken on these speakers. Off by default. Spoken Assist answers are read out by the voice pipeline itself.",
+ v_enable: "Speak AI answers and alerts", v_answers: "Answers to typed commands", v_alerts: "Steward alerts", v_targets: "Speakers, in fallback order", v_none: "No speaker chosen yet.",
+ v_add_mp: "Media player (HomePod, Nest, cast…)", v_add_xa: "XiaoAI speaker", v_add: "Add", v_up: "Move up", v_down: "Move down", v_test: "Test", v_test_all: "Test voice",
+ v_tts: "TTS engine", v_tts_auto: "First available", v_mode: "When a speaker fails", v_mode_first: "Try the next one, stop at the first that works", v_mode_all: "Speak on every speaker",
+ v_quiet: "Quiet hours for alerts (from – to)", v_spoken: "Spoken.", v_failed: "No speaker could speak.",
+ p_title: "Voice pipeline for Siri and Assist", p_hint: "Creates an Assist pipeline that uses UniHome AI, prefers Home Assistant's local intents (simple commands stay fast) and keeps your current speech-to-text and text-to-speech. Your default pipeline is not changed.",
+ p_create: "Create UniHome AI voice pipeline", p_made: "Created: ", p_updated: "Updated: ", p_ready: "Voice pipeline is ready", p_missing: "Not created yet", p_local: "Local intents first",
+ p_guide: "Steps for Siri, Nest and XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR["zh-Hant"], {
+ v_title: "語音播報", v_hint: "輸入指令得到的 AI 回答和 AI 管家提醒，可以在下方的音箱上說出來。預設關閉。語音助理（Assist）的回答由語音流程自己播報。",
+ v_enable: "播報 AI 回答和提醒", v_answers: "輸入指令的回答", v_alerts: "AI 管家提醒", v_targets: "音箱（依備用順序）", v_none: "還沒有選擇音箱。",
+ v_add_mp: "媒體播放器（HomePod、Nest、cast…）", v_add_xa: "小愛音箱", v_add: "新增", v_up: "上移", v_down: "下移", v_test: "測試", v_test_all: "測試語音",
+ v_tts: "語音合成（TTS）", v_tts_auto: "第一個可用的", v_mode: "某個音箱失敗時", v_mode_first: "試下一個，第一個成功就停", v_mode_all: "每個音箱都播報",
+ v_quiet: "提醒靜音時段（從 – 到）", v_spoken: "已播報。", v_failed: "沒有音箱能播報。",
+ p_title: "Siri 和語音助理流程", p_hint: "建立一個 Assist 語音流程：使用 UniHome AI，優先用 Home Assistant 本機意圖（簡單指令保持很快），語音辨識和合成沿用目前的設定。不會更動你的預設流程。",
+ p_create: "建立 UniHome AI 語音流程", p_made: "已建立：", p_updated: "已更新：", p_ready: "語音流程已就緒", p_missing: "尚未建立", p_local: "優先本機意圖",
+ p_guide: "Siri、Nest、小愛的操作步驟見 docs/voice.md",
+});
+Object.assign(AI_STR.de, {
+ v_title: "Sprachausgabe", v_hint: "KI-Antworten auf getippte Befehle und Meldungen des KI-Verwalters können auf diesen Lautsprechern gesprochen werden. Standardmäßig aus. Antworten von Assist liest die Sprach-Pipeline selbst vor.",
+ v_enable: "KI-Antworten und Meldungen sprechen", v_answers: "Antworten auf getippte Befehle", v_alerts: "Meldungen des KI-Verwalters", v_targets: "Lautsprecher in Ausweichreihenfolge", v_none: "Noch kein Lautsprecher gewählt.",
+ v_add_mp: "Mediaplayer (HomePod, Nest, Cast …)", v_add_xa: "XiaoAI-Lautsprecher", v_add: "Hinzufügen", v_up: "Nach oben", v_down: "Nach unten", v_test: "Testen", v_test_all: "Sprache testen",
+ v_tts: "TTS-Engine", v_tts_auto: "Erste verfügbare", v_mode: "Wenn ein Lautsprecher ausfällt", v_mode_first: "Nächsten versuchen, beim ersten Erfolg aufhören", v_mode_all: "Auf jedem Lautsprecher sprechen",
+ v_quiet: "Ruhezeit für Meldungen (von – bis)", v_spoken: "Gesprochen.", v_failed: "Kein Lautsprecher konnte sprechen.",
+ p_title: "Sprach-Pipeline für Siri und Assist", p_hint: "Legt eine Assist-Pipeline an, die UniHome KI nutzt, lokale Intents von Home Assistant bevorzugt (einfache Befehle bleiben schnell) und Ihre aktuelle Spracherkennung und Sprachausgabe beibehält. Ihre Standard-Pipeline bleibt unverändert.",
+ p_create: "UniHome-KI-Sprach-Pipeline anlegen", p_made: "Angelegt: ", p_updated: "Aktualisiert: ", p_ready: "Sprach-Pipeline ist bereit", p_missing: "Noch nicht angelegt", p_local: "Lokale Intents zuerst",
+ p_guide: "Schritte für Siri, Nest und XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.es, {
+ v_title: "Respuestas habladas", v_hint: "Las respuestas de la IA a comandos escritos y los avisos del administrador IA pueden decirse en estos altavoces. Desactivado por defecto. Las respuestas de Assist las lee el propio flujo de voz.",
+ v_enable: "Decir respuestas y avisos de la IA", v_answers: "Respuestas a comandos escritos", v_alerts: "Avisos del administrador IA", v_targets: "Altavoces, en orden de reserva", v_none: "Aún no hay altavoz elegido.",
+ v_add_mp: "Reproductor multimedia (HomePod, Nest, cast…)", v_add_xa: "Altavoz XiaoAI", v_add: "Añadir", v_up: "Subir", v_down: "Bajar", v_test: "Probar", v_test_all: "Probar voz",
+ v_tts: "Motor TTS", v_tts_auto: "El primero disponible", v_mode: "Si un altavoz falla", v_mode_first: "Probar el siguiente y parar en el primero que funcione", v_mode_all: "Hablar en todos los altavoces",
+ v_quiet: "Horas de silencio para avisos (de – a)", v_spoken: "Dicho.", v_failed: "Ningún altavoz pudo hablar.",
+ p_title: "Flujo de voz para Siri y Assist", p_hint: "Crea un flujo de Assist que usa UniHome IA, prefiere las intenciones locales de Home Assistant (los comandos simples siguen siendo rápidos) y mantiene tu reconocimiento y síntesis de voz actuales. Tu flujo predeterminado no cambia.",
+ p_create: "Crear flujo de voz de UniHome IA", p_made: "Creado: ", p_updated: "Actualizado: ", p_ready: "El flujo de voz está listo", p_missing: "Aún no creado", p_local: "Intenciones locales primero",
+ p_guide: "Pasos para Siri, Nest y XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.fr, {
+ v_title: "Réponses vocales", v_hint: "Les réponses de l'IA aux commandes saisies et les alertes de l'intendant IA peuvent être dites sur ces enceintes. Désactivé par défaut. Les réponses d'Assist sont lues par le pipeline vocal lui-même.",
+ v_enable: "Dire les réponses et alertes de l'IA", v_answers: "Réponses aux commandes saisies", v_alerts: "Alertes de l'intendant IA", v_targets: "Enceintes, par ordre de repli", v_none: "Aucune enceinte choisie.",
+ v_add_mp: "Lecteur multimédia (HomePod, Nest, cast…)", v_add_xa: "Enceinte XiaoAI", v_add: "Ajouter", v_up: "Monter", v_down: "Descendre", v_test: "Tester", v_test_all: "Tester la voix",
+ v_tts: "Moteur TTS", v_tts_auto: "Premier disponible", v_mode: "Si une enceinte échoue", v_mode_first: "Essayer la suivante, s'arrêter à la première qui marche", v_mode_all: "Parler sur toutes les enceintes",
+ v_quiet: "Heures calmes pour les alertes (de – à)", v_spoken: "Dit.", v_failed: "Aucune enceinte n'a pu parler.",
+ p_title: "Pipeline vocal pour Siri et Assist", p_hint: "Crée un pipeline Assist qui utilise UniHome IA, privilégie les intentions locales de Home Assistant (les commandes simples restent rapides) et garde votre reconnaissance et synthèse vocales actuelles. Votre pipeline par défaut ne change pas.",
+ p_create: "Créer le pipeline vocal UniHome IA", p_made: "Créé : ", p_updated: "Mis à jour : ", p_ready: "Le pipeline vocal est prêt", p_missing: "Pas encore créé", p_local: "Intentions locales d'abord",
+ p_guide: "Étapes pour Siri, Nest et XiaoAI : docs/voice.md",
+});
+Object.assign(AI_STR.it, {
+ v_title: "Risposte vocali", v_hint: "Le risposte dell'IA ai comandi scritti e gli avvisi dell'amministratore IA possono essere pronunciati su questi altoparlanti. Disattivato di default. Le risposte di Assist le legge la pipeline vocale stessa.",
+ v_enable: "Pronuncia risposte e avvisi dell'IA", v_answers: "Risposte ai comandi scritti", v_alerts: "Avvisi dell'amministratore IA", v_targets: "Altoparlanti, in ordine di riserva", v_none: "Nessun altoparlante scelto.",
+ v_add_mp: "Lettore multimediale (HomePod, Nest, cast…)", v_add_xa: "Altoparlante XiaoAI", v_add: "Aggiungi", v_up: "Sposta su", v_down: "Sposta giù", v_test: "Prova", v_test_all: "Prova la voce",
+ v_tts: "Motore TTS", v_tts_auto: "Il primo disponibile", v_mode: "Se un altoparlante fallisce", v_mode_first: "Prova il successivo, fermati al primo che funziona", v_mode_all: "Parla su tutti gli altoparlanti",
+ v_quiet: "Ore di silenzio per gli avvisi (dalle – alle)", v_spoken: "Pronunciato.", v_failed: "Nessun altoparlante ha potuto parlare.",
+ p_title: "Pipeline vocale per Siri e Assist", p_hint: "Crea una pipeline Assist che usa UniHome IA, preferisce gli intenti locali di Home Assistant (i comandi semplici restano veloci) e mantiene il riconoscimento e la sintesi vocale attuali. La tua pipeline predefinita non cambia.",
+ p_create: "Crea la pipeline vocale UniHome IA", p_made: "Creata: ", p_updated: "Aggiornata: ", p_ready: "La pipeline vocale è pronta", p_missing: "Non ancora creata", p_local: "Prima gli intenti locali",
+ p_guide: "Passaggi per Siri, Nest e XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.ja, {
+ v_title: "音声での応答", v_hint: "入力したコマンドへの AI の応答と、AI 執事の通知を、ここで選んだスピーカーで読み上げられます。初期設定ではオフです。Assist の音声応答は音声パイプライン自身が読み上げます。",
+ v_enable: "AI の応答と通知を読み上げる", v_answers: "入力コマンドへの応答", v_alerts: "AI 執事の通知", v_targets: "スピーカー（代替の順）", v_none: "スピーカーがまだ選ばれていません。",
+ v_add_mp: "メディアプレーヤー（HomePod、Nest、cast など）", v_add_xa: "小愛スピーカー", v_add: "追加", v_up: "上へ", v_down: "下へ", v_test: "テスト", v_test_all: "音声をテスト",
+ v_tts: "TTS エンジン", v_tts_auto: "最初に使えるもの", v_mode: "スピーカーが失敗したとき", v_mode_first: "次を試し、最初に成功したところで止める", v_mode_all: "すべてのスピーカーで話す",
+ v_quiet: "通知の静音時間（開始 – 終了）", v_spoken: "読み上げました。", v_failed: "読み上げられるスピーカーがありません。",
+ p_title: "Siri と Assist 用の音声パイプライン", p_hint: "UniHome AI を使い、Home Assistant のローカルインテントを優先（簡単な操作は速いまま）し、現在の音声認識と音声合成をそのまま使う Assist パイプラインを作成します。既定のパイプラインは変更されません。",
+ p_create: "UniHome AI 音声パイプラインを作成", p_made: "作成しました：", p_updated: "更新しました：", p_ready: "音声パイプラインは準備できています", p_missing: "まだ作成されていません", p_local: "ローカルインテント優先",
+ p_guide: "Siri・Nest・小愛の手順は docs/voice.md を参照",
+});
+Object.assign(AI_STR.nl, {
+ v_title: "Gesproken antwoorden", v_hint: "AI-antwoorden op getypte opdrachten en meldingen van de AI-beheerder kunnen op deze luidsprekers worden uitgesproken. Standaard uit. Antwoorden van Assist leest de spraakpijplijn zelf voor.",
+ v_enable: "AI-antwoorden en meldingen uitspreken", v_answers: "Antwoorden op getypte opdrachten", v_alerts: "Meldingen van de AI-beheerder", v_targets: "Luidsprekers, in volgorde van terugval", v_none: "Nog geen luidspreker gekozen.",
+ v_add_mp: "Mediaspeler (HomePod, Nest, cast…)", v_add_xa: "XiaoAI-luidspreker", v_add: "Toevoegen", v_up: "Omhoog", v_down: "Omlaag", v_test: "Testen", v_test_all: "Spraak testen",
+ v_tts: "TTS-engine", v_tts_auto: "Eerste beschikbare", v_mode: "Als een luidspreker faalt", v_mode_first: "Probeer de volgende, stop bij de eerste die werkt", v_mode_all: "Op elke luidspreker spreken",
+ v_quiet: "Stille uren voor meldingen (van – tot)", v_spoken: "Uitgesproken.", v_failed: "Geen enkele luidspreker kon spreken.",
+ p_title: "Spraakpijplijn voor Siri en Assist", p_hint: "Maakt een Assist-pijplijn die UniHome AI gebruikt, de lokale intenties van Home Assistant voorrang geeft (simpele opdrachten blijven snel) en je huidige spraakherkenning en spraaksynthese behoudt. Je standaardpijplijn verandert niet.",
+ p_create: "UniHome AI-spraakpijplijn maken", p_made: "Gemaakt: ", p_updated: "Bijgewerkt: ", p_ready: "Spraakpijplijn is klaar", p_missing: "Nog niet gemaakt", p_local: "Eerst lokale intenties",
+ p_guide: "Stappen voor Siri, Nest en XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.pt, {
+ v_title: "Respostas faladas", v_hint: "As respostas da IA a comandos escritos e os avisos do administrador IA podem ser falados nestas colunas. Desativado por predefinição. As respostas do Assist são lidas pelo próprio fluxo de voz.",
+ v_enable: "Falar respostas e avisos da IA", v_answers: "Respostas a comandos escritos", v_alerts: "Avisos do administrador IA", v_targets: "Colunas, por ordem de recurso", v_none: "Ainda não há coluna escolhida.",
+ v_add_mp: "Leitor multimédia (HomePod, Nest, cast…)", v_add_xa: "Coluna XiaoAI", v_add: "Adicionar", v_up: "Subir", v_down: "Descer", v_test: "Testar", v_test_all: "Testar voz",
+ v_tts: "Motor TTS", v_tts_auto: "O primeiro disponível", v_mode: "Quando uma coluna falha", v_mode_first: "Tentar a seguinte e parar na primeira que funcionar", v_mode_all: "Falar em todas as colunas",
+ v_quiet: "Horas de silêncio para avisos (das – às)", v_spoken: "Falado.", v_failed: "Nenhuma coluna conseguiu falar.",
+ p_title: "Fluxo de voz para Siri e Assist", p_hint: "Cria um fluxo do Assist que usa a UniHome IA, dá preferência às intenções locais do Home Assistant (os comandos simples continuam rápidos) e mantém o seu reconhecimento e síntese de voz atuais. O seu fluxo predefinido não muda.",
+ p_create: "Criar fluxo de voz da UniHome IA", p_made: "Criado: ", p_updated: "Atualizado: ", p_ready: "O fluxo de voz está pronto", p_missing: "Ainda não criado", p_local: "Intenções locais primeiro",
+ p_guide: "Passos para Siri, Nest e XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR["pt-BR"], {
+ v_title: "Respostas faladas", v_hint: "As respostas da IA a comandos digitados e os avisos do administrador IA podem ser falados nestes alto-falantes. Desativado por padrão. As respostas do Assist são lidas pelo próprio fluxo de voz.",
+ v_enable: "Falar respostas e avisos da IA", v_answers: "Respostas a comandos digitados", v_alerts: "Avisos do administrador IA", v_targets: "Alto-falantes, em ordem de reserva", v_none: "Nenhum alto-falante escolhido ainda.",
+ v_add_mp: "Player de mídia (HomePod, Nest, cast…)", v_add_xa: "Alto-falante XiaoAI", v_add: "Adicionar", v_up: "Subir", v_down: "Descer", v_test: "Testar", v_test_all: "Testar voz",
+ v_tts: "Mecanismo TTS", v_tts_auto: "O primeiro disponível", v_mode: "Quando um alto-falante falha", v_mode_first: "Tentar o próximo e parar no primeiro que funcionar", v_mode_all: "Falar em todos os alto-falantes",
+ v_quiet: "Horário silencioso para avisos (das – às)", v_spoken: "Falado.", v_failed: "Nenhum alto-falante conseguiu falar.",
+ p_title: "Fluxo de voz para Siri e Assist", p_hint: "Cria um fluxo do Assist que usa a UniHome IA, prioriza as intenções locais do Home Assistant (comandos simples continuam rápidos) e mantém seu reconhecimento e síntese de voz atuais. Seu fluxo padrão não muda.",
+ p_create: "Criar fluxo de voz da UniHome IA", p_made: "Criado: ", p_updated: "Atualizado: ", p_ready: "O fluxo de voz está pronto", p_missing: "Ainda não criado", p_local: "Intenções locais primeiro",
+ p_guide: "Passos para Siri, Nest e XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.ru, {
+ v_title: "Голосовые ответы", v_hint: "Ответы ИИ на введённые команды и оповещения ИИ-управляющего можно озвучивать на этих колонках. По умолчанию выключено. Ответы Assist озвучивает сам голосовой конвейер.",
+ v_enable: "Озвучивать ответы и оповещения ИИ", v_answers: "Ответы на введённые команды", v_alerts: "Оповещения ИИ-управляющего", v_targets: "Колонки в порядке резерва", v_none: "Колонка ещё не выбрана.",
+ v_add_mp: "Медиаплеер (HomePod, Nest, cast…)", v_add_xa: "Колонка XiaoAI", v_add: "Добавить", v_up: "Вверх", v_down: "Вниз", v_test: "Проверить", v_test_all: "Проверить голос",
+ v_tts: "Движок TTS", v_tts_auto: "Первый доступный", v_mode: "Если колонка не сработала", v_mode_first: "Пробовать следующую, остановиться на первой удачной", v_mode_all: "Говорить на всех колонках",
+ v_quiet: "Тихие часы для оповещений (с – до)", v_spoken: "Озвучено.", v_failed: "Ни одна колонка не смогла заговорить.",
+ p_title: "Голосовой конвейер для Siri и Assist", p_hint: "Создаёт конвейер Assist, который использует UniHome ИИ, отдаёт приоритет локальным намерениям Home Assistant (простые команды остаются быстрыми) и сохраняет ваши текущие распознавание и синтез речи. Конвейер по умолчанию не меняется.",
+ p_create: "Создать голосовой конвейер UniHome ИИ", p_made: "Создано: ", p_updated: "Обновлено: ", p_ready: "Голосовой конвейер готов", p_missing: "Ещё не создан", p_local: "Сначала локальные намерения",
+ p_guide: "Шаги для Siri, Nest и XiaoAI: docs/voice.md",
+});
+Object.assign(AI_STR.tr, {
+ v_title: "Sesli yanıtlar", v_hint: "Yazılan komutlara verilen yapay zekâ yanıtları ve yapay zekâ kâhyasının uyarıları bu hoparlörlerde sesli okunabilir. Varsayılan olarak kapalı. Assist yanıtlarını ses hattının kendisi okur.",
+ v_enable: "Yapay zekâ yanıtlarını ve uyarılarını sesli oku", v_answers: "Yazılan komutlara yanıtlar", v_alerts: "Yapay zekâ kâhyası uyarıları", v_targets: "Hoparlörler, yedek sırasıyla", v_none: "Henüz hoparlör seçilmedi.",
+ v_add_mp: "Medya oynatıcı (HomePod, Nest, cast…)", v_add_xa: "XiaoAI hoparlörü", v_add: "Ekle", v_up: "Yukarı taşı", v_down: "Aşağı taşı", v_test: "Dene", v_test_all: "Sesi dene",
+ v_tts: "TTS motoru", v_tts_auto: "Kullanılabilen ilk", v_mode: "Bir hoparlör başarısız olursa", v_mode_first: "Sonrakini dene, ilk çalışanda dur", v_mode_all: "Her hoparlörde konuş",
+ v_quiet: "Uyarılar için sessiz saatler (başlangıç – bitiş)", v_spoken: "Sesli okundu.", v_failed: "Hiçbir hoparlör konuşamadı.",
+ p_title: "Siri ve Assist için ses hattı", p_hint: "UniHome yapay zekâsını kullanan, Home Assistant'ın yerel niyetlerini öne alan (basit komutlar hızlı kalır) ve mevcut konuşma tanıma ile konuşma sentezinizi koruyan bir Assist hattı oluşturur. Varsayılan hattınız değişmez.",
+ p_create: "UniHome yapay zekâ ses hattını oluştur", p_made: "Oluşturuldu: ", p_updated: "Güncellendi: ", p_ready: "Ses hattı hazır", p_missing: "Henüz oluşturulmadı", p_local: "Önce yerel niyetler",
+ p_guide: "Siri, Nest ve XiaoAI adımları: docs/voice.md",
+});
