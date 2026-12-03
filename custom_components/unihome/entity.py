@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import callback
@@ -38,6 +40,12 @@ def role_ref(desc: Any, role: str) -> tuple[int, int] | None:
     if r is None:
         return None
     return int(r.siid), int(r.piid)
+
+
+@lru_cache(maxsize=1024)
+def _shared_refs(refs: tuple[tuple[int, int], ...]) -> tuple[frozenset[tuple[int, int]], tuple[tuple[int, int], ...]]:
+    """One ``(frozenset, tuple)`` per distinct sorted ref tuple: devices of one model share them."""
+    return frozenset(refs), refs
 
 
 def coerce_device_class(enum_cls: Any, raw: Any) -> Any:
@@ -78,7 +86,8 @@ class UniHomeEntity(Entity):
         self.desc = desc
         self._attr_unique_id = f"{info.did}_{desc.key}"
         self._attr_name = None if use_device_name else desc.name
-        self._attr_device_info = rt.device_info(info)
+        shared = getattr(getattr(rt, "manager", None), "device_info_for", None)
+        self._attr_device_info = shared(info) if callable(shared) else rt.device_info(info)
         self._attr_entity_registry_enabled_default = not getattr(desc, "disabled", False)
         cat = (getattr(desc, "options", None) or {}).get("entity_category")
         if cat == "config" and kind_str(getattr(desc, "platform", "")) in ("sensor", "binary_sensor", "event"):
@@ -90,9 +99,9 @@ class UniHomeEntity(Entity):
                 self._attr_entity_category = EntityCategory(cat)
             except Exception:
                 pass
-        self._refs = {role_ref(desc, r) for r in (desc.props or {})}
-        self._refs.discard(None)
-        self._sorted_refs = tuple(sorted(self._refs))
+        refs = {role_ref(desc, r) for r in (desc.props or {})}
+        refs.discard(None)
+        self._refs, self._sorted_refs = _shared_refs(tuple(sorted(refs)))
         self._last_snap: tuple[bool, tuple[tuple[type, Any], ...]] | None = None
 
     def _state_snapshot(self) -> tuple[bool, tuple[tuple[type, Any], ...]]:
@@ -276,6 +285,28 @@ class EntityManager:
         self.by_device: dict[str, int] = {}
         self.descs: dict[str, list[Any]] = {}        # did -> descriptions with an entity
         self.objects: dict[str, Entity] = {}         # unique id -> entity object
+        self._dinfo: dict[str, Any] | None = None    # device info shared while one device's entities are made
+
+    @contextmanager
+    def _one_device(self) -> Iterator[None]:
+        """Entities made inside share one DeviceInfo per device (same content, one object)."""
+        outer = self._dinfo
+        if outer is None:
+            self._dinfo = {}
+        try:
+            yield
+        finally:
+            if outer is None:
+                self._dinfo = None
+
+    def device_info_for(self, info: Any) -> Any:
+        cache = self._dinfo
+        if cache is None:
+            return self.rt.device_info(info)
+        got = cache.get(info.did)
+        if got is None:
+            got = cache[info.did] = self.rt.device_info(info)
+        return got
 
     def forget(self, did: str) -> list[Entity]:
         """Drop everything known about ``did``; returns its live entity objects."""
@@ -460,7 +491,8 @@ class EntityManager:
         self._adders[platform] = (add, factory)
         pend = self._pending.pop(platform, None)
         if pend:
-            ents = [e for e in (self._make(factory, *p) for p in pend) if e is not None]
+            with self._one_device():
+                ents = [e for e in (self._make(factory, *p) for p in pend) if e is not None]
             for e in ents:
                 self.objects[e.unique_id] = e
             if ents:
@@ -491,28 +523,29 @@ class EntityManager:
         by_platform: dict[str, list[Entity]] = {}
         primary_done = False
         added = 0
-        for desc in descs:
-            platform = kind_str(desc.platform)
-            if desc.options.get("binary_text") and platform == "binary_sensor":
-                platform = "sensor"
-            if platform not in PLATFORMS:
-                continue  # a platform this HA build has no module for
-            uid = f"{did}_{desc.key}"
-            if uid in self.known:
-                continue
-            is_aux = (getattr(desc, "options", None) or {}).get("entity_category") in ("config", "diagnostic")
-            use_dev = bool(getattr(desc, "primary", False)) and not is_aux and not primary_done
-            primary_done = primary_done or use_dev
-            self.known.add(uid)
-            self.descs.setdefault(did, []).append(desc)
-            added += 1
-            if platform in self._adders:
-                ent = self._make(self._adders[platform][1], (self.rt, info), desc, use_dev)
-                if ent is not None:
-                    self.objects[uid] = ent
-                    by_platform.setdefault(platform, []).append(ent)
-            else:
-                self._pending.setdefault(platform, []).append(((self.rt, info), desc, use_dev))
+        with self._one_device():
+            for desc in descs:
+                platform = kind_str(desc.platform)
+                if desc.options.get("binary_text") and platform == "binary_sensor":
+                    platform = "sensor"
+                if platform not in PLATFORMS:
+                    continue  # a platform this HA build has no module for
+                uid = f"{did}_{desc.key}"
+                if uid in self.known:
+                    continue
+                is_aux = (getattr(desc, "options", None) or {}).get("entity_category") in ("config", "diagnostic")
+                use_dev = bool(getattr(desc, "primary", False)) and not is_aux and not primary_done
+                primary_done = primary_done or use_dev
+                self.known.add(uid)
+                self.descs.setdefault(did, []).append(desc)
+                added += 1
+                if platform in self._adders:
+                    ent = self._make(self._adders[platform][1], (self.rt, info), desc, use_dev)
+                    if ent is not None:
+                        self.objects[uid] = ent
+                        by_platform.setdefault(platform, []).append(ent)
+                else:
+                    self._pending.setdefault(platform, []).append(((self.rt, info), desc, use_dev))
         for platform, ents in by_platform.items():
             self._adders[platform][0](ents)
         self.by_device[did] = self.by_device.get(did, 0) + added

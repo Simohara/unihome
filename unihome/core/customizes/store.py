@@ -15,6 +15,7 @@ from unihome.core.customizes.names import has_glob, pattern_specificity
 
 DATA_FILE = Path(__file__).with_name("data") / "miot_customizes.json"
 _SHIPPED_LOCK = threading.RLock()
+_PLAN_CACHE_MAX = 256       # distinct (model, spec shape) plans kept per Customizes object
 
 # keys whose list values are replaced, not unioned, when several patterns match
 _REPLACE_LISTS = frozenset({"chunk_coordinators", "open_texts", "close_texts"})
@@ -64,6 +65,8 @@ class Customizes:
         default_factory=dict, init=False, repr=False, compare=False)
     _hits: dict[tuple[int, str], list[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
+    # per (model, spec shape) plans built by customizes.apply; bounded, dropped with this object
+    _plans: dict[Any, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     # -- lookup
 
@@ -108,6 +111,16 @@ class Customizes:
             for prop, opts in table.items():
                 _merge_opts(out.setdefault(prop, {}), opts)
         return out
+
+    def cached_plan(self, key: Any) -> Any | None:
+        with self._lock:
+            return self._plans.get(key)
+
+    def store_plan(self, key: Any, value: Any) -> None:
+        with self._lock:
+            if len(self._plans) >= _PLAN_CACHE_MAX:
+                self._plans.clear()
+            self._plans[key] = value
 
     def has_model(self, model: str) -> bool:
         return bool(self._ordered(model, self.models) or self._ordered(model, self.entities))
@@ -166,11 +179,15 @@ def parse(doc: Mapping[str, Any]) -> Customizes:
 
 
 _USER_OVERRIDES: dict[str, dict[str, Any]] = {}
+_USER_GEN = 0                       # bumped by set_user_customizes
+_LAYERED: tuple[Customizes, int, Customizes] | None = None   # (base, generation, base + user)
 
 
 def set_user_customizes(user: Mapping[str, Mapping[str, Any]] | None) -> dict[str, dict[str, Any]]:
     """Store user model/entity customization overrides in process memory."""
+    global _USER_GEN
     _USER_OVERRIDES.clear()
+    _USER_GEN += 1
     if isinstance(user, Mapping):
         for k, v in user.items():
             if isinstance(v, Mapping):
@@ -211,9 +228,20 @@ _shipped.cache_clear = _shipped_cached.cache_clear  # type: ignore[attr-defined]
 
 def load_customizes(user: Mapping[str, Mapping[str, Any]] | None = None) -> Customizes:
     """The shipped data, optionally with user overrides layered on top."""
+    global _LAYERED
     base = _shipped()
-    effective = user if user is not None else _USER_OVERRIDES
-    return base.with_user(effective) if effective else base
+    if user is not None:
+        return base.with_user(user) if user else base
+    if not _USER_OVERRIDES:
+        return base
+    # the stored user data only changes through set_user_customizes, so one layered object is
+    # shared until then (its lookup and plan caches live on it)
+    got = _LAYERED
+    if got is not None and got[0] is base and got[1] == _USER_GEN:
+        return got[2]
+    layered = base.with_user(_USER_OVERRIDES)
+    _LAYERED = (base, _USER_GEN, layered)
+    return layered
 
 
 def clear_shipped_cache() -> None:

@@ -85,7 +85,8 @@ def test_panel_i18n_13_languages_keys_placeholders_and_fallback():
     script = r"""
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-const { STR, LANGS, strings, pickLang } = await import(pathToFileURL(process.argv[1]));
+const { STR, LANGS, strings, pickLang, loadAllLangs } = await import(pathToFileURL(process.argv[1]));
+await loadAllLangs();   // zh and en ship in i18n.js, the other eleven are one file each (perf4)
 const expected = ["de","en","es","fr","it","ja","nl","pt","pt-BR","ru","tr","zh","zh-Hant"];
 assert.deepEqual(Object.keys(STR).sort(), expected);
 assert.deepEqual(LANGS.map((x) => x[0]).sort(), expected);
