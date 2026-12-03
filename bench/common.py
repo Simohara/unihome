@@ -130,6 +130,20 @@ async def until(pred: Callable[[], bool], timeout: float = 5.0, step: float = 0.
 
 
 # --------------------------------------------------------------------- memory
+def count_loop_ticks(loop: asyncio.AbstractEventLoop) -> list[int]:
+    """Count the loop's iterations from now on: returns ``[n]``, bumped by every ``_run_once``
+    (CPython's event-loop step; a wake-up counter for the idle benches)."""
+    ticks = [0]
+    real = loop._run_once                                  # type: ignore[attr-defined]
+
+    def counted() -> None:
+        ticks[0] += 1
+        real()
+
+    loop._run_once = counted                               # type: ignore[attr-defined]
+    return ticks
+
+
 def rss_mb(pid: int | None = None) -> float:
     """Current resident set size of a process in MiB (stdlib only, no ``ps``).
 

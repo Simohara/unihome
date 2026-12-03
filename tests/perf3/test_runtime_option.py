@@ -71,19 +71,11 @@ def test_merged_options_is_not_called_again_while_nothing_changes(monkeypatch):
 
 
 async def _entities(tmp_path, tag, opts):
-    from homeassistant.core import HomeAssistant
-
-    from tests.ha.conftest import FakeConfigEntries, FakeHttp, Harness, light_info, load_doc, plug_info
-    from unihome.core.spec import SpecLoader
+    from tests.ha.conftest import light_info, plug_info
+    from tests.helpers import light_plug_harness
     from unihome.core.types import TransportKind
 
-    hass = HomeAssistant(str(tmp_path / tag))
-    hass.config_entries = FakeConfigEntries(hass)
-    hass.http = FakeHttp()
-    loader = SpecLoader(None, None)
-    loader.add(load_doc("light"), model="fake.light.v1")
-    loader.add(load_doc("plug"), model="fake.plug.v1")
-    h = Harness(hass, loader)
+    hass, h = light_plug_harness(str(tmp_path / tag))
     h.add(TransportKind.XIAOMIHUB, [light_info(), plug_info(extra={"rssi": -61})],
           state={("1001", 2, 1): True, ("1001", 2, 2): 50, ("1002", 2, 1): False})
     h.probe_open.add(("127.0.0.1", 1883))
