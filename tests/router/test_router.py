@@ -581,7 +581,7 @@ def test_pathstats_sort_cache_invalidated_on_new_sample():
     assert s.p50() == 3.0 and s.p95() == 5.0
     assert s._sorted == [1.0, 3.0, 5.0]
     s.add_latency(0.5)
-    assert s._sorted is None
+    assert s._sorted in (None, [0.5, 1.0, 3.0, 5.0])  # perf4: kept in step instead of dropped
     assert s.p50() == 1.0
     s.add_latency(0.1)                               # window 4 drops the 5.0
     assert s.p95() == 3.0 and s.p50() == 0.5

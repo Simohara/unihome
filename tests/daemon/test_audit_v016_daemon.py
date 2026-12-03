@@ -123,19 +123,22 @@ async def test_failed_batch_requeues_without_overwriting_newer_pending(daemon, b
     gate = asyncio.Event()
     real = br.mqtt.publish_many
 
+    entered = asyncio.Event()
+
     async def slow_fail(items, **kw):
+        entered.set()
         await gate.wait()
         return False
 
     br.mqtt.publish_many = slow_fail
     daemon.hub.push(PropKey(SENSOR, 2, 1), 55.0)
     daemon.hub.push(PropKey(LAMP, 2, 2), 77)
-    await asyncio.sleep(0.02)
+    await asyncio.wait_for(entered.wait(), 10)       # the batch is now in flight
 
     # While batch is in-flight (and about to fail), a newer value arrives for sensor_topic
     daemon.hub.push(PropKey(SENSOR, 2, 1), 66.0)
     gate.set()
-    await asyncio.sleep(0.05)
+    await until(lambda: br._pending.get(sensor_topic) == "66" and br._pending.get(bright_topic) == "77")
 
     assert br._pending.get(sensor_topic) == "66"
     assert br._pending.get(bright_topic) == "77"

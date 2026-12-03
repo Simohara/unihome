@@ -7,7 +7,40 @@ import { readFileSync } from "node:fs";
 const dir = process.argv[2];
 const P = await import(pathToFileURL(`${dir}/unihome-panel.js`));
 const { MDI } = await import(pathToFileURL(`${dir}/mdi-icons.js`));
-const { STR, pickLang, strings, LANGS } = await import(pathToFileURL(`${dir}/i18n.js`));
+const { STR, pickLang, strings, LANGS, langLoaded, loadLang, loadAllLangs } = await import(pathToFileURL(`${dir}/i18n.js`));
+
+// perf4: only zh (default) and en (fallback) ship inside i18n.js; every other language is its own file
+assert.deepEqual(Object.keys(STR).sort(), ["en", "zh"]);
+assert.equal(langLoaded("de"), false);
+assert.deepEqual(strings("de"), strings("xx"), "an unloaded language reads as English until it is here");
+assert.equal(await loadLang("xx"), null, "unknown code");
+const [de1, de2] = await Promise.all([loadLang("de"), loadLang("de")]);
+assert.equal(de1, de2, "concurrent loads share one request");
+assert.equal(langLoaded("de"), true);
+assert.equal(STR.de, de1);
+assert.notEqual(strings("de").subtitle, STR.en.subtitle);
+delete STR.de; // put it back as it was for the panel-level check below
+// the panel waits for its language before the first paint, then paints in it (never a flash of English)
+{
+  const langs = { ja: "ja", ru: "ru" };
+  const raf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (f) => { f(); return 1; };
+  const lp = new P.UniHomePanel();
+  lp._hass = { language: langs.ja, connection: { sendMessagePromise: async () => ({}), subscribeMessage: async () => () => {} } };
+  lp._paint();
+  assert.equal(lp.shadowRoot.innerHTML, undefined, "nothing is painted before the language file is here");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(langLoaded("ja"), true);
+  assert.ok(lp.shadowRoot.innerHTML.includes(STR.ja.subtitle), "painted in the chosen language once loaded");
+  // a language that cannot be fetched falls back to English instead of staying blank
+  const bad = new P.UniHomePanel();
+  bad._hass = { language: langs.ru, connection: lp._hass.connection };
+  bad._langFailed = "ru";
+  bad._paint();
+  assert.ok(bad.shadowRoot.innerHTML.includes(STR.en.subtitle));
+  globalThis.requestAnimationFrame = raf;
+}
+await loadAllLangs();
 
 // i18n parity
 assert.deepEqual(Object.keys(STR.zh).sort(), Object.keys(STR.en).sort(), "zh/en keys differ");
@@ -38,13 +71,14 @@ assert.equal(pickLang("zh", "en"), "zh");
 // every icon referenced exists
 const src = readFileSync(`${dir}/unihome-panel.js`, "utf8");
 const devSrc = readFileSync(`${dir}/device-view.js`, "utf8");
-const used = new Set([...`${src}\n${devSrc}`.matchAll(/icon\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]));
+const rootSrc = readFileSync(`${dir}/root-view.js`, "utf8");
+const used = new Set([...`${src}\n${devSrc}\n${rootSrc}`.matchAll(/icon\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]));
 for (const m of src.matchAll(/\["[a-z]+", "([a-z0-9-]+)"\]/g)) used.add(m[1]);
 for (const m of devSrc.matchAll(/^\s*\["(?:control|settings|sensors|link|start|pause|stop|locate|return_to_base)", "([a-z0-9-]+)",/gm)) used.add(m[1]);
 for (const map of [P.TYPE_ICONS, P.CLASS_ICONS, P.KIND_ICONS]) for (const v of Object.values(map)) used.add(v);
 for (const n of used) assert.ok(MDI[n], `missing mdi icon ${n}`);
 // every t.key used exists
-for (const m of src.matchAll(/\bt\.([a-z_0-9]+)/g)) assert.ok(m[1] in STR.zh, `missing string ${m[1]}`);
+for (const m of `${src}\n${rootSrc}`.matchAll(/\bt\.([a-z_0-9]+)/g)) assert.ok(m[1] in STR.zh, `missing string ${m[1]}`);
 
 // helpers
 assert.equal(P.deviceType({ model: "lumi.gateway.mgl03", entities: [] }), "gateway");
@@ -80,6 +114,8 @@ el._setDevices({ devices, rooms: ["R"] });
 const F0 = { homes: ["H"], rooms: { mode: "include", items: ["R"] }, connection: { mode: "exclude", items: [] }, models: { mode: "exclude", items: [] }, devices: { mode: "exclude", items: ["2"] }, logic: "or" };
 el._s.flt = { saved: F0, draft: JSON.parse(JSON.stringify(F0)), preview: { total: 2, included: 1 },
   choices: { homes: [{ value: "H", count: 2 }], rooms: [{ value: "R", count: 1 }], connection: [{ value: "wifi", count: 1 }, { value: "ble", count: 1 }], models: [{ value: "<b>x</b>", count: 1 }], devices: [{ did: "1", name: "<b>x</b>", room: "R" }] } };
+const Root = await import(pathToFileURL(`${dir}/root-view.js`));
+el._mods = { ...el._mods, root: Root };
 for (const page of ["devices", "paths", "import", "hubs", "root", "cloud", "keys", "logs", "settings"]) {
   for (const lang of Object.keys(STR)) {
     el._s.langPref = lang;

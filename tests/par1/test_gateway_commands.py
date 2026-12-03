@@ -82,7 +82,10 @@ async def test_force_pair_plan_confirm_and_auto_accept():
             "did": "lumi.0",
             "params": [{"res_name": ctl.RES_PAIR_DISCOVERED, "value": "0x00158d0001abcdef"}],
         })
-        await asyncio.sleep(0.02)
+        end = asyncio.get_running_loop().time() + 10
+        while len(mqtt.published) < 2:
+            assert asyncio.get_running_loop().time() < end, "no pair command published"
+            await asyncio.sleep(0.005)
         assert len(mqtt.published) == 2
         reply = json.loads(mqtt.published[1][1])
         assert reply == {

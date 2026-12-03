@@ -11,6 +11,14 @@ from .conftest import Clock, counting
 STATE = {("1001", 2, 1): True, ("1001", 2, 2): 50, ("1002", 2, 1): False}
 
 
+async def _until(pred, timeout=5.0):
+    """Poll until `pred()` is true; fails after `timeout` seconds (an upper bound, not a delay)."""
+    end = asyncio.get_running_loop().time() + timeout
+    while not pred():
+        assert asyncio.get_running_loop().time() < end, "condition not reached"
+        await asyncio.sleep(0.005)
+
+
 async def _setup(harness):
     harness.add(TransportKind.XIAOMIHUB, [light_info(), plug_info()], state=STATE)
     harness.custom[TransportKind.XIAOMIHUB] = lambda ctx, spec: counting(ctx, spec, TransportKind.XIAOMIHUB)
@@ -89,14 +97,14 @@ async def test_rate_limit_is_per_device_per_minute(hass, harness):
     reads.clock = clock
     reads.boot_read.clear()
     reads.request(["1001", "1002"], delay=0)
-    await asyncio.sleep(0.05)
+    await _until(lambda: t.reads == {"1001": 2, "1002": 2})
     reads.request(["1001"], delay=0)
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.05)       # rate limited: nothing is read, so there is nothing to wait for
     clock.t += 59
     reads.request(["1001"], delay=0)
     await asyncio.sleep(0.05)
     assert t.reads == {"1001": 2, "1002": 2}
     clock.t += 2
     reads.request(["1001"], delay=0)
-    await asyncio.sleep(0.05)
+    await _until(lambda: t.reads == {"1001": 3, "1002": 2})
     assert t.reads == {"1001": 3, "1002": 2}
