@@ -50,3 +50,19 @@ def test_cert_renewer_auth_failure_cooldown_survives_a_backward_jump(monkeypatch
         return first, second
 
     assert run(main, monkeypatch=monkeypatch) == (True, True)
+
+
+def test_sgcc_request_pacing_ignores_a_backward_wall_clock_jump(tmp_path):
+    """Request pacing reserved the next slot in wall time: after the clock stepped back a day,
+    the next request slept for that whole day (in the executor thread)."""
+    from unihome.platforms.sgcc.client import SGCCApi
+
+    wall = [1_700_000_000.0]
+    slept: list[float] = []
+    api = SGCCApi("13800000000", "secret", transport=lambda *a: (200, "{}"),
+                  state_path=tmp_path / "s.json", sleep=slept.append, clock=lambda: wall[0],
+                  gap_range=(1.0, 1.0))
+    api._send("x", b"{}", {})
+    wall[0] -= 86400
+    api._send("x", b"{}", {})
+    assert max(slept, default=0.0) <= 1.0, slept
