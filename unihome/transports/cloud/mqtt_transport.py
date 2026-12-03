@@ -168,6 +168,15 @@ class CloudMqttTransport(Transport):
     # ---- lifecycle ----
     async def start(self) -> None:
         self._stopped = False
+        try:
+            await self._start()
+        except asyncio.CancelledError:
+            # a cancelled start stops the client it may have started (its connect, rx and ping
+            # tasks and the socket), even when nobody calls stop() afterwards (R11 events1)
+            await asyncio.shield(self.stop())
+            raise
+
+    async def _start(self) -> None:
         if self._need_default_ssl and getattr(self.client, "ssl", None) is None:
             self.client.ssl = await asyncio.to_thread(_ssl.create_default_context)
         if self._unsub_devices is None:
