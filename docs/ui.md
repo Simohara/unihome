@@ -198,8 +198,12 @@ These pass straight through to `unihome.transports.gateway_root.panel`:
 ### Settings and logs
 
 * `unihome/settings_get` -> `{options: {...}, schema: [field]}` where a field is
-  `{key, type: "bool"|"int"|"float"|"str"|"select", default, section, section_label?: {zh, en},
-  label?: {zh, en}, help?: {zh, en}, options?: [value | {value, label}], min?, max?, placeholder?, secret?}`.
+  `{key, type: "bool"|"int"|"float"|"str"|"select", default, section, section_label?: {lang: text},
+  label?: {lang: text}, help?: {lang: text}, options?: [value | {value, label}], min?, max?, placeholder?, secret?}`.
+  Every label, help line, section title and auto/on/off choice has one text per panel language
+  (the 13 codes of `LANGS` in `i18n.js`): zh and en next to the field in `settings.py`, the other eleven in
+  `settings_labels.py`. `tests/panel/test_settings_labels.py` fails when a field, help line, section or choice has no
+  text in any language, when a number in a translation differs from English, or when the lists drift apart.
 * `unihome/settings_set {options: {key: value}}` -> `{options}` (merged, validated, saved in the entry options).
 * `unihome/logs {limit}` -> `{lines: [{ts, level, logger, msg}]}`, newest last, secrets redacted.
 

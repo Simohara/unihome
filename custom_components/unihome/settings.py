@@ -17,6 +17,7 @@ from typing import Any
 
 from .const import CLOUD_REGIONS, LOG_LEVELS, TRANSPORT_KINDS, merged_options
 from .redact import MASK
+from .settings_labels import TEXTS as _OTHER_LANGS
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))*\.?$")
 _MAC = re.compile(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$")
 _HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
@@ -35,20 +36,28 @@ def _l(zh: str, en: str) -> dict[str, str]:
     return {"zh": zh, "en": en}
 
 
+def _all(base: dict[str, str], ident: str) -> dict[str, str]:
+    """zh and en from the field, then the other eleven languages from ``settings_labels`` (R11 ui5)."""
+    out = dict(base)
+    for lang, texts in _OTHER_LANGS.items():
+        out[lang] = texts[ident]
+    return out
+
+
 _SECTIONS = {
-    "hubs": _l("本地中枢", "Local hubs"),
-    "paths": _l("连接方式", "Connection paths"),
-    "cloud": _l("小米云", "Xiaomi cloud"),
-    "ble": _l("蓝牙", "Bluetooth"),
-    "routing": _l("路由", "Routing"),
-    "entities": _l("实体", "Entities"),
-    "general": _l("常规", "General"),
-    "ai": _l("AI 控制", "AI control"),
+    "hubs": _all(_l("本地中枢", "Local hubs"), "section.hubs"),
+    "paths": _all(_l("连接方式", "Connection paths"), "section.paths"),
+    "cloud": _all(_l("小米云", "Xiaomi cloud"), "section.cloud"),
+    "ble": _all(_l("蓝牙", "Bluetooth"), "section.ble"),
+    "routing": _all(_l("路由", "Routing"), "section.routing"),
+    "entities": _all(_l("实体", "Entities"), "section.entities"),
+    "general": _all(_l("常规", "General"), "section.general"),
+    "ai": _all(_l("AI 控制", "AI control"), "section.ai"),
 }
 
-_TRI_OPTS = [{"value": "auto", "label": _l("自动", "Auto")},
-             {"value": "on", "label": _l("开启", "On")},
-             {"value": "off", "label": _l("关闭", "Off")}]
+_TRI_OPTS = [{"value": "auto", "label": _all(_l("自动", "Auto"), "opt.auto")},
+             {"value": "on", "label": _all(_l("开启", "On"), "opt.on")},
+             {"value": "off", "label": _all(_l("关闭", "Off"), "opt.off")}]
 
 # flat key -> transport kind for the auto/on/off switches
 TRANSPORT_FIELDS: dict[str, str] = {
@@ -100,9 +109,9 @@ _ROUTER_LABELS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
 def _field(key: str, type_: str, default: Any, section: str, label: dict[str, str],
            help_: dict[str, str] | None = None, **kw: Any) -> dict[str, Any]:
     f = {"key": key, "type": type_, "default": default, "section": section,
-         "section_label": _SECTIONS[section], "label": label}
+         "section_label": _SECTIONS[section], "label": _all(label, key)}
     if help_:
-        f["help"] = help_
+        f["help"] = _all(help_, key + ".help")
     f.update(kw)
     return f
 
