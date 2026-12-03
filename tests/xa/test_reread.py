@@ -59,6 +59,12 @@ async def test_reconnect_reads_every_device_once_within_2s(hass, harness):
 async def test_silent_device_gets_one_read(hass, harness):
     rt, t = await _setup(harness)
     reads = rt.supervisor.reads
+    # the boot connect is seen at once (health callback, R11 events1): drop its queued batch
+    if reads._handle is not None:
+        reads._handle.cancel()
+        reads._handle = None
+    reads._pending.clear()
+    reads._pending_boot.clear()
     clock = Clock(1000.0)
     reads.clock = clock
     reads.boot_read.clear()

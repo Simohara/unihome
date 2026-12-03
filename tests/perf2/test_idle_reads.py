@@ -47,6 +47,13 @@ async def test_empty_boot_batch_spawns_no_task(hass, harness):
 async def test_due_batch_still_reads_every_device_once(hass, harness):
     rt = await _setup(harness)
     reads = rt.supervisor.reads
+    # the path's boot connect is seen at once (health callback, R11 events1) and may have armed
+    # the 0.5 s gather timer; start from an empty queue so the delay-0 request owns the timer
+    if reads._handle is not None:
+        reads._handle.cancel()
+        reads._handle = None
+    reads._pending.clear()
+    reads._pending_boot.clear()
     reads.boot_read.clear()
     reads.request(["1001", "1002"], delay=0, boot=True)
     reads.request(["1001"], delay=0)              # same timer, one batch
