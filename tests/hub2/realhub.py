@@ -93,6 +93,19 @@ class RealisticHub(FakeHub):
         self.per_did_peak: dict[str, int] = {}
         self.log: list[tuple[str, str, float]] = []   # (method, did, monotonic at start)
 
+    async def stop(self) -> None:
+        """Stop accepting first: a client that reconnects during the kick would otherwise keep
+        ``wait_closed`` (Python 3.12) waiting for ever."""
+        server, self.server = self.server, None
+        if server is not None:
+            server.close()
+        await self.kick()
+        if server is not None:
+            try:
+                await asyncio.wait_for(server.wait_closed(), 2.0)
+            except TimeoutError:
+                pass
+
     def device_ms(self, did: str | None) -> float:
         d = self.devs.get(did or "")
         if d is None:

@@ -817,3 +817,21 @@ What this shows:
 * Already right and now pinned: subscriptions only for `pushAvailable` devices, again after every reconnect and after
   a device-list change.
 * Tests: `tests/hub2/test_push.py` (5 of 6 failed on main).
+
+### Item 3: write feedback
+
+`UniHomeEntity.async_set_roles` (custom_components/unihome/entity.py) shows the written value at once: an overlay
+holds it (coerced and decoded through the spec, so the type matches what the cache will hold) while the write is in
+flight, and the entity state is written before the first await. When the write returns, the overlay entry goes away:
+on success the cache already has the value (the hub's push echo then lands as a no-op, no re-read is sent); on
+failure the state goes back to the cached value and the `HomeAssistantError` still reaches the caller. A stale push
+that arrives while the write is in flight no longer flips the switch back for a moment.
+
+| probe | before | after |
+|---|---|---|
+| write -> HA state, Wi-Fi plug (device 116 ms) | 119 ms | 0.03 ms |
+| write -> HA state, Mesh plug (device 153 ms) | 160 ms | 0.03 ms |
+| requests per write | 1 set | 1 set (echo confirms, no read back) |
+
+The write call itself still takes the round trip (the service call returns when the hub answers). Tests:
+`tests/hub2/test_write_feedback.py` (3 of 4 failed on main; the "no re-read" test passed before and pins it).

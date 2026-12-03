@@ -104,8 +104,21 @@ class UniHomeEntity(Entity):
         self._refs, self._sorted_refs = _shared_refs(tuple(sorted(refs)))
         self._last_snap: tuple[bool, tuple[tuple[type, Any], ...]] | None = None
 
+    # Optimistic write feedback (R12 hub2): (siid, piid) -> (value shown, owner token) while
+    # a write is in flight. The state shows the new value at once; the write's own result
+    # (and the hub's push echo) then lands in the cache and the overlay entry goes away.
+    _optimistic: dict[tuple[int, int], tuple[Any, object]] | None = None
+
+    def _value(self, siid: int, piid: int) -> Any:
+        opt = self._optimistic
+        if opt:
+            hit = opt.get((siid, piid))
+            if hit is not None:
+                return hit[0]
+        return self.rt.value(self.did, siid, piid)
+
     def _state_snapshot(self) -> tuple[bool, tuple[tuple[type, Any], ...]]:
-        vals = tuple((type(v), v) for v in (self.rt.value(self.did, s, p) for s, p in self._sorted_refs))
+        vals = tuple((type(v), v) for v in (self._value(s, p) for s, p in self._sorted_refs))
         return (self.available, vals)
 
     # ---- push
@@ -154,7 +167,7 @@ class UniHomeEntity(Entity):
         ref = role_ref(self.desc, role)
         if ref is None:
             return None
-        return self.rt.value(self.did, *ref)
+        return self._value(*ref)
 
     def pv_bool(self, role: str = "value") -> bool | None:
         v = self.pv(role)
@@ -260,8 +273,58 @@ class UniHomeEntity(Entity):
             ref = role_ref(self.desc, role)
             if ref is not None:
                 out[ref] = v
-        if out:
+        if not out:
+            return
+        token = self._show_optimistic(out)
+        try:
             await self.rt.async_set(self.did, out)
+        finally:
+            # success: the cache has the written value now; failure: back to what the
+            # device has (the error still reaches the caller)
+            self._end_optimistic(token)
+
+    def _shown(self, ref: tuple[int, int], value: Any) -> Any:
+        """``value`` as the cache would hold it after the write (same type and units)."""
+        spec_for = getattr(getattr(self.rt, "hub", None), "spec_for", None)
+        spec = spec_for(self.did) if callable(spec_for) else None
+        p = spec.prop(*ref) if spec is not None else None
+        if p is None or not getattr(p, "readable", True):
+            return value
+        try:
+            from unihome.core.values import coerce_value, decode_value
+
+            return decode_value(p, coerce_value(p, value))
+        except Exception:
+            return value
+
+    def _show_optimistic(self, out: Mapping[tuple[int, int], Any]) -> object:
+        token = object()
+        opt = dict(self._optimistic or {})
+        for ref, v in out.items():
+            if ref in self._refs:
+                opt[ref] = (self._shown(ref, v), token)
+        self._optimistic = opt
+        self._write_now()
+        return token
+
+    def _end_optimistic(self, token: object) -> None:
+        opt = self._optimistic
+        if not opt:
+            return
+        left = {ref: hit for ref, hit in opt.items() if hit[1] is not token}
+        if len(left) == len(opt):
+            return
+        self._optimistic = left or None
+        self._write_now()
+
+    def _write_now(self) -> None:
+        if getattr(self, "hass", None) is None:
+            return
+        snap = self._state_snapshot()
+        if self._last_snap is not None and snap == self._last_snap:
+            return
+        self._last_snap = snap
+        self.async_write_ha_state()
 
     async def async_run_action(self, role: str, params: Iterable[Any] = ()) -> Any:
         ref = (getattr(self.desc, "actions", None) or {}).get(role)
