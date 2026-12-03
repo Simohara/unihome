@@ -549,7 +549,14 @@ class Hub:
             filtered = self.refresh_filter(did, keys)
             if filtered:
                 keys = filtered
-        batches = [keys[i:i + concurrency_keys] for i in range(0, len(keys), concurrency_keys)]
+        size = concurrency_keys
+        batch_size = getattr(self.router, "read_batch_size", None)
+        if callable(batch_size):
+            try:
+                size = max(size, int(batch_size(did, concurrency_keys)))
+            except Exception:
+                size = concurrency_keys
+        batches = [keys[i:i + size] for i in range(0, len(keys), size)]
         out: list[PropValue] = []
         for b in batches:
             out.extend(await self.get_props(b))

@@ -655,7 +655,8 @@ class Stack:
             h = getattr(t, "health", None)
             if h is not None:
                 health[t.kind.value] = {"connected": h.connected, "rtt_ms_ewma": h.rtt_ms_ewma,
-                                        "errors": h.errors, "last_error": h.last_error}
+                                        "errors": h.errors, "last_error": h.last_error,
+                                        "last_error_type": getattr(h, "last_error_type", "")}
         rows = []
         for row in self.status_rows():
             rows.append({**row, **health.get(row["kind"], {})})

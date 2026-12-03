@@ -21,6 +21,7 @@ from unihome.transports.cloud.tokens import TokenStore
 TOKEN_PATH = "/v2/ha/oauth/get_token"
 REFRESH_MARGIN_S = 300.0  # refresh this long before expiry
 DEFAULT_EXPIRES_S = 3600.0
+KEEPALIVE_S = 120.0  # idle HTTPS connection kept for the next poll
 
 
 def _expires_in(v: Any) -> float:
@@ -49,7 +50,11 @@ class _SessionOwner:
 
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+            # Polling is every 60 s or slower. aiohttp closes an idle connection after 15 s by
+            # default, so every poll paid DNS + TCP + TLS again; keep it for the poll interval.
+            self._session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=15),
+                connector=aiohttp.TCPConnector(keepalive_timeout=KEEPALIVE_S, ttl_dns_cache=300))
             self._own = True
         return self._session
 

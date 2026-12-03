@@ -396,17 +396,26 @@ class UniHomeRuntime:
 
         sem = asyncio.Semaphore(4)
 
+        def _back_off(did: str) -> None:
+            prev = poll_backoff.get(did)
+            fails = (prev[0] if prev is not None else 0) + 1
+            base = max(15.0, float(poll_interval or 60))
+            delay = min(1800.0, base * (2 ** min(fails - 1, 5)))
+            poll_backoff[did] = (fails, time.monotonic() + delay)
+
         async def _poll_one(did: str) -> int:
             async with sem:
                 try:
-                    await self.hub.refresh(did)
+                    res = await self.hub.refresh(did)
                 except Exception as e:
                     _LOG.debug("poll of %s failed: %s", did, type(e).__name__)
-                    prev = poll_backoff.get(did)
-                    fails = (prev[0] if prev is not None else 0) + 1
-                    base = max(15.0, float(poll_interval or 60))
-                    delay = min(1800.0, base * (2 ** min(fails - 1, 5)))
-                    poll_backoff[did] = (fails, time.monotonic() + delay)
+                    _back_off(did)
+                    return 0
+                if res and not any(getattr(pv, "code", -1) == 0 for pv in res):
+                    # every prop came back with an error code (an offline device answers
+                    # -704042011 for each): the read "worked" but got nothing, so it backs
+                    # off like a failed one instead of costing a cloud call every interval
+                    _back_off(did)
                     return 0
                 poll_backoff.pop(did, None)
                 return 1
@@ -1148,6 +1157,7 @@ class UniHomeRuntime:
                 "rtt_ms": getattr(h, "rtt_ms_ewma", None),
                 "errors": int(getattr(h, "errors", 0) or 0),
                 "last_error": str(getattr(h, "last_error", "") or "")[:200],
+                "last_error_type": str(getattr(h, "last_error_type", "") or "")[:80],
                 "devices": n,
                 "push": bool(getattr(t, "supports_push", False)),
                 "host": _host_of(t),
@@ -1161,7 +1171,7 @@ class UniHomeRuntime:
             rows.append({"name": kind, "label": kind, "kind": kind,
                          "state": "disabled" if d.get("enabled") is False else (d.get("state") or "idle"),
                          "connected": False, "rtt_ms": None, "errors": 0,
-                         "last_error": str(d.get("error") or "")[:200], "devices": 0, "push": False,
+                         "last_error": str(d.get("error") or "")[:200], "last_error_type": "", "devices": 0, "push": False,
                          "enabled": d.get("enabled"), "source": d.get("source"), "reason": d.get("reason", ""),
                          "built": False})
         return rows

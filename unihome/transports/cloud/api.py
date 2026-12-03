@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, TransportKind
-from unihome.transports.base import TransportError
+from unihome.transports.base import DEVICE_OFFLINE_CODES, DeviceOffline, TransportError
 
 # MIoT code used when the cloud answers but leaves a requested prop out.
 CODE_NO_RESULT = -1
@@ -25,6 +25,13 @@ class CloudError(TransportError):
         super().__init__(msg)
         self.code = code
         self.status = status
+
+
+class CloudDeviceOffline(CloudError, DeviceOffline):
+    """The cloud answered that the device is offline (see ``DEVICE_OFFLINE_CODES``)."""
+
+    def __init__(self, msg: str, *, code: int | None = None, status: int | None = None) -> None:
+        CloudError.__init__(self, msg, code=code, status=status)
 
 
 class AuthError(CloudError):
@@ -42,6 +49,8 @@ def _result(body: Any, what: str) -> Any:
         raise CloudError(f"{what}: unexpected reply type {type(body).__name__}")
     code = body.get("code", 0)
     if code not in (0, None):
+        if code in DEVICE_OFFLINE_CODES:
+            raise CloudDeviceOffline(f"{what}: device offline (cloud code {code})", code=code)
         raise CloudError(f"{what}: cloud code {code} {body.get('message', '')}".strip(), code=code)
     return body.get("result")
 
@@ -144,8 +153,14 @@ class CloudApi(abc.ABC):
         for i in range(0, len(keys), self.max_batch):
             chunk = keys[i:i + self.max_batch]
             params = [{"did": k.did, "siid": k.siid, "piid": k.piid} for k in chunk]
-            res = _result(await self._call(self.path_prop_get, {"datasource": 1, "params": params}),
-                          "prop/get")
+            try:
+                res = _result(await self._call(self.path_prop_get, {"datasource": 1, "params": params}),
+                              "prop/get")
+            except DeviceOffline as e:
+                # the cloud reached us and says the device is offline: a per-prop answer
+                out.extend(PropValue(k, None, code=e.code or CODE_NO_RESULT, source=source)
+                           for k in chunk)
+                continue
             by_key: dict[tuple[str, int, int], tuple[Any, int]] = {}
             for r in _rows(res):
                 try:
@@ -168,7 +183,12 @@ class CloudApi(abc.ABC):
             chunk = values[i:i + self.max_batch]
             params = [{"did": v.key.did, "siid": v.key.siid, "piid": v.key.piid, "value": v.value}
                       for v in chunk]
-            res = _result(await self._call(self.path_prop_set, {"params": params}), "prop/set")
+            try:
+                res = _result(await self._call(self.path_prop_set, {"params": params}), "prop/set")
+            except DeviceOffline as e:
+                out.extend(PropValue(v.key, v.value, code=e.code or CODE_NO_RESULT, source=source)
+                           for v in chunk)
+                continue
             codes = {}
             for r in _rows(res):
                 try:
