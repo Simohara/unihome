@@ -18,7 +18,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from .catalog import RISK_LOCK, AiAction, AiDevice, AiProp, Catalog, clean_text
+from .catalog import _LOCK_OPEN_WORDS, RISK_LOCK, AiAction, AiDevice, AiProp, Catalog, clean_text
 
 MAX_ACTIONS = 10
 REPLY_LEN = 300
@@ -27,7 +27,7 @@ TOP_KEYS = frozenset({"actions", "reply", "reason"})
 SET_KEYS = frozenset({"device", "prop", "value"})
 ACTION_KEYS = frozenset({"device", "action", "args"})
 _LOCKING = ("lock",)
-_UNLOCKING = ("unlock", "open", "unlatch", "release", "disarm")
+_UNLOCKING = _LOCK_OPEN_WORDS
 
 
 class PlanError(ValueError):
