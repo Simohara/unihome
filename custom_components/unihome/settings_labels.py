@@ -27,6 +27,15 @@ IDS = (
     "section.hubs", "section.paths", "section.cloud", "section.ble", "section.routing",
     "section.entities", "section.general", "section.ai",
     "opt.auto", "opt.on", "opt.off",
+    "zhonghong_enabled",
+    "zhonghong_enabled.help",
+    "section.zhonghong",
+    "zhonghong_host",
+    "zhonghong_host.help",
+    "zhonghong_port",
+    "zhonghong_port.help",
+    "zhonghong_gateway_addr",
+    "zhonghong_gateway_addr.help",
 )
 
 _ROWS: dict[str, tuple[str, ...]] = {}
@@ -70,6 +79,15 @@ _ROWS["de"] = (
     "Lokale Hubs", "Verbindungspfade", "Xiaomi-Cloud", "Bluetooth", "Routing", "Entitäten",
     "Allgemein", "KI-Steuerung",
     "Automatisch", "An", "Aus",
+    "ZhongHong-Gateway verwenden",
+    "Wird aktiv, sobald eine Adresse gesetzt ist; das LAN wird nie gescannt",
+    "ZhongHong Klima-Gateway",
+    "Gateway-Adresse",
+    "Gateway-IP eintragen; leer = aus",
+    "Gateway-Port",
+    "Standard 9999",
+    "Gateway-Nummer",
+    "Die am Gateway eingestellte Adresse, Standard 1",
 )
 
 _ROWS["es"] = (
@@ -111,6 +129,15 @@ _ROWS["es"] = (
     "Concentradores locales", "Rutas de conexión", "Nube de Xiaomi", "Bluetooth", "Enrutamiento",
     "Entidades", "General", "Control por IA",
     "Automático", "Activado", "Desactivado",
+    "Usar la pasarela ZhongHong",
+    "Se activa cuando se indica una direccion; nunca se escanea la red local",
+    "Pasarela de aire ZhongHong",
+    "Direccion de la pasarela",
+    "Escribe la IP de la pasarela; vacio = desactivado",
+    "Puerto de la pasarela",
+    "Predeterminado 9999",
+    "Numero de pasarela",
+    "La direccion configurada en la pasarela, predeterminado 1",
 )
 
 _ROWS["fr"] = (
@@ -152,6 +179,15 @@ _ROWS["fr"] = (
     "Hubs locaux", "Chemins de connexion", "Cloud Xiaomi", "Bluetooth", "Routage",
     "Entités", "Général", "Contrôle par IA",
     "Automatique", "Activé", "Désactivé",
+    "Utiliser la passerelle ZhongHong",
+    "Actif des qu'une adresse est indiquee ; le reseau local n'est jamais scanne",
+    "Passerelle de climatisation ZhongHong",
+    "Adresse de la passerelle",
+    "Saisir l'IP de la passerelle ; vide = desactive",
+    "Port de la passerelle",
+    "Par defaut 9999",
+    "Numero de passerelle",
+    "L'adresse reglee sur la passerelle, par defaut 1",
 )
 
 _ROWS["it"] = (
@@ -193,6 +229,15 @@ _ROWS["it"] = (
     "Hub locali", "Percorsi di connessione", "Cloud Xiaomi", "Bluetooth", "Instradamento",
     "Entità", "Generale", "Controllo IA",
     "Automatico", "Attivo", "Disattivato",
+    "Usa il gateway ZhongHong",
+    "Attivo quando e impostato un indirizzo; la rete locale non viene mai scansionata",
+    "Gateway climatizzazione ZhongHong",
+    "Indirizzo del gateway",
+    "Inserisci l'IP del gateway; vuoto = disattivato",
+    "Porta del gateway",
+    "Predefinito 9999",
+    "Numero del gateway",
+    "L'indirizzo impostato sul gateway, predefinito 1",
 )
 
 _ROWS["ja"] = (
@@ -234,6 +279,15 @@ _ROWS["ja"] = (
     "ローカルハブ", "接続経路", "Xiaomi クラウド", "Bluetooth", "ルーティング",
     "エンティティ", "一般", "AI コントロール",
     "自動", "オン", "オフ",
+    "ZhongHong ゲートウェイを使う",
+    "アドレスを設定すると有効になります。LAN はスキャンしません",
+    "ZhongHong エアコンゲートウェイ",
+    "ゲートウェイのアドレス",
+    "ゲートウェイの IP を入力。空欄 = オフ",
+    "ゲートウェイのポート",
+    "既定 9999",
+    "ゲートウェイ番号",
+    "ゲートウェイに設定された番号。既定 1",
 )
 
 _ROWS["nl"] = (
@@ -275,6 +329,15 @@ _ROWS["nl"] = (
     "Lokale hubs", "Verbindingspaden", "Xiaomi-cloud", "Bluetooth", "Routering",
     "Entiteiten", "Algemeen", "AI-bediening",
     "Automatisch", "Aan", "Uit",
+    "ZhongHong-gateway gebruiken",
+    "Werkt zodra een adres is ingesteld; het lokale netwerk wordt nooit gescand",
+    "ZhongHong airco-gateway",
+    "Gateway-adres",
+    "IP van de gateway invullen; leeg = uit",
+    "Gateway-poort",
+    "Standaard 9999",
+    "Gateway-nummer",
+    "Het op de gateway ingestelde adres, standaard 1",
 )
 
 _ROWS["pt"] = (
@@ -316,6 +379,15 @@ _ROWS["pt"] = (
     "Hubs locais", "Caminhos de ligação", "Nuvem Xiaomi", "Bluetooth", "Encaminhamento",
     "Entidades", "Geral", "Controlo por IA",
     "Automático", "Ligado", "Desligado",
+    "Usar a gateway ZhongHong",
+    "Fica ativa quando um endereco e definido; a rede local nunca e verificada",
+    "Gateway de ar condicionado ZhongHong",
+    "Endereco da gateway",
+    "Escreva o IP da gateway; vazio = desligado",
+    "Porta da gateway",
+    "Predefinicao 9999",
+    "Numero da gateway",
+    "O endereco definido na gateway, predefinicao 1",
 )
 
 _ROWS["pt-BR"] = (
@@ -357,6 +429,15 @@ _ROWS["pt-BR"] = (
     "Hubs locais", "Caminhos de conexão", "Nuvem Xiaomi", "Bluetooth", "Roteamento",
     "Entidades", "Geral", "Controle por IA",
     "Automático", "Ligado", "Desligado",
+    "Usar o gateway ZhongHong",
+    "Fica ativo quando um endereco e definido; a rede local nunca e varrida",
+    "Gateway de ar-condicionado ZhongHong",
+    "Endereco do gateway",
+    "Digite o IP do gateway; vazio = desligado",
+    "Porta do gateway",
+    "Padrao 9999",
+    "Numero do gateway",
+    "O endereco definido no gateway, padrao 1",
 )
 
 _ROWS["ru"] = (
@@ -398,6 +479,15 @@ _ROWS["ru"] = (
     "Локальные хабы", "Пути подключения", "Облако Xiaomi", "Bluetooth", "Маршрутизация",
     "Сущности", "Общие", "Управление ИИ",
     "Авто", "Вкл.", "Выкл.",
+    "Использовать шлюз ZhongHong",
+    "Включается после указания адреса; локальная сеть не сканируется",
+    "Шлюз кондиционера ZhongHong",
+    "Адрес шлюза",
+    "Укажите IP шлюза; пусто = выключено",
+    "Порт шлюза",
+    "По умолчанию 9999",
+    "Номер шлюза",
+    "Адрес, заданный на шлюзе, по умолчанию 1",
 )
 
 _ROWS["tr"] = (
@@ -439,6 +529,15 @@ _ROWS["tr"] = (
     "Yerel hub'lar", "Bağlantı yolları", "Xiaomi bulutu", "Bluetooth", "Yönlendirme",
     "Varlıklar", "Genel", "Yapay zekâ denetimi",
     "Otomatik", "Açık", "Kapalı",
+    "ZhongHong ag gecidini kullan",
+    "Bir adres girilince etkinlesir; yerel ag hicbir zaman taranmaz",
+    "ZhongHong klima ag gecidi",
+    "Ag gecidi adresi",
+    "Ag gecidi IP'sini girin; bos = kapali",
+    "Ag gecidi baglanti noktasi",
+    "Varsayilan 9999",
+    "Ag gecidi numarasi",
+    "Ag gecidinde ayarli adres, varsayilan 1",
 )
 
 _ROWS["zh-Hant"] = (
@@ -480,6 +579,15 @@ _ROWS["zh-Hant"] = (
     "本機中樞", "連線方式", "小米雲端", "藍牙", "路由",
     "實體", "一般", "AI 控制",
     "自動", "開啟", "關閉",
+    "使用中宏空調網關",
+    "填寫網關位址後生效;不掃描區域網路",
+    "ZhongHong 空調網關",
+    "網關位址",
+    "手動填寫網關 IP;留空 = 關閉",
+    "網關連接埠",
+    "預設 9999",
+    "網關編號",
+    "網關上設定的位址,預設 1",
 )
 
 LANGS = tuple(_ROWS)
