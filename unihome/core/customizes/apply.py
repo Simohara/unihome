@@ -24,7 +24,7 @@ from unihome.core.customizes.names import (
     match_props,
     match_services,
 )
-from unihome.core.customizes.store import Customizes, load_customizes
+from unihome.core.customizes.store import Customizes, _clone, load_customizes
 from unihome.core.entities import (
     ActionRef,
     EntityDesc,
@@ -269,12 +269,63 @@ def _plan_model(spec: DeviceSpec, model: str, cz: Customizes, plan: _Plan, rep: 
                 plan.entity_opts.append(({_ref(p) for p in hits}, {"with_properties": [list(_ref(p)) for p in hit2]}))
 
 
-def _make_plan(spec: DeviceSpec, model: str, cz: Customizes) -> tuple[_Plan, Report]:
+def _spec_fingerprint(spec: DeviceSpec) -> tuple[Any, ...]:
+    """Everything :func:`_plan_globals` and :func:`_plan_model` read from a spec, as one hashable value.
+
+    Two specs with the same fingerprint give the same plan under the same data, so devices of
+    one model (the same spec object, or an equal copy) share one plan.
+    """
+    return tuple(
+        (
+            s.siid, s.name, s.description,
+            tuple((p.piid, p.name, p.description, p.format, p.access, bool(p.value_list), bool(p.value_range))
+                  for p in s.properties.values()),
+            tuple((a.aiid, a.name, a.description) for a in s.actions.values()),
+        )
+        for s in spec.services.values()
+    )
+
+
+def _build_plan(spec: DeviceSpec, model: str, cz: Customizes) -> tuple[_Plan, Report]:
     rep = Report(model=model, matched=cz.has_model(model))
     plan = _Plan()
     _plan_globals(spec, cz, plan, rep)
     _plan_model(spec, model, cz, plan, rep)
     return plan, rep
+
+
+def _clone_plan(p: _Plan) -> _Plan:
+    return _Plan(
+        core=_clone(p.core),
+        entity_opts=[(set(refs), _clone(o)) for refs, o in p.entity_opts],
+        categories=dict(p.categories),
+        service_categories=dict(p.service_categories),
+        repoints=list(p.repoints),
+        primary={k: _clone(v) for k, v in p.primary.items()},
+        drop_roles=list(p.drop_roles),
+        binary_reverse=p.binary_reverse,
+        descs=set(p.descs),
+    )
+
+
+def _clone_report(r: Report) -> Report:
+    return Report(
+        model=r.model, matched=r.matched, forced=dict(r.forced), excluded=list(r.excluded),
+        unmatched=list(r.unmatched), unsupported={k: list(v) for k, v in r.unsupported.items()},
+        notes=list(r.notes),
+    )
+
+
+def _make_plan(spec: DeviceSpec, model: str, cz: Customizes) -> tuple[_Plan, Report]:
+    """The plan for this spec and model. Same-model devices reuse one plan (the answer depends only
+    on the spec's names and shapes, the model and the data); callers get their own copy."""
+    key = (model, _spec_fingerprint(spec))
+    hit = cz.cached_plan(key)
+    if hit is None:
+        plan, rep = _build_plan(spec, model, cz)
+        cz.store_plan(key, (_clone_plan(plan), _clone_report(rep)))
+        return plan, rep
+    return _clone_plan(hit[0]), _clone_report(hit[1])
 
 
 def _core_overrides(plan: _Plan, model: str) -> dict[str, Any]:
