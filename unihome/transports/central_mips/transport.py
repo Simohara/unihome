@@ -88,6 +88,10 @@ class CentralMipsConfig:
 
 class CentralMipsTransport(Transport):
     kind = TransportKind.CENTRAL_MIPS
+    # one key per get_props call in a full refresh: the hub reads a device one key per round
+    # trip anyway (serialised per device), so a whole-device call only adds up the round
+    # trips under one attempt timeout; a slow Mesh/BLE device then always ran past it
+    read_batch = 1
 
     def __init__(
         self,
@@ -810,7 +814,10 @@ class CentralMipsTransport(Transport):
             to = min(self.request_timeout, 1.2) if is_ble_passive else None
             rtt_box: list[float] = []
             try:
-                async with self._read_inflight, lock:
+                # device lock first: a read waiting for its own device must not hold one
+                # of the hub-wide read slots meanwhile (R12 hub2: that left the hub reading
+                # one device at a time during a full refresh)
+                async with lock, self._read_inflight:
                     res = await self._request(
                         P.M_GET, P.get_payload(k.did, k.siid, k.piid, local_bus=self._local_bus),
                         timeout=to, count_error=not is_ble_passive, rtt_out=rtt_box,

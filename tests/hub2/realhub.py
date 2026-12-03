@@ -186,12 +186,27 @@ class HubHome(Harness):
     """HA harness whose only path is the real central_mips transport on the fake hub."""
 
     def __init__(self, hass: Any, spec_loader: Any, hub: RealisticHub, pki: Pki,
-                 link: dict | None = None) -> None:
+                 link: dict | None = None, router: dict | None = None) -> None:
         super().__init__(hass, spec_loader)
         self.hub = hub
         self.pki = pki
         self.link = dict(FAST_LINK, **(link or {}))
+        self.router_options = dict(router or {})
         self.central: CentralMipsTransport | None = None
+
+    def install(self) -> None:
+        from unihome.stack import build_stack
+
+        super().install()
+        home = self
+
+        async def factory(options, bus, providers, parts=None):
+            opts = dict(options)
+            if home.router_options:
+                opts["router"] = dict(home.router_options)
+            return await build_stack(opts, bus, providers, parts=parts)
+
+        self.hass.data["unihome"]["stack_factory"] = factory
 
     def _factory(self, kind: TransportKind):
         def make(ctx):

@@ -835,3 +835,29 @@ that arrives while the write is in flight no longer flips the switch back for a 
 
 The write call itself still takes the round trip (the service call returns when the hub answers). Tests:
 `tests/hub2/test_write_feedback.py` (3 of 4 failed on main; the "no re-read" test passed before and pins it).
+
+### Item 4: read concurrency and the full refresh
+
+Two fixes, the hub-wide cap (`_read_inflight` 3) and the per-device lock stay as they are:
+* `get_props` takes the device lock first and the read slot second. A read waiting for its own device no longer holds
+  one of the 3 slots, so 3 different devices are read at once instead of 1.
+* A full refresh asks the central hub for one key per `get_props` call (`CentralMipsTransport.read_batch = 1`, and
+  `Hub.refresh` now honours a `read_batch` smaller than its default; before it only raised it). The hub reads one key
+  per round trip anyway, so this costs nothing, but each router attempt is now one round trip: a slow device's 7
+  reads no longer add up under one 10 s attempt cap (a sleepy BLE device, 7 x 2.5 s, failed every full read before).
+  Other paths keep their batches (cloud declares 100, the rest use the default 8).
+
+`_inflight` (16, lowered to the broker's receive maximum) covers every request, writes included; it never was the
+limit here. Raising the read cap above 3 would read 54 devices faster on this fake, but 3 was tuned on the live hub
+(v0.1.13), and the real hub's limit is not known, so it stays (open question for a live check).
+
+| probe | before | after |
+|---|---|---|
+| hub requests at once during a full refresh | 1 | 3 (the cap) |
+| refresh of all 54, 4 devices at a time (as boot and poll do) | (not measured on main; with the lock fix only: 26.4 s, 3 sleepy devices failed) | 33.0 s, 0 failed |
+| refresh of all 54 at once | 54 of 54 failed at 10.0 s | 34.4 s, 0 failed |
+| boot until every device is read | 50.8 s, 45 of 54 read | 67.3 s, **54 of 54** read (the 3 sleepy devices take 17.5 s each) |
+| refresh of 1 Wi-Fi / Mesh device | 737 / 935 ms | 711 / 940 ms (one round trip per key, unchanged) |
+
+The 54-device numbers are now at the floor the cap allows: about 110 s of device time in total over 3 slots is 37 s.
+Tests: `tests/hub2/test_reads.py` (all 5 failed on main).

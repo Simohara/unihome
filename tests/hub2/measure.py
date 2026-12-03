@@ -118,3 +118,19 @@ async def refresh_all(rt: Any, dids: list[str]) -> tuple[float, int, int]:
 
 def med(xs: list[float]) -> float:
     return round(statistics.median(xs), 1)
+
+
+async def refresh_all_bounded(rt: Any, dids: list[str], limit: int = 4) -> tuple[float, int, int]:
+    """Refresh every device, ``limit`` at a time like the runtime's boot read and poll loop."""
+    sem = asyncio.Semaphore(limit)
+
+    async def one(d: str) -> Any:
+        async with sem:
+            return await rt.hub.refresh(d)
+
+    t0 = time.perf_counter()
+    res = await asyncio.gather(*(one(d) for d in dids), return_exceptions=True)
+    ms = (time.perf_counter() - t0) * 1000.0
+    failed = sum(1 for r in res if isinstance(r, BaseException))
+    bad = sum(1 for r in res if not isinstance(r, BaseException) for pv in r if pv.code != 0)
+    return ms, failed, bad
