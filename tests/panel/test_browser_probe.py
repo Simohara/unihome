@@ -50,6 +50,8 @@ def test_scroll_focus_text_and_dialog_survive_100_pushes(probe):
     mod, exe = probe
     res = _run_or_skip(mod.run_survive(mod.FE, 120, 100, exe))
     assert res["ok"], res
+    assert res["mid_scroll_drift_max"] == 0, res
+    assert res["dialog_settings_scroll_ok"] is True, res
     assert res["search_failures"] == [] and res["card_focus_failures"] == [] and res["dialog_failures"] == []
     assert res["dialog_open_before"] and res["dialog_open_after"]
     # each push touches at most one card (the search box filters the list, so many pushes touch none)

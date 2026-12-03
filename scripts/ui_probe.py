@@ -2,8 +2,8 @@
 
 Usage:
     python scripts/ui_probe.py bench   [--devices 500] [--rounds 20] [--frontend DIR]
-    python scripts/ui_probe.py survive [--devices 80]   [--pushes 100] [--frontend DIR]
-    python scripts/ui_probe.py layout  [--devices 40]   [--frontend DIR]
+    python scripts/ui_probe.py survive [--devices 120] [--pushes 100] [--frontend DIR]
+    python scripts/ui_probe.py layout  [--devices 40]  [--frontend DIR]
 
 Serves the frontend folder (and tests/panel/browser_probe.js) on 127.0.0.1 only, starts one
 headless Chrome with a throw-away profile, talks to it over the DevTools websocket on loopback
@@ -214,7 +214,7 @@ def main() -> None:
     elif a.mode == "layout":
         res = asyncio.run(run_layout(Path(a.frontend), a.devices or 40, exe))
     else:
-        res = asyncio.run(run_survive(Path(a.frontend), a.devices or 80, a.pushes, exe))
+        res = asyncio.run(run_survive(Path(a.frontend), a.devices or 120, a.pushes, exe))
     res["seconds"] = round(time.time() - t0, 1)
     print(json.dumps(res, indent=1))
 
