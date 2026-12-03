@@ -9,6 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from unihome.net import mqtt as M
+from tests.helpers import stream_reader
 
 from .strategies import mutate
 
@@ -98,12 +99,7 @@ def test_topic_matches_properties(fparts, tparts):
         assert M.topic_matches(flt, topic) == (flt == topic)
 
 
-def _reader(data: bytes, eof: bool = True) -> asyncio.StreamReader:
-    r = asyncio.StreamReader()
-    r.feed_data(data)
-    if eof:
-        r.feed_eof()
-    return r
+_reader = stream_reader
 
 
 @given(st.binary(max_size=40), st.integers(0, 64))

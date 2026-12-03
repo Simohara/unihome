@@ -26,9 +26,7 @@ import inspect
 import ipaddress
 import logging
 import os
-import shutil
 import ssl
-import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 
@@ -39,6 +37,10 @@ try:
 except ImportError:
     class _CertsUnavailable(Exception):  # type: ignore[no-redef]
         pass
+
+# one PEM splitter and one in-memory chain loader for the hub certs (shared with central_mips)
+from unihome.transports.central_mips.certs import _pem_cert_blocks as _pem_blocks  # noqa: E402
+from unihome.transports.central_mips.certs import load_cert_chain_pem  # noqa: E402
 
 
 class CertPinMismatchError(_CertsUnavailable):
@@ -181,17 +183,7 @@ def _client_ctx_for_fetch(bundle: Any) -> ssl.SSLContext:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     if bundle is not None and getattr(bundle, "cert_pem", b"") and getattr(bundle, "key_pem", b""):
-        tmp = tempfile.mkdtemp(prefix="unihome-pin-")
-        try:
-            os.chmod(tmp, 0o700)
-            cpath, kpath = os.path.join(tmp, "c.pem"), os.path.join(tmp, "k.pem")
-            for path, data in ((cpath, bundle.cert_pem), (kpath, bundle.key_pem)):
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(data)
-            ctx.load_cert_chain(cpath, kpath)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        load_cert_chain_pem(ctx, bundle.cert_pem, bundle.key_pem, prefix="unihome-pin-")
     return ctx
 
 
@@ -223,19 +215,6 @@ async def fetch_peer_ca(host: str, port: int, bundle: Any, timeout: float = 5.0)
 # C=CN, EC P-256, valid 2016-2066). We do not ship it; we recognise it by the SHA-256 of
 # its DER bytes and accept it from any local source that holds it.
 MIJIA_ROOT_DER_SHA256 = "0efa59bd969170149136a494c735d2fabad3bddf28345c0d3435e9b337be8bbe"
-
-
-def _pem_blocks(data: bytes) -> list[bytes]:
-    out, cur = [], []
-    for line in data.decode("ascii", "ignore").splitlines():
-        if "BEGIN CERTIFICATE" in line:
-            cur = [line]
-        elif cur:
-            cur.append(line)
-            if "END CERTIFICATE" in line:
-                out.append(("\n".join(cur) + "\n").encode("ascii"))
-                cur = []
-    return out
 
 
 def mijia_root_from(data: bytes | str | None) -> bytes:

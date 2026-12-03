@@ -5,6 +5,7 @@ import asyncio
 
 from unihome.core.types import TransportKind
 
+from tests.helpers import wait_until
 from tests.ha.conftest import light_info, plug_info
 from .conftest import Clock, counting
 
@@ -13,10 +14,7 @@ STATE = {("1001", 2, 1): True, ("1001", 2, 2): 50, ("1002", 2, 1): False}
 
 async def _until(pred, timeout=5.0):
     """Poll until `pred()` is true; fails after `timeout` seconds (an upper bound, not a delay)."""
-    end = asyncio.get_running_loop().time() + timeout
-    while not pred():
-        assert asyncio.get_running_loop().time() < end, "condition not reached"
-        await asyncio.sleep(0.005)
+    await wait_until(pred, timeout, step=0.005)
 
 
 async def _setup(harness):
@@ -61,6 +59,12 @@ async def test_reconnect_reads_every_device_once_within_2s(hass, harness):
 async def test_silent_device_gets_one_read(hass, harness):
     rt, t = await _setup(harness)
     reads = rt.supervisor.reads
+    # the boot connect is seen at once (health callback, R11 events1): drop its queued batch
+    if reads._handle is not None:
+        reads._handle.cancel()
+        reads._handle = None
+    reads._pending.clear()
+    reads._pending_boot.clear()
     clock = Clock(1000.0)
     reads.clock = clock
     reads.boot_read.clear()

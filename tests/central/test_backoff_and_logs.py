@@ -100,8 +100,8 @@ async def test_reconnect_logs_throttled_and_reset_on_recovery(pki, caplog, monke
     assert "(1)" in new_warns[0].getMessage()
 
 
-async def test_backoff_escalates_for_large_reconnect_max(pki, monkeypatch):
-    t = _make_transport(pki, reconnect_min=6.0, reconnect_max=60.0)
+async def _sleeps_of_ten_failures(t, monkeypatch) -> list[float]:
+    """Run the supervisor through 10 failed connects (then stop) and return its back-off sleeps."""
     sleeps: list[float] = []
     attempts = 0
 
@@ -117,8 +117,13 @@ async def test_backoff_escalates_for_large_reconnect_max(pki, monkeypatch):
 
     monkeypatch.setattr(t, "_connect_once", fake_connect_once)
     monkeypatch.setattr(cm_mod.asyncio, "sleep", record_sleep)
-
     await t._supervise()
+    return sleeps
+
+
+async def test_backoff_escalates_for_large_reconnect_max(pki, monkeypatch):
+    t = _make_transport(pki, reconnect_min=6.0, reconnect_max=60.0)
+    sleeps = await _sleeps_of_ten_failures(t, monkeypatch)
     # After >= 5 consecutive failures, sleep escalates above 60.0 up to 300.0s.
     assert any(s > 60.0 for s in sleeps)
     assert max(sleeps) <= 300.0
@@ -127,23 +132,7 @@ async def test_backoff_escalates_for_large_reconnect_max(pki, monkeypatch):
 
 async def test_backoff_stays_bounded_for_small_test_reconnect_max(pki, monkeypatch):
     t = _make_transport(pki, reconnect_min=0.01, reconnect_max=0.05)
-    sleeps: list[float] = []
-    attempts = 0
-
-    async def fake_connect_once():
-        nonlocal attempts
-        attempts += 1
-        if attempts >= 10:
-            t._stopping = True
-        raise TransportError("offline")
-
-    async def record_sleep(delay: float) -> None:
-        sleeps.append(delay)
-
-    monkeypatch.setattr(t, "_connect_once", fake_connect_once)
-    monkeypatch.setattr(cm_mod.asyncio, "sleep", record_sleep)
-
-    await t._supervise()
+    sleeps = await _sleeps_of_ten_failures(t, monkeypatch)
     # Spread jitter max is 1.2 * reconnect_max = 0.06
     assert sleeps
     assert max(sleeps) <= 0.05 * 1.2 + 1e-9

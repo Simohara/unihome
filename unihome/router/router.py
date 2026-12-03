@@ -68,6 +68,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from unihome.core.bus import AVAILABILITY, EVENT, PROP, EventBus
+from unihome.core.codes import ACTION_AMBIGUOUS_CODES, ACTION_UNSUPPORTED_CODES, UNSUPPORTED_CODES
 from unihome.core.types import ActionCall, Event, PropKey, PropValue, TransportKind, is_write_ok
 from unihome.transports.base import (
     DEVICE_OFFLINE_CODES, AmbiguousTransportError, DeviceOffline, NotSupported, Transport, TransportError,
@@ -84,9 +85,9 @@ T = TypeVar("T")
 ROUTER_ERROR = -1  # PropValue.code for a prop the router could not get/set
 _NO_CAP_HOLD = 10.0  # guard / stall hold (s) for a path without a timeout cap
 # MIoT error codes indicating this path cannot support/map the target vs unreachable/timeout.
-_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001})
-_ACTION_UNSUPPORTED_CODES = _UNSUPPORTED_CODES | frozenset({-704042011, -704083036})
-_AMBIGUOUS_ACTION_CODES = frozenset({-10006, -4020, -704220043, -704030013, -704040002, -705201013})
+_UNSUPPORTED_CODES = UNSUPPORTED_CODES
+_ACTION_UNSUPPORTED_CODES = ACTION_UNSUPPORTED_CODES
+_AMBIGUOUS_ACTION_CODES = ACTION_AMBIGUOUS_CODES
 _PATH_FAIL_CODES = frozenset({-10006, -704042011, -704083036, -704001})
 
 #: Operations the router learns separately. ``event`` is observed on the bus, never routed.

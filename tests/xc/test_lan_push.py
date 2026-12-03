@@ -12,6 +12,7 @@ from unihome.core.bus import EventBus
 from unihome.core.types import DeviceInfo, PropKey, TransportKind
 from unihome.transports.miio_lan import MiioLanTransport
 from unihome.transports.miio_lan import push as PU
+from tests.helpers import wait_until
 
 from .fake_push_device import FAKE_TOKEN, PushDevice
 
@@ -24,11 +25,7 @@ def fast(monkeypatch):
 
 
 async def until(pred, timeout=3.0):
-    end = time.monotonic() + timeout
-    while not pred():
-        if time.monotonic() > end:
-            raise AssertionError("condition not met")
-        await asyncio.sleep(0.01)
+    await wait_until(pred, timeout, msg="condition not met", clock=time.monotonic)
 
 
 def info(dev, did="77"):

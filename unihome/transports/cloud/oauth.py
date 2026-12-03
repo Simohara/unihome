@@ -44,9 +44,20 @@ async def _json_body(r: Any, what: str) -> Any:
 
 
 class _SessionOwner:
+    #: ``kind`` of the stored token this client owns; :meth:`_load` ignores any other kind.
+    _TOKEN_KIND = ""
+
     def __init__(self, session: aiohttp.ClientSession | None) -> None:
         self._session = session
         self._own = session is None
+
+    async def _load(self) -> None:
+        """Read the stored token once (needs ``store``, ``_token`` and ``_loaded``)."""
+        if not self._loaded:
+            data = await self.store.load()
+            if data and data.get("kind") == self._TOKEN_KIND:
+                self._token = data
+            self._loaded = True
 
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -70,6 +81,8 @@ class OAuthClient(_SessionOwner):
     ``client_id`` / ``redirect_uri`` are the app registration values; there is
     deliberately no built-in default.
     """
+
+    _TOKEN_KIND = "oauth"
 
     def __init__(
         self,
@@ -117,13 +130,6 @@ class OAuthClient(_SessionOwner):
         await self._token_request({"code": code})
 
     # ---- token lifecycle ----
-    async def _load(self) -> None:
-        if not self._loaded:
-            data = await self.store.load()
-            if data and data.get("kind") == "oauth":
-                self._token = data
-            self._loaded = True
-
     @property
     def has_token(self) -> bool:
         return bool(self._token and self._token.get("access_token"))

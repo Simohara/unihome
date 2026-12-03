@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import abc
+import logging
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from unihome.core.bus import EventBus
 from unihome.core.types import (
+    HEALTH_WATCHED,
     ActionCall,
     DeviceInfo,
     PropKey,
@@ -16,6 +18,8 @@ from unihome.core.types import (
     TransportKind,
 )
 from unihome.net.engine import record_error, record_rtt
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -66,6 +70,59 @@ class Transport(abc.ABC):
     def __init__(self, bus: EventBus) -> None:
         self.bus = bus
         self.health = TransportHealth(kind=self.kind)
+
+    # health-change notification (R11 events1). ``health`` is a property so a subclass that
+    # assigns a new health object keeps its subscribers.
+    @property
+    def health(self) -> TransportHealth:
+        try:
+            return self.__dict__["_health"]
+        except KeyError:
+            raise AttributeError("health") from None
+
+    @health.setter
+    def health(self, value: TransportHealth) -> None:
+        old = self.__dict__.get("_health")
+        self.__dict__["_health"] = value
+        if old is value or not self.__dict__.get("_health_cbs"):
+            return
+        if old is not None and hasattr(old, "remove_listener"):
+            old.remove_listener(self._health_changed)
+        if hasattr(value, "add_listener"):
+            value.add_listener(self._health_changed)
+        if old is None or any(getattr(old, f, None) != getattr(value, f, None) for f in HEALTH_WATCHED):
+            self._health_changed(value, "health")
+
+    def on_health_change(self, cb: Callable[[Transport, str], None]) -> Callable[[], None] | None:
+        """Call ``cb(transport, field)`` right after ``health.connected``, ``health.state`` or
+        ``health.last_error`` changes value (``field`` is ``"health"`` when the whole health
+        object was replaced). Runs synchronously in the writer's context, so keep it short.
+        Returns the unsubscribe function, or ``None`` when this health object cannot notify
+        (the caller then has to poll)."""
+        h = self.__dict__.get("_health")
+        if not hasattr(h, "add_listener"):
+            return None
+        cbs: list = self.__dict__.setdefault("_health_cbs", [])
+        if not cbs:
+            h.add_listener(self._health_changed)
+        cbs.append(cb)
+
+        def unsubscribe() -> None:
+            if cb in cbs:
+                cbs.remove(cb)
+            if not cbs:
+                cur = self.__dict__.get("_health")
+                if hasattr(cur, "remove_listener"):
+                    cur.remove_listener(self._health_changed)
+
+        return unsubscribe
+
+    def _health_changed(self, _health: object, field: str) -> None:
+        for cb in tuple(self.__dict__.get("_health_cbs") or ()):
+            try:
+                cb(self, field)
+            except Exception:  # a subscriber must never break the transport
+                _LOG.debug("health subscriber failed", exc_info=True)
 
     # lifecycle
     @abc.abstractmethod

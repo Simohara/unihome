@@ -6,18 +6,13 @@ import re
 from pathlib import Path
 
 from custom_components.unihome.const import SERVICES
+from tests.helpers import shape
 
 ROOT = Path(__file__).parents[2] / "custom_components" / "unihome"
 
 
 def load(name: str) -> dict:
     return json.loads((ROOT / name).read_text(encoding="utf-8"))
-
-
-def shape(o):
-    if isinstance(o, dict):
-        return {k: shape(v) for k, v in o.items()}
-    return type(o).__name__
 
 
 def placeholders(o, path=""):

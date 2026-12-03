@@ -3,6 +3,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._bootstrap import ensure_core_importable
+
+ensure_core_importable()
+
+# one region list for the login form, the settings check and the cloud client (data only)
+from unihome.core.codes import CLOUD_REGIONS  # noqa: E402,F401
+
 DOMAIN = "unihome"
 
 CONF_MODE = "mode"
@@ -96,7 +103,6 @@ TRANSPORT_KINDS: tuple[str, ...] = (
     "cloud_http",
 )
 
-CLOUD_REGIONS: tuple[str, ...] = ("cn", "de", "sg", "us", "ru", "i2")
 LOG_LEVELS: tuple[str, ...] = ("debug", "info", "warning", "error")
 
 # Every setting has a default. Stored in ConfigEntry.options, edited only in the panel.

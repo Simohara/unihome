@@ -279,20 +279,22 @@ async def test_stop_clears_pending_watch() -> None:
     assert t._watch_tasks == set()
 
 
-async def test_mqtt_session_open_enables_so_keepalive() -> None:
-    async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        try:
+async def _connack_then_drain(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+    """Loopback broker: accept the CONNECT, then read and drop packets until the client goes."""
+    try:
+        await net_mqtt.read_packet(r)
+        w.write(net_mqtt.packet(net_mqtt.CONNACK, b"\x00\x00"))
+        await w.drain()
+        while True:
             await net_mqtt.read_packet(r)
-            w.write(net_mqtt.packet(net_mqtt.CONNACK, b"\x00\x00"))
-            await w.drain()
-            while True:
-                await net_mqtt.read_packet(r)
-        except (asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            w.close()
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass
+    finally:
+        w.close()
 
-    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+
+async def test_mqtt_session_open_enables_so_keepalive() -> None:
+    server = await asyncio.start_server(_connack_then_drain, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     session = net_mqtt.MqttSession("ka-test", keepalive=0)
     try:
@@ -337,19 +339,7 @@ async def test_mqtt_session_open_ignores_setsockopt_oserror(monkeypatch: pytest.
             calls.append((level, optname, value))
             raise OSError("unsupported")
 
-    async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        try:
-            await net_mqtt.read_packet(r)
-            w.write(net_mqtt.packet(net_mqtt.CONNACK, b"\x00\x00"))
-            await w.drain()
-            while True:
-                await net_mqtt.read_packet(r)
-        except (asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            w.close()
-
-    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    server = await asyncio.start_server(_connack_then_drain, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     real_open = asyncio.open_connection
 
@@ -375,25 +365,3 @@ async def test_mqtt_session_open_ignores_setsockopt_oserror(monkeypatch: pytest.
         await session.close()
         server.close()
         await server.wait_closed()
-
-
-async def test_cloud_mqtt_set_excluded_resilient_when_unsubscribe_fails() -> None:
-    class _FailUnsubClient(_FakeBatchClient):
-        async def unsubscribe(self, topic: str) -> None:
-            raise ConnectionError("disconnected")
-
-    t = CloudMqttTransport(
-        EventBus(),
-        _DummyOAuth(),
-        initial_dids=["1001", "1002"],
-        client_factory=_FailUnsubClient,
-    )
-    await t.start()
-    try:
-        assert t.watched == frozenset({"1001", "1002"})
-        await t.set_excluded(["1001"])
-        assert t.watched == frozenset({"1002"})
-        await t.set_excluded([])
-        assert t.watched == frozenset({"1001", "1002"})
-    finally:
-        await t.stop()

@@ -29,6 +29,8 @@ import struct
 from dataclasses import dataclass
 from typing import Any
 
+from unihome.core.codes import LOCK_ACTIONS
+
 PROPS: dict[str, tuple[int, int]] = {
     "temperature": (2, 1),
     "humidity": (2, 2),
@@ -63,11 +65,6 @@ EVENTS: dict[str, tuple[int, int]] = {
 }
 
 BUTTON_PRESS = {0: "single", 1: "double", 2: "long", 3: "triple"}
-LOCK_ACTIONS = {
-    0: "unlock_outside", 1: "lock", 2: "anti_lock_on", 3: "anti_lock_off",
-    4: "unlock_inside", 5: "lock_inside", 6: "child_lock_on", 7: "child_lock_off",
-    8: "lock_outside", 15: "abnormal",
-}
 LOCK_METHODS = {
     0: "bluetooth", 1: "password", 2: "biometrics", 3: "key", 4: "turntable",
     5: "nfc", 6: "one_time_password", 7: "two_step", 8: "coercion",

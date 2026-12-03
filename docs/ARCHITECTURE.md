@@ -37,6 +37,26 @@ Default priority (lower = tried first), measured latency can reorder within 2x:
 * `unihome/transports/base.py` - `Transport` ABC. Every transport implements it.
 * `unihome/core/bus.py` - `EventBus` for push updates (props, events, availability).
 
+### Health-change callback (R11 events1, approved by the conductor)
+
+* `TransportHealth` (core and the `transports/base.py` subclass) calls its listeners
+  (`health.add_listener(cb) -> remove`, `cb(health, field)`) right after `connected`,
+  `state` or `last_error` takes a *different* value (`HEALTH_WATCHED`). Writing the same
+  value calls nobody; other fields (`rtt_ms_ewma`, `errors`, `last_ok`, ...) never notify.
+  Listeners are not dataclass fields: `asdict`, `repr`, equality, copies and pickles do
+  not carry them. A failing listener is logged at debug and never reaches the writer.
+* `Transport.on_health_change(cb) -> unsubscribe | None`, `cb(transport, field)`. Every
+  transport fires it with no code of its own, because `Transport.health` is a property:
+  a subclass that assigns a new health object keeps its subscribers (`field == "health"`
+  when the replacement changed a watched value). `None` means the health object cannot
+  notify (a duck-typed stand-in); the caller then polls.
+* Callbacks run synchronously in the writer's context. The HA supervisor records a drop
+  at once, hops to the HA loop if the write came from another thread, and looks at all
+  paths on the next loop turn (one look per burst). With every path notifying it arms no
+  periodic health timer: only the silence check (`SILENCE_CHECK_S`) and the central-hub
+  grace deadline remain. Path Health (panel `status`) is pushed within `PUSH_COALESCE_S`
+  of a change while the panel is open.
+
 ## Lane ownership
 
 Each lane owns ONLY its directory plus its tests under `tests/<lane>/`.

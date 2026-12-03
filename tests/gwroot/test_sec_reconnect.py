@@ -7,6 +7,7 @@ from unihome.core.bus import AVAILABILITY
 from unihome.core.types import DeviceInfo, TransportKind
 from unihome.transports.gateway_root.mqtt import AsyncMqttClient
 from unihome.transports.gateway_root.mqtt_bridge import GatewayRootConfig, GatewayRootTransport
+from tests.helpers import wait_until
 
 from .conftest import FakeMqttClient
 
@@ -42,10 +43,7 @@ def _t(bus, client, **kw):
 
 
 async def _until(pred, timeout=2.0):
-    deadline = asyncio.get_running_loop().time() + timeout
-    while not pred():
-        assert asyncio.get_running_loop().time() < deadline, "timed out"
-        await asyncio.sleep(0.005)
+    await wait_until(pred, timeout, step=0.005, msg="timed out")
 
 
 async def test_g1_lost_connection_marks_offline_then_recovers(bus):

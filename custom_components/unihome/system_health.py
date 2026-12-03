@@ -5,20 +5,12 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DOMAIN
+from .ws_common import _runtime
 
 
 @callback
 def async_register(hass: HomeAssistant, register: Any) -> None:
     register.async_register_info(system_health_info)
-
-
-def _runtime(hass: HomeAssistant) -> Any:
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        rt = getattr(entry, "runtime_data", None)
-        if rt is not None:
-            return rt
-    return None
 
 
 async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:

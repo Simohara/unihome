@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from unihome.core import bus as busmod
@@ -51,6 +52,23 @@ async def _push_latency(bus: EventBus, trigger, n: int, match=lambda pv: True, w
     return out
 
 
+
+async def _ops(sz: Sizes, **fns: Callable[[], Awaitable[Any]]) -> dict[str, Any]:
+    """``{name: summary}`` of each call, measured one after the other in the given order."""
+    return {name: summarize(await measure(fn, sz.n, sz.warm)) for name, fn in fns.items()}
+
+
+async def _push(bus: EventBus, trigger, sz: Sizes, key: PropKey | None = None) -> dict[str, float]:
+    """Summary of :func:`_push_latency` for ``sz.n`` pushes (only ``key`` counts when given)."""
+    if key is None:
+        return summarize(await _push_latency(bus, trigger, sz.n))
+    return summarize(await _push_latency(bus, trigger, sz.n, match=lambda pv: pv.key == key))
+
+
+async def _idle(sz: Sizes) -> dict[str, float]:
+    return await idle_probe(0.5 if sz.n < 50 else 1.0)
+
+
 # --------------------------------------------------------------------- xiaomihub
 async def bench_xiaomihub(sz: Sizes) -> dict[str, Any]:
     from tests.xhub.fakes import FakeBroker, FakeHub
@@ -86,21 +104,16 @@ async def bench_xiaomihub(sz: Sizes) -> dict[str, Any]:
         async def action():
             await t.call_action(ActionCall("5001", 5, 1))
 
-        res = {
-            "set_confirmed": summarize(await measure(set_confirmed, sz.n, sz.warm)),
-            "get_cached": summarize(await measure(get_cached, sz.n, sz.warm)),
-            "action_publish": summarize(await measure(action, sz.n, sz.warm)),
-        }
+        res = await _ops(sz, set_confirmed=set_confirmed, get_cached=get_cached, action_publish=action)
         j = {"v": 0}
 
         async def trig(_):
             j["v"] += 1
             hub.state("5001", {"rssi": -50, "s2_p2": j["v"]})
 
-        res["push_to_bus"] = summarize(await _push_latency(
-            bus, trig, sz.n, match=lambda pv: pv.key == PropKey("5001", 2, 2)))
+        res["push_to_bus"] = await _push(bus, trig, sz, PropKey("5001", 2, 2))
         res["start_ms"] = round(start_ms, 1)
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res["idle_1s"] = await _idle(sz)
         return res
     finally:
         await t.stop()
@@ -153,12 +166,8 @@ async def bench_gateway_root(sz: Sizes) -> dict[str, Any]:
         async def action():
             await t.call_action(ActionCall("lumi.a", 3, 1))
 
-        res = {
-            "get_cold": summarize(await measure(get_cold, sz.n, sz.warm)),
-            "get_cached": summarize(await measure(get_cached, sz.n, sz.warm)),
-            "set_echoed": summarize(await measure(set_echoed, sz.n, sz.warm)),
-            "action_publish": summarize(await measure(action, sz.n, sz.warm)),
-        }
+        res = await _ops(sz, get_cold=get_cold, get_cached=get_cached, set_echoed=set_echoed,
+                         action_publish=action)
         j = {"v": 0}
 
         async def trig(_):
@@ -166,10 +175,9 @@ async def bench_gateway_root(sz: Sizes) -> dict[str, Any]:
             broker.inject("zigbee/recv", {"cmd": "report", "did": "lumi.a",
                                           "mi_spec": [{"siid": 9, "piid": 9, "value": j["v"]}]})
 
-        res["push_to_bus"] = summarize(await _push_latency(
-            bus, trig, sz.n, match=lambda pv: pv.key == PropKey("lumi.a", 9, 9)))
+        res["push_to_bus"] = await _push(bus, trig, sz, PropKey("lumi.a", 9, 9))
         res["start_ms"] = round(start_ms, 1)
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res["idle_1s"] = await _idle(sz)
         return res
     finally:
         await t.stop()
@@ -217,21 +225,15 @@ async def bench_central_mips(sz: Sizes) -> dict[str, Any]:
         async def action():
             await t.call_action(ActionCall("1001", 3, 1, (1, 2)))
 
-        res = {
-            "get_1": summarize(await measure(get1, sz.n, sz.warm)),
-            "get_2": summarize(await measure(get2, sz.n, sz.warm)),
-            "set_1": summarize(await measure(set1, sz.n, sz.warm)),
-            "action": summarize(await measure(action, sz.n, sz.warm)),
-        }
+        res = await _ops(sz, get_1=get1, get_2=get2, set_1=set1, action=action)
         j = {"v": 0}
 
         async def trig(_):
             j["v"] += 1
             await hub.notify("1001", "property", "2.1", {"did": "1001", "siid": 2, "piid": 1, "value": j["v"]})
 
-        res["push_to_bus"] = summarize(await _push_latency(
-            bus, trig, sz.n, match=lambda pv: pv.key == PropKey("1001", 2, 1)))
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res["push_to_bus"] = await _push(bus, trig, sz, PropKey("1001", 2, 1))
+        res["idle_1s"] = await _idle(sz)
         res["start_ms"] = round(start_ms, 1)
         res["test_pki_gen_ms"] = round(pki_ms, 1)
         res["tls"] = "TLS 1.2+ loopback, ECDSA P-256 certs"
@@ -285,13 +287,8 @@ async def bench_miio_lan(sz: Sizes) -> dict[str, Any]:
             await t.call_action(ActionCall(did, 3, 1, (1, 2)))
 
         req0 = len(dev.requests)
-        res = {
-            "get_1": summarize(await measure(get1, sz.n, sz.warm)),
-            "get_16_one_packet": summarize(await measure(get16, sz.n, sz.warm)),
-            "get_40_three_packets": summarize(await measure(get40, sz.n, sz.warm)),
-            "set_1": summarize(await measure(set1, sz.n, sz.warm)),
-            "action": summarize(await measure(action, sz.n, sz.warm)),
-        }
+        res = await _ops(sz, get_1=get1, get_16_one_packet=get16, get_40_three_packets=get40, set_1=set1,
+                         action=action)
         res["udp_requests_sent"] = len(dev.requests) - req0
         # R3 (H5): packets of one get in flight together with max_inflight=2, on loopback and
         # with a fake 5 ms device reply delay (a LAN round trip is 5 to 30 ms)
@@ -314,7 +311,7 @@ async def bench_miio_lan(sz: Sizes) -> dict[str, Any]:
             await t2.stop()
         res["first_request_with_handshake_ms"] = round(first_ms, 3)
         res["start_ms"] = round(start_ms, 1)
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res["idle_1s"] = await _idle(sz)
         return res
     finally:
         await t.stop()
@@ -369,15 +366,10 @@ async def bench_cloud_http(sz: Sizes) -> dict[str, Any]:
         async def action():
             await t.call_action(ActionCall("1001", 3, 1, (1,)))
 
-        res = {
-            "get_1": summarize(await measure(get1, sz.n, sz.warm)),
-            "get_2": summarize(await measure(get2, sz.n, sz.warm)),
-            "set_1": summarize(await measure(set1, sz.n, sz.warm)),
-            "action": summarize(await measure(action, sz.n, sz.warm)),
-            "start_ms": round(start_ms, 1),
-            "note": "loopback HTTP, no TLS, no real cloud latency; adds only client-side cost",
-        }
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res = await _ops(sz, get_1=get1, get_2=get2, set_1=set1, action=action)
+        res["start_ms"] = round(start_ms, 1)
+        res["note"] = "loopback HTTP, no TLS, no real cloud latency; adds only client-side cost"
+        res["idle_1s"] = await _idle(sz)
         return res
     finally:
         await t.stop()
@@ -414,9 +406,8 @@ async def bench_cloud_mqtt(sz: Sizes) -> dict[str, Any]:
                 "device/1001/up/properties_changed/2/1",
                 json.dumps({"params": {"did": "1001", "siid": 2, "piid": 1, "value": j["v"]}}).encode(), 0)
 
-        res = {"push_to_bus": summarize(await _push_latency(bus, trig, sz.n)),
-               "start_ms": round(start_ms, 1)}
-        res["idle_1s"] = await idle_probe(0.5 if sz.n < 50 else 1.0)
+        res = {"push_to_bus": await _push(bus, trig, sz), "start_ms": round(start_ms, 1)}
+        res["idle_1s"] = await _idle(sz)
         return res
     finally:
         await t.stop()

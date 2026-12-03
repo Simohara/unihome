@@ -7,17 +7,9 @@ import pytest
 
 from unihome.net import mqtt as m
 from unihome.net.backoff import Backoff
+from tests.helpers import wait_until as until
 
 from .broker import Broker
-
-
-async def until(cond, timeout: float = 3.0) -> None:
-    loop = asyncio.get_running_loop()
-    end = loop.time() + timeout
-    while not cond():
-        if loop.time() > end:
-            raise AssertionError("condition not reached")
-        await asyncio.sleep(0.01)
 
 
 @pytest.fixture

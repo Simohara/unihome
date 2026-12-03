@@ -17,14 +17,14 @@ from unihome.net import mqtt as _n
 from unihome.net.backoff import Backoff
 from unihome.net.mqtt import MqttError, topic_matches  # noqa: F401  (re-exported)
 
+# packet types as the type nibble (the fake broker in tests speaks this form), re-exported
+from unihome.net.mqtt_nibble import (  # noqa: F401
+    CONNACK, CONNECT, DISCONNECT, MAX_PACKET, PINGREQ, PINGRESP, PUBACK, PUBLISH, SUBACK, SUBSCRIBE,
+    UNSUBACK, UNSUBSCRIBE, packet, read_packet,
+)
+
 _LOG = logging.getLogger(__name__)
 
-# packet types as the type nibble (the fake broker in tests speaks this form)
-CONNECT, CONNACK, PUBLISH, PUBACK = 1, 2, 3, 4
-SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK = 8, 9, 10, 11
-PINGREQ, PINGRESP, DISCONNECT = 12, 13, 14
-
-MAX_PACKET = 1 << 20  # refuse anything above 1 MiB
 
 
 @dataclass(slots=True)
@@ -43,15 +43,6 @@ MessageHandler = Callable[[Message], None | Awaitable[None]]
 
 encode_len = _n.encode_remaining_length
 enc_str = _n.mqtt_string
-
-
-def packet(ptype: int, flags: int, body: bytes) -> bytes:
-    return _n.packet((ptype << 4) | flags, body)
-
-
-async def read_packet(reader: asyncio.StreamReader) -> tuple[int, int, bytes]:
-    hdr, body = await _n.read_packet(reader, MAX_PACKET)
-    return hdr >> 4, hdr & 0x0F, body
 
 
 def parse_publish(flags: int, body: bytes) -> tuple[Message, int | None]:

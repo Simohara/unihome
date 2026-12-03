@@ -1,19 +1,11 @@
-import asyncio
-
 import pytest
 
 from unihome.daemon.app import Daemon
 from unihome.daemon.config import parse_config
 from unihome.daemon.demo import demo_stack_factory
+from tests.helpers import wait_until as until  # noqa: F401  (used by the daemon tests)
 
 from .fake_broker import FakeBroker
-
-
-async def until(pred, timeout=3.0):
-    end = asyncio.get_running_loop().time() + timeout
-    while not pred():
-        assert asyncio.get_running_loop().time() < end, "condition not reached"
-        await asyncio.sleep(0.01)
 
 
 @pytest.fixture

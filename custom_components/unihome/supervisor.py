@@ -1,8 +1,13 @@
 """Keeps HA's view of the devices honest while paths come and go.
 
-One small timer (``TICK_S``, ``CALM_TICK_S`` once every path has been up for a few looks and no
-read is queued; any device, availability or device-list event brings the fast interval back at
-once) watches every router path's health. From what it sees:
+Every router path tells the supervisor when its health changes (``Transport.on_health_change``,
+R11 events1): a drop is recorded the moment it happens and a look at all paths follows on the
+next loop turn. With every path able to notify, the only timer left is the one-minute silence
+check and, while an active central hub is down, its grace deadline: an idle home needs no
+periodic health look. A path that cannot notify (a duck-typed stand-in) is polled the old way:
+``TICK_S``, ``CALM_TICK_S`` once every path has been up for a few looks and no read is queued;
+any device, availability or device-list event brings the fast interval back at once.
+From what it sees:
 
 * :class:`PathWatch` notices a path that came back and remembers when it was last seen down;
 * :class:`ReadScheduler` re-reads devices after a reconnect and devices that went quiet for
@@ -20,6 +25,7 @@ import asyncio
 import collections
 import logging
 import statistics
+import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -28,7 +34,7 @@ from .stack_adapter import kind_str
 
 _LOG = logging.getLogger(__name__)
 
-TICK_S = 1.0                    # path health check
+TICK_S = 1.0                    # path health look for paths that cannot notify (and after wake())
 CALM_TICK_S = 5.0               # ... while every path has been up and nothing is queued (R10 perf5)
 CALM_AFTER = 5                  # consecutive quiet looks before the slow interval starts
 RECONNECT_READ_DELAY_S = 0.5    # gather devices of a path that came back, then read (< 2 s)
@@ -101,6 +107,45 @@ class PathWatch:
             if not up:
                 self.kind_down_seen[kind] = now
         return back
+
+    def note(self, t: Any) -> None:
+        """A path reported a change of ``health.connected`` (push, between looks).
+
+        A drop is recorded at once, so an outage shorter than the look interval still counts:
+        the next :meth:`observe` reports the path as back. When the last instance of a kind
+        comes back, the replay bound moves to that moment (everything stamped before it was
+        sent while the kind was down)."""
+        key = id(t)
+        now = self.clock()
+        kind = kind_str(getattr(t, "kind", "?"))
+        self._kind_of[key] = kind
+        up = bool(getattr(getattr(t, "health", None), "connected", False))
+        if up:
+            if self._up.get(key) is False:
+                self._down_seen[key] = now
+                if self._kind_all_down(kind):
+                    self.kind_down_seen[kind] = now
+            return
+        # the outage clock (``down_for``) starts at the look that follows on the next loop
+        # turn, as it did when every look came from the timer
+        self._up[key] = False
+        self._down_seen[key] = now
+        if self._kind_all_down(kind):
+            self.kind_down_seen[kind] = now
+
+    def _kind_all_down(self, kind: str) -> bool:
+        return not any(self._up.get(k) for k, kd in self._kind_of.items() if kd == kind)
+
+    def forget(self, t: Any) -> None:
+        """Drop the records of a path that left the router (rescan, rebuild)."""
+        key = id(t)
+        for d in (self._up, self._down_seen, self._down_since, self._kind_of):
+            d.pop(key, None)
+        self._ever_up.discard(key)
+
+    def down_since(self, t: Any) -> float | None:
+        """Clock value the current outage of ``t`` started at, or ``None`` when it is up."""
+        return self._down_since.get(id(t))
 
     def all_up(self) -> bool:
         """True when the last look found every path up (also with no path at all)."""
@@ -406,10 +451,17 @@ class Supervisor:
         self._quiet = 0                       # consecutive looks with every path up and nothing queued
         self._stopped = False
         self.cert_error: str = ""             # set by report_cert_renewal()
+        # id(transport) -> (transport, unsubscribe or None when the path cannot notify)
+        self._subs: dict[int, tuple[Any, Callable[[], None] | None]] = {}
+        self._polled = True                   # some path cannot notify: keep the polling timer
+        self._look_handle: asyncio.Handle | None = None
+        self._loop_thread = threading.get_ident()
+        self.looks = 0                        # looks at all paths (timer or health change)
 
     def start(self) -> None:
         self._stopped = False
         self.reads._stopped = False
+        self._loop_thread = threading.get_ident()      # start() runs on the HA loop
         self.tick()
 
     def stop(self) -> None:
@@ -417,7 +469,97 @@ class Supervisor:
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
+        if self._look_handle is not None:
+            self._look_handle.cancel()
+            self._look_handle = None
+        for _t, unsub in self._subs.values():
+            if unsub is not None:
+                try:
+                    unsub()
+                except Exception:
+                    pass
+        self._subs.clear()
+        self._polled = True
         self.reads.cancel()
+
+    # -- health-change subscriptions
+
+    def _sync_paths(self, paths: list[tuple[str, Any]]) -> None:
+        """Subscribe to paths that joined the router, drop the ones that left."""
+        current: dict[int, Any] = {id(t): t for _, t in paths}
+        for key in [k for k in self._subs if k not in current]:
+            t, unsub = self._subs.pop(key)
+            self.watch.forget(t)
+            if unsub is not None:
+                try:
+                    unsub()
+                except Exception:
+                    pass
+        polled = False
+        for key, t in current.items():
+            if key not in self._subs:
+                unsub = None
+                sub = getattr(t, "on_health_change", None)
+                if callable(sub):
+                    try:
+                        unsub = sub(self._on_health)
+                    except Exception:
+                        unsub = None
+                self._subs[key] = (t, unsub if callable(unsub) else None)
+            if self._subs[key][1] is None:
+                polled = True
+        self._polled = polled
+
+    def _on_health(self, t: Any, field: str) -> None:
+        """``Transport.on_health_change`` callback: note a connect/drop now, look soon."""
+        if self._stopped:
+            return
+        if threading.get_ident() != self._loop_thread:   # written from another thread: hop over
+            try:
+                self.rt.hass.loop.call_soon_threadsafe(self._on_health, t, field)
+            except RuntimeError:
+                pass
+            return
+        if field in ("connected", "health"):
+            self.watch.note(t)
+        hook = getattr(self.rt, "_on_path_health", None)
+        if callable(hook):
+            try:
+                hook(t)
+            except Exception:
+                _LOG.debug("path health hook failed", exc_info=True)
+        self.look_soon()
+
+    def look_soon(self) -> None:
+        """Look at every path on the next loop turn (one look for a burst of changes)."""
+        if self._stopped or self._look_handle is not None:
+            return
+        self._look_handle = self.rt.hass.loop.call_soon(self._look)
+
+    def _look(self) -> None:
+        self._look_handle = None
+        if self._stopped:
+            return
+        try:
+            self._tick()
+        except Exception:
+            _LOG.exception("supervisor tick failed")
+        if self._stopped or self._polled:
+            return                           # the polling timer keeps its own rhythm
+        if self._handle is not None:
+            self._handle.cancel()
+        self._schedule(self._event_delay())
+
+    def _event_delay(self) -> float:
+        """Next deadline when every path notifies: the silence check, or the moment a down
+        active central hub passes its grace period."""
+        now = self.clock()
+        due = self.reads._next_silence
+        for t in self._active_central(self.rt._router_transports()):
+            since = self.watch.down_since(t)
+            if since is not None and since + CENTRAL_DOWN_GRACE_S > now:
+                due = min(due, since + CENTRAL_DOWN_GRACE_S)
+        return max(0.0, due - now)
 
     def tick(self) -> None:
         self._handle = None
@@ -436,7 +578,11 @@ class Supervisor:
 
     def _next_delay(self) -> float:
         """``TICK_S`` unless the home has been quiet: every path up for ``CALM_AFTER`` looks and
-        no read queued. Then the slow interval, but never past the silence check's deadline."""
+        no read queued. Then the slow interval, but never past the silence check's deadline.
+        When every path notifies its health changes: only the deadlines (:meth:`_event_delay`)."""
+        if not self._polled:
+            self._quiet = 0
+            return self._event_delay()
         reads = self.reads
         quiet = self.watch.all_up() and not reads._pending and not reads._pending_boot
         self._quiet = self._quiet + 1 if quiet else 0
@@ -454,17 +600,26 @@ class Supervisor:
         h.cancel()
         self._schedule(TICK_S)
 
-    def _tick(self) -> None:
-        rt = self.rt
-        paths = rt._router_transports()
-        for t, first in self.watch.observe(paths):
-            self.on_path_back(t, boot=first)
-        central = [t for _, t in paths if kind_str(getattr(t, "kind", "")) == "central_mips"]
-        active_central = [
-            t for t in central
+    @staticmethod
+    def _central(paths: list[tuple[str, Any]]) -> list[Any]:
+        return [t for _, t in paths if kind_str(getattr(t, "kind", "")) == "central_mips"]
+
+    def _active_central(self, paths: list[tuple[str, Any]]) -> list[Any]:
+        return [
+            t for t in self._central(paths)
             if not getattr(t, "idle_hub", False)
             and str(getattr(getattr(t, "health", None), "state", "") or "") not in ("disabled", "waiting_certs")
         ]
+
+    def _tick(self) -> None:
+        rt = self.rt
+        paths = rt._router_transports()
+        self.looks += 1
+        self._sync_paths(paths)
+        for t, first in self.watch.observe(paths):
+            self.on_path_back(t, boot=first)
+        central = self._central(paths)
+        active_central = self._active_central(paths)
         if active_central:
             down = [t for t in active_central if self.watch.down_for(t) >= CENTRAL_DOWN_GRACE_S]
             if down and len(down) == len(active_central):

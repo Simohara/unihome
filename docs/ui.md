@@ -198,8 +198,12 @@ These pass straight through to `unihome.transports.gateway_root.panel`:
 ### Settings and logs
 
 * `unihome/settings_get` -> `{options: {...}, schema: [field]}` where a field is
-  `{key, type: "bool"|"int"|"float"|"str"|"select", default, section, section_label?: {zh, en},
-  label?: {zh, en}, help?: {zh, en}, options?: [value | {value, label}], min?, max?, placeholder?, secret?}`.
+  `{key, type: "bool"|"int"|"float"|"str"|"select", default, section, section_label?: {lang: text},
+  label?: {lang: text}, help?: {lang: text}, options?: [value | {value, label}], min?, max?, placeholder?, secret?}`.
+  Every label, help line, section title and auto/on/off choice has one text per panel language
+  (the 13 codes of `LANGS` in `i18n.js`): zh and en next to the field in `settings.py`, the other eleven in
+  `settings_labels.py`. `tests/panel/test_settings_labels.py` fails when a field, help line, section or choice has no
+  text in any language, when a number in a translation differs from English, or when the lists drift apart.
 * `unihome/settings_set {options: {key: value}}` -> `{options}` (merged, validated, saved in the entry options).
 * `unihome/logs {limit}` -> `{lines: [{ts, level, logger, msg}]}`, newest last, secrets redacted.
 
@@ -282,3 +286,18 @@ websocket command set matches this doc and the demo mock, theme-only colours,
 no private LAN or token-like strings, brand PNG sizes, icon map, JS syntax, and a
 Node smoke test that renders every page in both languages, checks escaping, and
 checks that `root_execute` is never sent without the exact confirm word.
+
+## Device pushes patch single cards (R11 ui5)
+
+The devices page is built as a tree (toolbar, chips, one section per room, one keyed grid of cards;
+`_devTree()` in `unihome-panel.js`). When a push or an HA state change arrives, `_paint()` builds the new
+tree, compares it with the last one and edits only the DOM nodes that differ: a changed card is replaced
+in place (matched by device id), a card that is new, gone or moved is inserted, removed or moved, and the
+chips and counters are replaced one by one. The search box is never replaced while its text is already in
+it. Scroll position, focus (the focused control of a replaced card is focused again by position), typed
+text and the open device dialog (a separate `<dialog>`) stay where they are. When the page around the
+cards changes (a room appears or disappears, the banner or chips come and go, language, theme, toast) or a
+patch does not line up, the whole `main` is replaced as before. Other pages are unchanged.
+
+`demo.html?devices=500` adds copies of the sample devices for load tests. `python scripts/ui_probe.py bench|survive|layout`
+drives the demo in a real headless Chrome on 127.0.0.1 (`tests/panel/test_browser_probe.py` runs the last two).
