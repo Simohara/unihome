@@ -139,3 +139,33 @@ def test_restore_helpers():
     )
     assert part["restored"] is False and part["partial"] is True
     assert part["restored_config_entries"] == ["e"] and part["restored_devices"] == ["d"]
+
+
+def test_locate_match_uses_accessors_and_maps_missing_to_none():
+    from unihome.cli.migrate_cmd import TARGET_DOMAIN, locate_match
+
+    m = dict(_match(), source_registry_id="r1", target_registry_id="r2")
+    calls = []
+    rows = {"sensor.a": {"id": "S"}, "sensor.uh_a": None}
+
+    def find(eid, platform, uid, reg_id):
+        calls.append((eid, platform, uid, reg_id))
+        return rows[eid]
+
+    out = locate_match(
+        m,
+        find=find,
+        occupant=lambda eid: {"occ": eid},
+        found=lambda row: (row["id"], None),
+        occupant_ident=lambda row: ("p", row["occ"]),
+    )
+    assert calls == [
+        ("sensor.a", "xiaomi_home", "u1", "r1"),
+        ("sensor.uh_a", TARGET_DOMAIN, "t1", "r2"),
+    ]
+    assert out == ({"id": "S"}, None, ("S", None), None, ("p", "sensor.a"))
+    none_occ = locate_match(
+        m, find=lambda *a: None, occupant=lambda eid: None,
+        found=lambda r: pytest.fail("no row"), occupant_ident=lambda r: pytest.fail("no row"),
+    )
+    assert none_occ == (None, None, None, None, None)

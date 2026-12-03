@@ -7,6 +7,7 @@ SHA-256 verified backup/export/import/rollback, and the ``unihome migrate`` CLI.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -1869,6 +1870,42 @@ def classify_matches(
     return classified, already_migrated, conflicts
 
 
+def locate_match(
+    m: Mapping[str, Any],
+    *,
+    find: Callable[[str, Any, Any, Any], Any],
+    occupant: Callable[[str], Any],
+    found: Callable[[Any], tuple[str, Any]],
+    occupant_ident: Callable[[Any], tuple[str, str]],
+) -> tuple[Any, Any, Any, Any, Any]:
+    """``classify_matches`` locator built from registry accessors.
+
+    ``find(entity_id, platform, unique_id, registry_id)`` returns a registry row or
+    ``None``; ``found(row)`` gives ``(entity_id, disabled_by)`` and
+    ``occupant_ident(row)`` gives ``(platform, unique_id)``.
+    """
+    src = find(
+        m["source_entity_id"],
+        m.get("source_platform"),
+        m.get("source_unique_id"),
+        m.get("source_registry_id"),
+    )
+    tgt = find(
+        m["target_entity_id"],
+        TARGET_DOMAIN,
+        m.get("target_unique_id"),
+        m.get("target_registry_id"),
+    )
+    occ = occupant(m["source_entity_id"])
+    return (
+        src,
+        tgt,
+        found(src) if src is not None else None,
+        found(tgt) if tgt is not None else None,
+        occupant_ident(occ) if occ is not None else None,
+    )
+
+
 def build_apply_result(
     plan: Mapping[str, Any],
     *,
@@ -1979,31 +2016,15 @@ def offline_apply_migration(
 
     assert_plan_entries_current(plan, _entry)
 
-    def _locate(m: Mapping[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
-        src_row = _find_offline_entity_row(
-            ent_rows,
-            m["source_entity_id"],
-            m.get("source_platform"),
-            m.get("source_unique_id"),
-            registry_id=m.get("source_registry_id"),
-        )
-        tgt_row = _find_offline_entity_row(
-            ent_rows,
-            m["target_entity_id"],
-            TARGET_DOMAIN,
-            m.get("target_unique_id"),
-            registry_id=m.get("target_registry_id"),
-        )
-        occ_row = _get_offline_occupant(ent_rows, m["source_entity_id"])
-        src_found = (str(src_row["entity_id"]), src_row.get("disabled_by")) if src_row is not None else None
-        tgt_found = (str(tgt_row["entity_id"]), tgt_row.get("disabled_by")) if tgt_row is not None else None
-        occ_found = (
-            (str(occ_row.get("platform") or ""), str(occ_row.get("unique_id") or ""))
-            if occ_row is not None
-            else None
-        )
-        return src_row, tgt_row, src_found, tgt_found, occ_found
-
+    _locate = functools.partial(
+        locate_match,
+        find=lambda eid, platform, uid, reg_id: _find_offline_entity_row(
+            ent_rows, eid, platform, uid, registry_id=reg_id
+        ),
+        occupant=lambda eid: _get_offline_occupant(ent_rows, eid),
+        found=lambda row: (str(row["entity_id"]), row.get("disabled_by")),
+        occupant_ident=lambda row: (str(row.get("platform") or ""), str(row.get("unique_id") or "")),
+    )
     classified, already_migrated, conflicts = classify_matches(
         plan.get("matches") or [],
         sources,

@@ -6,6 +6,7 @@ Xiaomi / Aqara integrations.
 """
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import logging
@@ -42,6 +43,7 @@ from unihome.cli.migrate_cmd import (  # noqa: E402
     import_backup_file,
     list_backup_files,
     load_backup_file,
+    locate_match,
     next_parked_entity_id,
     occupied_conflict,
     restore_order,
@@ -499,39 +501,15 @@ async def async_apply_migration(
     dev_reg = dr.async_get(hass)
     disabler_user = _registry_disabler_user()
 
-    def _locate(m: Mapping[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
-        src_entry = _find_live_entity(
-            ent_reg,
-            m["source_entity_id"],
-            m.get("source_platform"),
-            m.get("source_unique_id"),
-            registry_id=m.get("source_registry_id"),
-        )
-        tgt_entry = _find_live_entity(
-            ent_reg,
-            m["target_entity_id"],
-            TARGET_DOMAIN,
-            m.get("target_unique_id"),
-            registry_id=m.get("target_registry_id"),
-        )
-        occ_entry = ent_reg.entities.get(m["source_entity_id"])
-        src_found = (
-            (src_entry.entity_id, _enum_str(getattr(src_entry, "disabled_by", None)))
-            if src_entry is not None
-            else None
-        )
-        tgt_found = (
-            (tgt_entry.entity_id, _enum_str(getattr(tgt_entry, "disabled_by", None)))
-            if tgt_entry is not None
-            else None
-        )
-        occ_found = (
-            (str(getattr(occ_entry, "platform", "")), str(getattr(occ_entry, "unique_id", "")))
-            if occ_entry is not None
-            else None
-        )
-        return src_entry, tgt_entry, src_found, tgt_found, occ_found
-
+    _locate = functools.partial(
+        locate_match,
+        find=lambda eid, platform, uid, reg_id: _find_live_entity(
+            ent_reg, eid, platform, uid, registry_id=reg_id
+        ),
+        occupant=ent_reg.entities.get,
+        found=lambda e: (e.entity_id, _enum_str(getattr(e, "disabled_by", None))),
+        occupant_ident=lambda e: (str(getattr(e, "platform", "")), str(getattr(e, "unique_id", ""))),
+    )
     classified, already_migrated, conflicts = classify_matches(
         plan.get("matches") or [],
         sources,
