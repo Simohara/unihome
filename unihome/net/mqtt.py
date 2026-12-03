@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, NamedTuple
 
 from .backoff import Backoff
-from .engine import cancel_tasks, chunked, configure_tcp_socket, safe_close_writer
+from .engine import cancel_tasks, chunked, configure_tcp_socket, finish_cleanup, safe_close_writer
 
 _LOG = logging.getLogger(__name__)
 
@@ -491,7 +491,11 @@ class MqttSession:
             self._ping_task = asyncio.create_task(self._ping_loop(), name=f"{self.name}-ping")
 
     async def close(self, *, send_disconnect: bool = True) -> None:
-        """Deliberate shutdown: DISCONNECT (best effort), then tear down. No on_close."""
+        """Deliberate shutdown: DISCONNECT (best effort), then tear down. No on_close.
+        A cancelled caller still gets the socket and tasks torn down."""
+        await finish_cleanup(self._close(send_disconnect))
+
+    async def _close(self, send_disconnect: bool) -> None:
         if not self._closed and send_disconnect:
             try:
                 await asyncio.wait_for(self.send(bytes((DISCONNECT, 0))), 1.0)

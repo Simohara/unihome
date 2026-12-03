@@ -68,10 +68,19 @@ class VirtualLoop(asyncio.SelectorEventLoop):
         return [t for t in asyncio.all_tasks(self) if not t.done()]
 
 
+def open_fd_set(limit: int = 4096) -> set[int]:
+    out = set()
+    for fd in range(limit):
+        try:
+            os.fstat(fd)
+        except OSError:
+            continue
+        out.add(fd)
+    return out
+
+
 def open_fds() -> int:
-    with contextlib.suppress(OSError):
-        return len(os.listdir("/dev/fd"))
-    return -1
+    return len(open_fd_set())
 
 
 def run(main: Callable[[VirtualLoop], Awaitable[Any]], *, monkeypatch: Any, io_grace: float = 0.0005) -> Any:

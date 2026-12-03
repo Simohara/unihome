@@ -93,3 +93,50 @@ class Dials:
     @staticmethod
     def gaps(times: list[float]) -> list[float]:
         return [b - a for a, b in zip(times, times[1:])]
+
+
+def task_names(loop: VirtualLoop) -> list[str]:
+    return sorted(f"{t.get_name()}:{getattr(t.get_coro(), '__qualname__', '?')}" for t in loop.live_tasks())
+
+
+async def cancel_sweep(loop: VirtualLoop, make, *, phase: str = "start", max_k: int = 400,
+                       done_streak: int = 3) -> list[tuple[int, str]]:
+    """Cancel ``start()`` (or ``stop()``) after ``k`` loop turns for k = 0, 1, 2, ... until it
+    finishes on its own ``done_streak`` times in a row; then ``stop()`` and check that no task
+    and no file descriptor is left. Returns the problems found as ``(k, what)``."""
+    problems: list[tuple[int, str]] = []
+    await settle()
+    base = Snap.take(loop)
+    base_names = task_names(loop)
+    streak = 0
+    for k in range(max_k):
+        t = make()
+        if phase == "stop":
+            await t.start()
+            await settle(0.5)
+        task = asyncio.ensure_future(t.start() if phase == "start" else t.stop())
+        for _ in range(k):
+            if task.done():
+                break
+            await asyncio.sleep(0)
+        finished = task.done()
+        task.cancel()
+        res = (await asyncio.gather(task, return_exceptions=True))[0]
+        if isinstance(res, BaseException) and not isinstance(res, (asyncio.CancelledError, OSError)):
+            problems.append((k, f"{phase} raised {type(res).__name__}: {res}"))
+        try:
+            await asyncio.wait_for(t.stop(), 30)
+        except Exception as exc:  # noqa: BLE001
+            problems.append((k, f"stop after cancel raised {type(exc).__name__}"))
+        await settle(2.0)
+        now = Snap.take(loop)
+        if not now.within(base, timers=2):
+            extra = sorted(set(task_names(loop)) - set(base_names))
+            problems.append((k, f"left {now} vs {base}: {extra}"))
+            await settle(60)
+            base = Snap.take(loop)
+            base_names = task_names(loop)
+        streak = streak + 1 if finished else 0
+        if streak >= done_streak:
+            break
+    return problems

@@ -27,7 +27,7 @@ from unihome.core import bus as busmod
 from unihome.core.bus import EventBus
 from unihome.core.types import ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind
 from unihome.net.backoff import Backoff
-from unihome.net.engine import cancel_tasks
+from unihome.net.engine import cancel_tasks, finish_cleanup
 from unihome.transports._common import (
     mark_connected,
     mark_error,
@@ -118,6 +118,9 @@ class LinkedXiaomiHubTransport(Transport):
             raise
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         self._stopping = True
         if self._unsub:
             self._unsub()
@@ -212,6 +215,9 @@ class LinkedXiaomiHubTransport(Transport):
                 self._note_error(f"link subscribe: {type(exc).__name__}")
                 await client.close()
                 continue
+            except BaseException:            # cancelled: nothing else holds this client
+                await finish_cleanup(client.close())
+                raise
             self._client = client
             return client
         return None

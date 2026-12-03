@@ -31,7 +31,7 @@ from unihome.core.types import (
     ActionCall, DeviceInfo, Event, PropKey, PropValue, TransportKind,
 )
 from unihome.net.backoff import Backoff
-from unihome.net.engine import cancel_tasks
+from unihome.net.engine import cancel_tasks, finish_cleanup
 from unihome.transports._common import (
     mark_connected,
     mark_error,
@@ -158,6 +158,9 @@ class XiaomiHubTransport(Transport):
             raise
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         self._stopping = True
         if self._unsub:
             self._unsub()
