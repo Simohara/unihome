@@ -99,7 +99,7 @@ def record_error(
 
     ``last_error_type`` (the exception class, or ``err_type``) stays until the next error, so
     a panel can say what the errors were after the path recovered. The first error of each
-    path per ``pathlog.WINDOW_S`` is logged at WARNING with the type and a short redacted reason."""
+    path per ``pathlog.WINDOW_S`` is logged at debug level with the type and a short redacted reason."""
     if count:
         health.errors += 1
     msg = err if isinstance(err, str) else (str(err) or type(err).__name__)

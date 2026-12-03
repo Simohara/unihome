@@ -98,14 +98,14 @@ class _Endpoints:
     mqtt_host, mqtt_port, mqtt_tls = "127.0.0.1", 1, False
 
 
-# ---------------------------------------------------------------- one WARNING per window
+# ---------------------------------------------------------------- one debug line per window
 
-def test_first_error_per_window_is_logged_at_warning(clock, caplog):
-    caplog.set_level(logging.DEBUG)
+def test_first_error_per_window_is_logged_at_debug_only(clock, caplog):
+    caplog.set_level(logging.DEBUG, logger="unihome.path")   # the runtime may raise "unihome"
     h = TransportHealth(kind=TransportKind.CLOUD_MQTT)
     record_error(h, OSError("connection refused"))
     logs = path_logs(caplog)
-    assert len(logs) == 1 and logs[0].levelno == logging.WARNING
+    assert len(logs) == 1 and logs[0].levelno == logging.DEBUG       # never in the HA log
     assert "cloud_mqtt" in logs[0].getMessage() and "OSError" in logs[0].getMessage()
     assert "connection refused" in logs[0].getMessage()
     for _ in range(20):
@@ -118,7 +118,7 @@ def test_first_error_per_window_is_logged_at_warning(clock, caplog):
 
 
 def test_each_path_has_its_own_window(clock, caplog):
-    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.DEBUG, logger="unihome.path")   # the runtime may raise "unihome"
     for kind in (TransportKind.CLOUD_HTTP, TransportKind.MIIO_LAN, TransportKind.CENTRAL_MIPS):
         record_error(TransportHealth(kind=kind), "x timeout")
     names = " ".join(r.getMessage() for r in path_logs(caplog))
@@ -126,7 +126,7 @@ def test_each_path_has_its_own_window(clock, caplog):
 
 
 def test_the_reason_is_short_and_has_no_secrets(clock, caplog):
-    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.DEBUG, logger="unihome.path")   # the runtime may raise "unihome"
     h = TransportHealth(kind=TransportKind.CLOUD_HTTP)
     secret_hex = "0123456789abcdef0123456789abcdef"
     msg = (f"https://api.example.invalid/app/v2/x?serviceToken=SECRETTOKEN123&sign={secret_hex} "
@@ -139,7 +139,7 @@ def test_the_reason_is_short_and_has_no_secrets(clock, caplog):
 
 
 async def test_a_slow_cloud_call_is_logged_once_with_what_it_was(clock, caplog):
-    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.DEBUG, logger="unihome.path")   # the runtime may raise "unihome"
     now = {"t": 0.0}
 
     class SlowApi(ScriptedApi):

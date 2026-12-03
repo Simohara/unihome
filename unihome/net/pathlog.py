@@ -1,9 +1,9 @@
-"""One WARNING per path per window, with the error type and a short redacted reason.
+"""One debug line per path per window, with the error type and a short redacted reason.
 
-Transport errors used to be logged at debug level only, so the HA log showed nothing next to
-an error count in the panel. :func:`warn_path` logs the first error of each path (and each
-topic) per ``WINDOW_S`` seconds; the rest of that window stays silent, so a path that fails
-every second does not flood the log.
+The panel's Path Health shows each path's last error type and reason from memory. Nothing
+here reaches the Home Assistant log unless debug logging is turned on for ``unihome.path``
+(user, 2026-12-03: ha日志先不写吧). :func:`warn_path` logs the first error of each path
+(and each topic) per ``WINDOW_S`` seconds; the rest of that window stays silent.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def warn_path(health: Any, topic: str, etype: str, reason: Any) -> bool:
         if len(_last) >= _MAX_KEYS:
             _last.clear()
     _last[key] = now
-    _LOG.warning("path %s %s: %s: %s", name, topic, etype or "error", short_reason(reason))
+    _LOG.debug("path %s %s: %s: %s", name, topic, etype or "error", short_reason(reason))
     return True
 
 

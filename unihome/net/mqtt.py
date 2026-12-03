@@ -1002,7 +1002,7 @@ class MqttClient:
                 # Not a link error: a credentials provider, a hook or a library raised
                 # something unexpected. The loop must outlive it, or the client stays down
                 # for good with nothing retrying. Retry with the same backoff.
-                _LOG.warning("mqtt %s:%s: unexpected %s while connecting; retrying",
+                _LOG.debug("mqtt %s:%s: unexpected %s while connecting; retrying",
                              self.host, self.port, type(e).__name__)
                 err = e
                 connect_err = True
