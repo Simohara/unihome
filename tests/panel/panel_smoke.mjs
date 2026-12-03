@@ -307,6 +307,18 @@ assert.match(ctlDlg, /data-mode="light_kt"/);
 assert.match(ctlDlg, /data-mode="light_rgb"/);
 assert.match(ctlDlg, /data-mode="light_fx"/);
 assert.match(ctlDlg, /mi-scene/);
+// a white (color temperature) light: HA still reports rgb_color, converted from the kelvin
+const ctDev = { ...richDev, did: "102", model: "lemesh.light.wy0c15", entities: [{ key: "light_2", platform: "light", name: "CT", primary: true, entity_id: "light.ct" }] };
+hass.states["light.ct"] = { state: "on", attributes: { brightness: 200, color_mode: "color_temp", color_temp_kelvin: 3000, min_color_temp_kelvin: 2700, max_color_temp_kelvin: 6500, supported_color_modes: ["color_temp"], rgb_color: [255, 177, 110], hs_color: [27.8, 56.9] } };
+const ctDlg = Dev.renderDeviceDialog({ dev: ctDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.match(ctDlg, /data-mode="light_kt"/);
+assert.doesNotMatch(ctDlg, /data-mode="light_rgb"|light_rgb_preset/, "a white light gets no color controls");
+assert.doesNotMatch(ctDlg, /--orb-c:rgb\(/, "the lamp glow follows the kelvin, not HA's rgb_color");
+// a dimmable-only light: brightness, no color temperature, no colors
+const monoDev = { ...richDev, did: "103", model: "jdjz.light.grf2", entities: [{ key: "light_2", platform: "light", name: "Mono", primary: true, entity_id: "light.mono" }] };
+hass.states["light.mono"] = { state: "on", attributes: { brightness: 90, color_mode: "brightness", supported_color_modes: ["brightness"] } };
+const monoDlg = Dev.renderDeviceDialog({ dev: monoDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.doesNotMatch(monoDlg, /data-mode="light_rgb"|data-mode="light_kt"/);
 const sensDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "sensors", draft: {}, busy: new Set() });
 assert.match(sensDlg, /class="ios-group"/);
 // multi-gang switch paddles + gateway sub-device list

@@ -732,9 +732,13 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     if (!maxK && a.min_mireds) maxK = Math.round(1000000 / a.min_mireds);
     const curK = a.color_temp_kelvin || (a.color_temp ? Math.round(1000000 / a.color_temp) : (minK && maxK ? Math.round((minK + maxK) / 2) : null));
     const hasKt = (modes.includes("color_temp") || curK != null) && minK && maxK && maxK > minK;
-    const hasRgb = modes.some((m) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m)) || Array.isArray(a.rgb_color);
+    // HA also reports rgb_color for a light in color_temp mode (converted from the kelvin), so only
+    // the color modes say whether the light can show colors.
+    const RGB_MODES = ["rgb", "rgbw", "rgbww", "hs", "xy"];
+    const hasRgb = modes.length ? modes.some((m) => RGB_MODES.includes(m)) : RGB_MODES.includes(a.color_mode);
+    const showRgb = hasRgb && RGB_MODES.includes(a.color_mode) && Array.isArray(a.rgb_color);
     const effects = Array.isArray(a.effect_list) ? a.effect_list : [];
-    const orbCss = Array.isArray(a.rgb_color) ? `rgb(${a.rgb_color.slice(0, 3).join(",")})` : (curK && curK < 3400 ? "hsl(34 95% 60%)" : (curK && curK > 4900 ? "hsl(206 90% 70%)" : "var(--dlg-acc)"));
+    const orbCss = showRgb ? `rgb(${a.rgb_color.slice(0, 3).join(",")})` : (curK && curK < 3400 ? "hsl(34 95% 60%)" : (curK && curK > 4900 ? "hsl(206 90% 70%)" : "var(--dlg-acc)"));
     const summaryParts = [on ? s.power_on : s.power_off];
     if (on && hasBr) summaryParts.push(`${br}%`);
     if (on && hasKt && curK) summaryParts.push(`${curK}K`);
