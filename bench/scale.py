@@ -27,22 +27,74 @@ import subprocess
 import sys
 import tempfile
 import time
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-async def _window(seconds: float, ticks: list[int]) -> dict[str, float]:
+def _cb_name(cb: Any) -> str:
+    fn = getattr(cb, "func", cb)                        # functools.partial
+    mod = getattr(fn, "__module__", "") or ""
+    return f"{mod.rsplit('.', 1)[-1]}.{getattr(fn, '__qualname__', type(fn).__name__)}"
+
+
+async def _window(seconds: float, ticks: list[int], who: dict[str, int] | None = None) -> dict[str, Any]:
+    """Loop wakeups and CPU over ``seconds``. With ``who`` also counts which callbacks ran."""
     c0, k0, w0 = time.process_time(), ticks[0], time.perf_counter()
-    await asyncio.sleep(seconds)
+    if who is not None:
+        who.clear()
+        real_run = asyncio.events.Handle._run
+
+        def run(self: Any) -> None:
+            n = _cb_name(self._callback)
+            who[n] = who.get(n, 0) + 1
+            real_run(self)
+
+        asyncio.events.Handle._run = run                # type: ignore[method-assign]
+    try:
+        await asyncio.sleep(seconds)
+    finally:
+        if who is not None:
+            asyncio.events.Handle._run = real_run       # type: ignore[method-assign]
     wall = time.perf_counter() - w0
     # the window's own sleep costs one wakeup at its end
-    return {"seconds": round(wall, 2), "loop_wakeups_per_s": round(max(0, ticks[0] - k0 - 1) / wall, 2),
-            "cpu_ms_per_s": round((time.process_time() - c0) * 1000 / wall, 3)}
+    out: dict[str, Any] = {"seconds": round(wall, 2),
+                           "loop_wakeups_per_s": round(max(0, ticks[0] - k0 - 1) / wall, 2),
+                           "cpu_ms_per_s": round((time.process_time() - c0) * 1000 / wall, 3)}
+    if who:
+        out["callbacks"] = dict(sorted(who.items(), key=lambda kv: -kv[1])[:8])
+    return out
 
 
-async def _child(n: int, idle: float, profile_top: int) -> dict[str, Any]:
+def _index_device_registry() -> None:
+    """The HA stub's ``async_get_device`` scans every device (O(n), 882 ms of 3.6 s at 2000
+    devices). Real Home Assistant keeps an identifier index, so give the stub one: the
+    bench then measures UniHome, not the stub. Same answers (first device in insertion
+    order that shares an identifier)."""
+    from homeassistant.helpers import device_registry as dr
+
+    cls = dr.DeviceRegistry
+    if getattr(cls, "_bench_indexed", False):
+        return
+
+    def async_get_device(self: Any, identifiers: set) -> Any:
+        done, m = self.__dict__.setdefault("_bench_index", [0, {}])
+        if done != len(self.devices):                  # index only the devices added since
+            new = list(islice(reversed(self.devices.values()), len(self.devices) - done))
+            for pos, d in enumerate(reversed(new), done):
+                for ident in d.identifiers:
+                    m.setdefault(ident, (pos, d))
+            self.__dict__["_bench_index"][0] = len(self.devices)
+        hits = [m[i] for i in identifiers if i in m]
+        return min(hits, key=lambda h: h[0])[1] if hits else None
+
+    cls.async_get_device = async_get_device            # type: ignore[method-assign]
+    cls._bench_indexed = True                          # type: ignore[attr-defined]
+
+
+async def _child(n: int, idle: float, profile_top: int, mem_top: int = 0) -> dict[str, Any]:
     sys.path[:0] = [str(ROOT / "tests" / "ha" / "stubs"), str(ROOT)]
     import logging
 
@@ -72,6 +124,7 @@ async def _child(n: int, idle: float, profile_top: int) -> dict[str, Any]:
         loader.add(load_doc("light"), model="fake.light.v1")
         loader.add(load_doc("plug"), model="fake.plug.v1")
         h = Harness(hass, loader)
+        _index_device_registry()
         devs, state = [], {}
         for i in range(n):
             did = f"9{i:05d}"
@@ -84,6 +137,11 @@ async def _child(n: int, idle: float, profile_top: int) -> dict[str, Any]:
         h.add(TransportKind.XIAOMIHUB, devs, state=state)
         h.probe_open.add(("127.0.0.1", 1883))
         prof = None
+        if mem_top:
+            import tracemalloc
+
+            tracemalloc.start(1)
+            mem0 = tracemalloc.take_snapshot()
         if profile_top:
             import cProfile
 
@@ -96,9 +154,20 @@ async def _child(n: int, idle: float, profile_top: int) -> dict[str, Any]:
         if prof is not None:
             prof.disable()
         rss_setup = rss_mb()
+        mem_rows: list[dict[str, Any]] = []
+        mem_files: list[dict[str, Any]] = []
+        if mem_top:
+            snap = tracemalloc.take_snapshot().compare_to(mem0, "lineno")
+            mem_rows = [{"where": f"{os.path.relpath(str(st.traceback[0].filename), ROOT)}:{st.traceback[0].lineno}",
+                         "kb": round(st.size_diff / 1024, 1), "blocks": st.count_diff} for st in snap[:mem_top]]
+            files = tracemalloc.take_snapshot().compare_to(mem0, "filename")
+            mem_files = [{"file": os.path.relpath(str(st.traceback[0].filename), ROOT)
+                          if str(st.traceback[0].filename).startswith(str(ROOT)) else str(st.traceback[0].filename)[-60:],
+                          "kb": round(st.size_diff / 1024, 1), "blocks": st.count_diff} for st in files[:mem_top]]
+            tracemalloc.stop()
         ents = len(h.entities(entry))
         await asyncio.sleep(0.5)                     # let stragglers finish before measuring idle
-        push_only = await _window(idle, ticks)
+        push_only = await _window(idle, ticks, {})
         rt = entry.runtime_data
         entry.options = {**entry.options, "poll_interval": 60}
         rt.start_polling()
@@ -110,9 +179,12 @@ async def _child(n: int, idle: float, profile_top: int) -> dict[str, Any]:
             "rss_after_imports_mb": rss_imported, "rss_after_setup_mb": rss_setup,
             "push_only_idle": push_only, "poll_60s_idle": poll_60, "rss_idle_mb": rss_mb(),
         }
+        if mem_rows:
+            out["mem_top"], out["mem_files"] = mem_rows, mem_files
         await hass.config_entries.async_unload(entry.entry_id)
     if prof is not None:
         out["profile_top"] = _top(prof, profile_top)
+        out["profile_cum_top"] = _top_cum(prof, profile_top)
     return out
 
 
@@ -128,11 +200,25 @@ def _top(prof: Any, n: int) -> list[dict[str, Any]]:
     return rows[:n]
 
 
-def run_sizes(sizes: list[int], idle: float, profile_top: int = 0) -> dict[str, Any]:
+def _top_cum(prof: Any, n: int) -> list[dict[str, Any]]:
+    """Functions of this repo by cumulative time (who to blame, not who is slow itself)."""
+    import pstats
+
+    st = pstats.Stats(prof)
+    rows = []
+    for (fn, line, name), (_cc, nc, tt, ct, _callers) in st.stats.items():   # type: ignore[attr-defined]
+        if fn.startswith(str(ROOT)) and "/tests/" not in fn and "/bench/" not in fn:
+            rows.append({"func": f"{os.path.relpath(fn, ROOT)}:{line}({name})", "calls": nc,
+                         "own_ms": round(tt * 1000, 1), "cum_ms": round(ct * 1000, 1)})
+    rows.sort(key=lambda r: -r["cum_ms"])
+    return rows[:n]
+
+
+def run_sizes(sizes: list[int], idle: float, profile_top: int = 0, mem_top: int = 0) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for n in sizes:
         p = subprocess.run([sys.executable, "-m", "bench.scale", "--child", str(n), "--idle", str(idle),
-                            "--profile", str(profile_top)],
+                            "--profile", str(profile_top), "--mem", str(mem_top)],
                            cwd=str(ROOT), capture_output=True, text=True, timeout=600 + idle * 4)
         line = (p.stdout.strip().splitlines() or ["{}"])[-1]
         try:
@@ -153,6 +239,8 @@ def main() -> None:
     ap.add_argument("--sizes", default="50,500,2000")
     ap.add_argument("--idle", type=float, default=5.0, help="seconds per idle window")
     ap.add_argument("--profile", type=int, default=0, metavar="TOP")
+    ap.add_argument("--mem", type=int, default=0, metavar="TOP",
+                    help="top allocation sites kept after setup (tracemalloc; slow, memory numbers only)")
     ap.add_argument("--json")
     ap.add_argument("--child", type=int, help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -160,10 +248,10 @@ def main() -> None:
 
     if a.child:
         with loopback_only():
-            print(json.dumps(asyncio.run(_child(a.child, a.idle, a.profile))))
+            print(json.dumps(asyncio.run(_child(a.child, a.idle, a.profile, a.mem))))
         return
     res = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "python": sys.version.split()[0],
-           "idle_s": a.idle, "sizes": run_sizes([int(x) for x in a.sizes.split(",") if x], a.idle, a.profile)}
+           "idle_s": a.idle, "sizes": run_sizes([int(x) for x in a.sizes.split(",") if x], a.idle, a.profile, a.mem)}
     text = json.dumps(res, indent=1)
     if a.json:
         Path(a.json).write_text(text + "\n", encoding="utf-8")

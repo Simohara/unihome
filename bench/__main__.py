@@ -1,4 +1,4 @@
-"""``python -m bench [--quick] [--json FILE] [--profile] [transports router routing proposals fanout startup scale]``"""
+"""``python -m bench [--quick] [--json FILE] [--profile] [transports router routing proposals fanout startup scale panel]``"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ import time
 
 from .common import best_of, env_info, loopback_only, peak_rss_mb
 
-GROUPS = ("transports", "router", "routing", "proposals", "fanout", "startup", "scale")
+GROUPS = ("transports", "router", "routing", "proposals", "fanout", "startup", "scale", "panel")
 
 
 async def amain(args: argparse.Namespace) -> dict:
@@ -43,6 +43,9 @@ async def amain(args: argparse.Namespace) -> dict:
         if "scale" in which:
             from . import scale
             out["scale"] = await scale.bench_scale(args.quick)
+        if "panel" in which:
+            from . import panel
+            out["panel"] = await panel.bench_panel(args.quick)
     out["best_of"] = reps
     out["bench_process_peak_rss_mb"] = peak_rss_mb()
     return out
