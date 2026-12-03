@@ -65,8 +65,22 @@ const PLAN = {
             { did: "2", device: "d2", name: `Lock ${EVIL}`, kind: "set", target: "lock.locked", value: true, needs_confirm: true, risk: "lock" }],
     rejected: [{ index: 2, reason: `not allowed ${EVIL}`, device: `x${EVIL}` }] },
 };
+const VOICE = {
+  voice: { enabled: false, mode: "first", speak_answers: true, speak_alerts: true, tts_entity: "", quiet: { from: "", to: "" }, targets: [{ kind: "media_player", id: "media_player.ke_ting", name: `Pod ${EVIL}` }] },
+  candidates: {
+    media_players: [{ id: "media_player.ke_ting", name: `Pod ${EVIL}`, via: "apple_tv", state: "idle" }, { id: "media_player.nest_hub", name: "Nest Hub", via: "cast", state: "idle" }],
+    xiaoai: [{ did: "sp1", name: `Mi ${EVIL}` }], tts: ["tts.edge_tts", `tts.x${EVIL}`] },
+  last: null,
+  pipeline: { agent: "conversation.unihome_ai", available: true, exists: false, id: null, prefer_local_intents: false, name: "" },
+};
+const PIPE = { action: "create", id: "p1", name: `UniHome AI${EVIL}`, warnings: ["stt_language_not_zh"], source: "OPENAI", status: {} };
+const VOICE_TEST = { ok: false, skipped: "", attempts: [{ kind: "media_player", id: "media_player.ke_ting", ok: false, method: "", error: `tts_failed${EVIL}` }] };
 const reply = (m) => {
   switch (m.type) {
+    case P.WS.AI_VOICE_GET: return JSON.parse(JSON.stringify(VOICE));
+    case P.WS.AI_VOICE_SET: VOICE.voice = { ...VOICE.voice, ...m.voice }; return JSON.parse(JSON.stringify(VOICE));
+    case P.WS.AI_VOICE_TEST: return JSON.parse(JSON.stringify(VOICE_TEST));
+    case P.WS.AI_PIPELINE_CREATE: VOICE.pipeline = { ...VOICE.pipeline, exists: true, id: "p1", prefer_local_intents: true, name: "UniHome AI" }; return JSON.parse(JSON.stringify(PIPE));
     case P.WS.AI_STATUS: return JSON.parse(JSON.stringify(STATUS));
     case P.WS.AI_AUDIT: return { audit: JSON.parse(JSON.stringify(AUDIT)) };
     case P.WS.AI_SETTINGS_GET: case P.WS.AI_SETTINGS_SET: return { options: { ai_enabled: true, ai_steward: false, ai_model: "" }, schema: [], privacy: {} };
@@ -107,7 +121,7 @@ assert.equal(el._view, "ai");
 assert.match(el._p_ai(), /spin/);
 await new Promise((r) => setTimeout(r, 20));
 // opening the page loads status, audit and the AI settings, nothing else
-assert.deepEqual(sent.map((m) => m.type).sort(), [P.WS.AI_AUDIT, P.WS.AI_SETTINGS_GET, P.WS.AI_STATUS].sort());
+assert.deepEqual(sent.map((m) => m.type).sort(), [P.WS.AI_AUDIT, P.WS.AI_SETTINGS_GET, P.WS.AI_STATUS, P.WS.AI_VOICE_GET].sort());
 assert.equal(sent.find((m) => m.type === P.WS.AI_AUDIT).limit, 50);
 
 // ---- render in every language
@@ -156,6 +170,25 @@ el._s.langPref = "en";
   assert.doesNotMatch(html, /data-batch="6"/);
   // the preview button stays off until there is text
   assert.match(html, /data-fn="preview" disabled/);
+  // spoken answers card: off by default, one chosen speaker with its integration, escaped names
+  assert.ok(html.includes(AI_STR.en.v_title) && html.includes(AI_STR.en.v_hint));
+  assert.match(html, /data-fn="v_enable"(?![^>]*checked)/);
+  assert.match(html, /data-fn="v_answers"[^>]*checked/);
+  assert.match(html, /data-fn="v_up" data-id="media_player.ke_ting"[^>]*disabled/);
+  assert.match(html, /data-fn="v_down" data-id="media_player.ke_ting"[^>]*disabled/);
+  assert.match(html, /data-fn="v_test" data-id="media_player.ke_ting"/);
+  assert.ok(html.includes("<span class=\"pill\">apple_tv</span>"));
+  assert.ok(html.includes("Pod &lt;img"));
+  // candidates already chosen are not offered again
+  assert.doesNotMatch(html, /<option value="media_player.ke_ting">/);
+  assert.match(html, /<option value="media_player.nest_hub">Nest Hub \(cast\)<\/option>/);
+  assert.match(html, /<option value="sp1">Mi &lt;img/);
+  assert.ok(html.includes("tts.x&lt;img"));
+  assert.doesNotMatch(html, /<img src=x/);
+  // the pipeline card: not created yet, one button
+  assert.ok(html.includes(AI_STR.en.p_title) && html.includes(AI_STR.en.p_missing) && html.includes(AI_STR.en.p_guide));
+  assert.match(html, /data-fn="p_create"/);
+  assert.doesNotMatch(html, /data-fn="p_create" disabled/);
 }
 
 // ---- every action sends the right websocket command
@@ -258,6 +291,76 @@ ms = await act("rule_delete", { rid: "r1" });
 assert.deepEqual(ms, [{ type: P.WS.AI_RULE_DELETE, rule_id: "r1" }]);
 globalThis.window.confirm = conf;
 
+// spoken answers: every change sends the whole settings object, targets keep their order
+ms = await act("v_enable", {}, { checked: true });
+assert.equal(ms[0].type, P.WS.AI_VOICE_SET);
+assert.equal(ms[0].voice.enabled, true);
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["media_player.ke_ting"]);
+ms = await act("v_answers", {}, { checked: false });
+assert.equal(ms[0].voice.speak_answers, false);
+ms = await act("v_alerts", {}, { checked: false });
+assert.equal(ms[0].voice.speak_alerts, false);
+ms = await act("v_mode", {}, { value: "all" });
+assert.equal(ms[0].voice.mode, "all");
+ms = await act("v_tts", {}, { value: "tts.edge_tts" });
+assert.equal(ms[0].voice.tts_entity, "tts.edge_tts");
+ms = await act("v_add", { kind: "media_player" });
+assert.deepEqual(ms, [], "nothing is added without a pick");
+el._setLazy("lazy.ai.v_mp", "media_player.nest_hub");
+ms = await act("v_add", { kind: "media_player" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["media_player.ke_ting", "media_player.nest_hub"]);
+assert.deepEqual(ms[0].voice.targets[1], { kind: "media_player", id: "media_player.nest_hub", name: "Nest Hub" });
+assert.equal(el._s.lazyDraft.ai.v_mp, "", "the pick is cleared");
+el._setLazy("lazy.ai.v_xa", "sp1");
+ms = await act("v_add", { kind: "xiaoai" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.kind + ":" + t.id), ["media_player:media_player.ke_ting", "media_player:media_player.nest_hub", "xiaoai:sp1"]);
+ms = await act("v_up", { id: "sp1" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["media_player.ke_ting", "sp1", "media_player.nest_hub"]);
+ms = await act("v_down", { id: "media_player.ke_ting" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["sp1", "media_player.ke_ting", "media_player.nest_hub"]);
+ms = await act("v_up", { id: "sp1" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["sp1", "media_player.ke_ting", "media_player.nest_hub"], "the first stays first");
+ms = await act("v_remove", { id: "media_player.nest_hub" });
+assert.deepEqual(ms[0].voice.targets.map((t) => t.id), ["sp1", "media_player.ke_ting"]);
+// quiet hours need both ends: a half-filled pair stays in the draft and shows in the page
+ms = await act("v_qfrom", {}, { value: "23:00" });
+assert.deepEqual(ms, [], "one end alone sends nothing");
+assert.match(el._p_ai(), /data-fn="v_qfrom" value="23:00"/);
+ms = await act("v_qto", {}, { value: "07:00" });
+assert.deepEqual(ms[0].voice.quiet, { from: "23:00", to: "07:00" });
+assert.equal(el._s.lazyDraft.ai.qf, undefined, "the draft is cleared once saved");
+ms = await act("v_qfrom", {}, { value: "" });
+assert.deepEqual(ms, [], "clearing one end waits for the other");
+ms = await act("v_qto", {}, { value: "" });
+assert.deepEqual(ms[0].voice.quiet, { from: "", to: "" });
+// test buttons: one target, or all of them; the result shows next to the speakers
+ms = await act("v_test", { id: "media_player.ke_ting" });
+assert.deepEqual(ms[0], { type: P.WS.AI_VOICE_TEST, target: "media_player.ke_ting" });
+assert.ok(types(ms).includes(P.WS.AI_VOICE_GET));
+{
+  const html = el._p_ai();
+  assert.ok(html.includes("tts_failed&lt;img"), "the failure code is shown, escaped");
+  assert.ok(html.includes(AI_STR.en.v_failed));
+}
+ms = await act("v_test", { id: "" });
+assert.deepEqual(ms[0], { type: P.WS.AI_VOICE_TEST });
+
+// one-click voice pipeline: created, then shown as ready with its warnings (escaped)
+toasts.length = 0;
+ms = await act("p_create");
+assert.deepEqual(ms[0], { type: P.WS.AI_PIPELINE_CREATE });
+assert.ok(types(ms).includes(P.WS.AI_VOICE_GET), "the status is read again");
+assert.ok(toasts.some((t) => t.startsWith(AI_STR.en.p_made + "UniHome AI")));
+{
+  const html = el._p_ai();
+  assert.ok(html.includes(AI_STR.en.p_ready) && html.includes(AI_STR.en.p_local));
+  assert.ok(html.includes("stt_language_not_zh") && html.includes(AI_STR.en.p_warn));
+}
+PIPE.action = "update";
+await act("p_create");
+assert.ok(toasts.some((t) => t.startsWith(AI_STR.en.p_updated)));
+PIPE.action = "create";
+
 // a websocket error becomes the last error and a toast
 const orig = hass.connection.sendMessagePromise;
 hass.connection.sendMessagePromise = async (m) => { sent.push(m); allSent.push(m); throw { code: "ai_disabled", message: "AI control is off" }; };
@@ -279,7 +382,7 @@ assert.ok(el._p_ai().includes("pushed &lt;img"));
 
 // every command the page sends is one of the AI commands in the panel's WS map
 const aiCmds = new Set(Object.entries(P.WS).filter(([k]) => k.startsWith("AI_")).map(([, v]) => v));
-assert.equal(aiCmds.size, 17);
+assert.equal(aiCmds.size, 21);
 const seenAll = new Set();
 for (const m of sent) assert.ok(aiCmds.has(m.type), m.type);
 // over the whole run every AI command was used at least once
@@ -290,6 +393,7 @@ await act("p_reject", { pid: "p1" }); await act("undo");
 el._setLazy("lazy.ai.rule", "x"); await act("compile");
 await act("rule_approve", { rid: "r1" }); await act("rule_disable", { rid: "r1" }); await act("rule_delete", { rid: "r1" });
 await act("stop");
+await act("v_enable", {}, { checked: true }); await act("v_test", { id: "" }); await act("p_create");
 for (const m of sent) seenAll.add(m.type);
 for (const c of aiCmds) assert.ok(seenAll.has(c), `never sent ${c}`);
 el._stop();

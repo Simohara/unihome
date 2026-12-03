@@ -114,12 +114,15 @@ class Executor:
         source: str,
         reason: str = "",
         confirm: bool = False,
+        cooldown: bool = True,
     ) -> RunResult:
+        """Run ``steps``. ``cooldown=False`` is for an explicit user command (the fast path):
+        the same device may be written again at once; the global rate limit still applies."""
         res = RunResult(batch=next(self._batches))
         confirmed = confirm and source in CONFIRM_SOURCES
         for step in steps:
             row = self._row(res.batch, step, source, reason)
-            why = self._gate(step, source, confirmed)
+            why = self._gate(step, source, confirmed, cooldown)
             if why:
                 row["error"] = why
                 self._record(row)
@@ -143,7 +146,7 @@ class Executor:
                 {**step.to_dict(), **({} if ok else {"why": row["error"]})})
         return res
 
-    def _gate(self, step: Step, source: str, confirmed: bool) -> str:
+    def _gate(self, step: Step, source: str, confirmed: bool, cooldown: bool = True) -> str:
         if not self.enabled:
             return "AI actions are switched off"
         if step.needs_confirm and not confirmed and source != SOURCE_UNDO:
@@ -152,7 +155,7 @@ class Executor:
             return ""
         now = self.clock()
         last = self._last_by_did.get(step.did)
-        if last is not None and now - last < self.cooldown_s:
+        if cooldown and last is not None and now - last < self.cooldown_s:
             return "device cooldown"
         if not self._rate_ok(now):
             return "rate limit"

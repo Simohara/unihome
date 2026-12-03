@@ -35,10 +35,13 @@ from unihome.ai.executor import Executor
 from unihome.ai.rules import RuleBook, RuleEngine, RuleError, compile_rule
 from unihome.ai.service import AiService
 from unihome.ai.steward import Steward
+from unihome.ai.voice import alert_text
 from unihome.core import bus as topics
 from unihome.core.types import PropKey, PropValue
 
 from ._util import update_entry_options
+from .ai_pipeline import AiPipeline
+from .ai_voice import SPEAK_SOURCES, AiVoice
 from .const import DOMAIN, merged_options
 
 _LOG = logging.getLogger(__name__)
@@ -87,6 +90,8 @@ class AiManager:
                                  now_local=_now_local, spawn=self._spawn)
         self.book = RuleBook(self.engine, self.catalog)
         self.steward = Steward(self.service, lang=self._lang())
+        self.voice = AiVoice(hass, self)
+        self.pipeline = AiPipeline(hass, self)
         self.executor.listeners.append(self._on_audit)
         self._unsub: Any = None
         self._tick_handle: asyncio.TimerHandle | None = None
@@ -173,7 +178,8 @@ class AiManager:
 
     async def _steward_run(self) -> None:
         try:
-            await self.steward.run_once()
+            res = await self.steward.run_once()
+            await self.voice.speak_alert(alert_text(res))
         except Exception as e:
             _LOG.debug("AI steward run failed: %s", type(e).__name__)   # not in the HA log
 
@@ -283,8 +289,12 @@ class AiManager:
 
     async def command(self, text: str, *, lang: str | None, source: str,
                       dry_run: bool = False) -> dict[str, Any]:
-        await self.ensure_ready()
-        return await self.service.command(text, lang=lang, source=source, dry_run=dry_run)
+        if self.service.try_fast(text, source=source) is None:
+            await self.ensure_ready()          # a simple command needs no endpoint lookup
+        out = await self.service.command(text, lang=lang, source=source, dry_run=dry_run)
+        if not dry_run and source in SPEAK_SOURCES:
+            self.voice.spawn_answer(str(out.get("answer") or ""), lang)
+        return out
 
     async def compile_rule(self, text: str, lang: str | None) -> dict[str, Any]:
         await self.ensure_ready()
