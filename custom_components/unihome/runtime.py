@@ -117,6 +117,7 @@ class UniHomeRuntime:
         self.pending_pins: dict[str, str] = {}   # stored pins whose path cannot reach yet
         self.latency_history: dict[str, collections.deque[float]] = {}
         self._sample_handle: asyncio.TimerHandle | None = None
+        self._health_handle: asyncio.TimerHandle | None = None   # Path Health push (R11 events1)
         self._trim_handle: asyncio.TimerHandle | None = None
         self._stopped = False
         self.last_seen: dict[str, float] = {}     # did -> wall time of its last push (link stats)
@@ -265,6 +266,7 @@ class UniHomeRuntime:
             await sa.maybe_await(self.stack.rescan())
         except Exception as e:
             _LOG.warning("rescan after cloud login failed: %s", type(e).__name__)
+        self.supervisor.look_soon()          # subscribe to the health of paths the rescan added
         n = 0
         for _name, t in self._router_transports():
             if sa.kind_str(t.kind) not in ("cloud_http", "cloud_mqtt"):
@@ -464,6 +466,9 @@ class UniHomeRuntime:
         if self._sample_handle is not None:
             self._sample_handle.cancel()
             self._sample_handle = None
+        if getattr(self, "_health_handle", None) is not None:
+            self._health_handle.cancel()
+            self._health_handle = None
         if self._trim_handle is not None:
             self._trim_handle.cancel()
             self._trim_handle = None
@@ -1049,6 +1054,9 @@ class UniHomeRuntime:
                 if self._flush_handle is not None:
                     self._flush_handle.cancel()
                     self._flush_handle = None
+                if getattr(self, "_health_handle", None) is not None:
+                    self._health_handle.cancel()
+                    self._health_handle = None
                 self._dirty.clear()
 
         return _unsub
@@ -1097,6 +1105,21 @@ class UniHomeRuntime:
             h.append(round(float(v), 2))
             out.append((row["name"], h[-1]))
         return out
+
+    def _on_path_health(self, _t: Any) -> None:
+        """A path's health changed (supervisor hook): Path Health gets a ``status`` push
+        within ``PUSH_COALESCE_S`` instead of waiting for the next latency sample."""
+        if getattr(self, "_stopped", False) or not self._panel_subs \
+                or getattr(self, "_health_handle", None) is not None:
+            return
+        self._health_handle = self.hass.loop.call_later(PUSH_COALESCE_S, self._push_path_health)
+
+    @callback
+    def _push_path_health(self) -> None:
+        self._health_handle = None
+        if getattr(self, "_stopped", False) or not self._panel_subs:
+            return
+        self.panel_push("status", {"counts": self.counts(), "transports": self.transport_rows()})
 
     @callback
     def _sample(self) -> None:
