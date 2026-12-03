@@ -982,9 +982,13 @@ class MiioLanTransport(Transport):
         return decode_roborock_status(status, keys, source=self.kind)
 
     async def _set_roborock(self, dev: _Dev, vals: list[PropValue]) -> list[PropValue]:
+        return await self._write_plans(dev, ((v, encode_roborock_set(v)) for v in vals))
+
+    async def _write_plans(self, dev: _Dev, planned: Iterable[tuple[PropValue, Any]]) -> list[PropValue]:
+        """Send each ``(value, (method, params) or None)`` as its own miio call, in order (the
+        iterable may compute plans lazily); ``None`` -> unmapped, ``"ok"`` / ``["ok"]`` / ``0`` -> 0."""
         res: list[PropValue] = []
-        for v in vals:
-            plan = encode_roborock_set(v)
+        for v, plan in planned:
             if plan is None:
                 res.append(PropValue(key=v.key, value=v.value, code=CODE_UNMAPPED, source=self.kind))
                 continue
@@ -992,7 +996,8 @@ class MiioLanTransport(Transport):
             try:
                 result = await self._request(dev, method, params)
             except TransportError as exc:
-                res.append(PropValue(key=v.key, value=v.value, code=getattr(exc, "code", None) or -1, source=self.kind))
+                res.append(PropValue(key=v.key, value=v.value, code=getattr(exc, "code", None) or -1,
+                                     source=self.kind))
                 continue
             ok = result == "ok" or (isinstance(result, list) and result[:1] == ["ok"]) or result == 0
             res.append(PropValue(key=v.key, value=v.value, code=0 if ok else -1, source=self.kind))
@@ -1047,21 +1052,7 @@ class MiioLanTransport(Transport):
             plans.append(rule.encode(v.value) if rule is not None else None)
         if not any(plans):
             raise NotSupported(f"miio {dev.info.did}: legacy device, no setter for these properties")
-        res: list[PropValue] = []
-        for v, plan in zip(vals, plans):
-            if plan is None:
-                res.append(PropValue(key=v.key, value=v.value, code=CODE_UNMAPPED, source=self.kind))
-                continue
-            method, params = plan
-            try:
-                result = await self._request(dev, method, params)
-            except TransportError as exc:
-                res.append(PropValue(key=v.key, value=v.value, code=getattr(exc, "code", None) or -1,
-                                     source=self.kind))
-                continue
-            ok = result == "ok" or (isinstance(result, list) and result[:1] == ["ok"]) or result == 0
-            res.append(PropValue(key=v.key, value=v.value, code=0 if ok else -1, source=self.kind))
-        return res
+        return await self._write_plans(dev, zip(vals, plans))
 
     async def _call_roborock_action(self, dev: _Dev, call: ActionCall) -> dict:
         plan = encode_roborock_action(call)

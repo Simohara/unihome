@@ -242,3 +242,38 @@ async def test_bench_transport_result_keys_and_order():
     for r in res.values():
         assert set(r["idle_1s"]) and all(set(r[k]) >= {"p50"} for k in r
                                          if isinstance(r[k], dict) and k != "idle_1s")
+
+
+# ------------------------------------------------------------ miio one-call-per-value writes
+async def test_miio_write_plans_codes_order_and_laziness():
+    from unihome.core.types import PropKey, PropValue
+    from unihome.transports.base import TransportError
+    from unihome.transports.miio_lan import transport as T
+
+    t = T.MiioLanTransport.__new__(T.MiioLanTransport)
+    sent: list[str] = []
+    replies = {"a": "ok", "b": ["ok", 1], "c": 0, "d": "busy", "e": TransportError("x"), "f": None}
+
+    async def request(dev, method, params):
+        sent.append(method)
+        r = replies[method]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    t._request = request
+    vals = [PropValue(PropKey("1", 2, i), i) for i in range(8)]
+    plans = [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), None, ("f", []), ("e", [])]
+    seen: list[int] = []
+
+    def lazy():
+        for v, p in zip(vals, plans):
+            seen.append(len(sent))
+            yield v, p
+
+    replies["e"].code = -77
+    res = await t._write_plans(object(), lazy())
+    assert [r.code for r in res] == [0, 0, 0, -1, -77, T.CODE_UNMAPPED, -1, -77]
+    assert [r.value for r in res] == list(range(8)) and all(r.source == t.kind for r in res)
+    assert seen == [0, 1, 2, 3, 4, 5, 5, 6]                # each plan is read after the previous call
+    assert sent == ["a", "b", "c", "d", "e", "f", "e"]
