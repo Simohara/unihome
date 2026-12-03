@@ -540,7 +540,11 @@ class Hub:
         return await self.router.call_action(ActionCall(did=did, siid=siid, aiid=aiid, params=params))
 
     async def refresh(self, did: str, *, concurrency_keys: int = 8) -> list[PropValue]:
-        """Read active readable props of a device, one batch at a time."""
+        """Read active readable props of a device, one batch at a time.
+
+        The batch size is the first path's own ``read_batch`` when it declares one (larger
+        for cloud, 1 for the central hub, which reads one key per round trip anyway), else
+        ``concurrency_keys``."""
         spec = await self.ensure_spec(did)
         if spec is None:
             return []
@@ -553,7 +557,7 @@ class Hub:
         batch_size = getattr(self.router, "read_batch_size", None)
         if callable(batch_size):
             try:
-                size = max(size, int(batch_size(did, concurrency_keys)))
+                size = max(1, int(batch_size(did, concurrency_keys)))
             except Exception:
                 size = concurrency_keys
         batches = [keys[i:i + size] for i in range(0, len(keys), size)]
