@@ -108,3 +108,40 @@ def test_hours_of_flapping_grow_nothing(tmp_path, spec_loader, monkeypatch):
             mod, name = ref.split(":")
             assert g.pop(path)[1] <= getattr(__import__(mod, fromlist=[name]), name) + 1, path
     assert not g, g
+
+
+def test_boot_with_every_path_down_then_random_return_settles(tmp_path, spec_loader, monkeypatch):
+    async def main(loop):
+        hass = _hass(tmp_path)
+        home = Home(hass, spec_loader, router=FAST_ROUTER)
+        home.before_start.append(lambda p: setattr(p, "up_now", False))
+        entry = await home.boot()
+        rt = entry.runtime_data
+        it0, t0 = loop.iterations, loop.time()
+        await asyncio.sleep(2 * 3600)
+        idle_rate = (loop.iterations - it0) / ((loop.time() - t0) / 3600)
+        rnd = random.Random(5)
+        order = list(LOCAL)
+        rnd.shuffle(order)
+        for name in order:
+            await asyncio.sleep(rnd.uniform(1, 600))
+            home.paths[name].up()
+        await asyncio.sleep(120)
+        reads = {}
+        for did in home.dids:
+            try:
+                [pv] = await rt.hub.get_props([PropKey(did, 2, 1)])
+                reads[did] = pv.code
+            except Exception as exc:  # noqa: BLE001
+                reads[did] = type(exc).__name__
+        it1, t1 = loop.iterations, loop.time()
+        await asyncio.sleep(3600)
+        idle_after = (loop.iterations - it1) / ((loop.time() - t1) / 3600)
+        await hass.config_entries.async_unload(entry.entry_id)
+        return idle_rate, idle_after, reads
+
+    idle_rate, idle_after, reads = run(main, monkeypatch=monkeypatch)
+    assert all(code == 0 for code in reads.values()), reads
+    # wake-ups per hour: the HA supervisor's 1 s path-health tick (supervisor.TICK_S) and
+    # nothing else, with every path down as with every path up
+    assert idle_rate < 3600 * 1.1 and idle_after < 3600 * 1.1, (idle_rate, idle_after)
