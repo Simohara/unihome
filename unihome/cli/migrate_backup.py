@@ -128,9 +128,17 @@ def save_backup_file(config_dir: str | Path, payload: Mapping[str, Any]) -> Path
     return path
 
 
-def load_backup_file(config_dir: str | Path, backup_id_or_path: str | Path) -> dict[str, Any]:
+def load_backup_file(
+    config_dir: str | Path,
+    backup_id_or_path: str | Path,
+    allow_path: bool = True,
+) -> dict[str, Any]:
+    """Load a verified backup by id (in the backup directory) or, for the CLI, by file path.
+
+    ``allow_path=False`` is for callers that take the id from a remote user (HA websocket and
+    services): anything that is not a plain backup id is refused without touching the disk."""
     candidate = Path(str(backup_id_or_path))
-    if candidate.is_file():
+    if allow_path and candidate.is_file():
         path = candidate
     else:
         bid = validate_backup_id(str(backup_id_or_path))
@@ -190,7 +198,7 @@ def export_backup_file(
     backup_id: str,
     dest_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    payload = load_backup_file(config_dir, backup_id)
+    payload = load_backup_file(config_dir, backup_id, False)
     if dest_path is not None:
         atomic_write_json(Path(dest_path), payload)
     return payload

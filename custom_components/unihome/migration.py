@@ -591,7 +591,7 @@ async def async_apply_migration(
     if backup:
         bkp = await async_create_backup(hass, plan, tag=tag)
         backup_id = bkp["backup_id"]
-        await _run_blocking(hass, load_backup_file, config_dir, backup_id)
+        await _run_blocking(hass, load_backup_file, config_dir, backup_id, False)
 
     handed_over: list[dict[str, str]] = []
     disabled_entities: list[str] = []
@@ -687,7 +687,7 @@ async def async_apply_migration(
 async def async_restore_backup(hass: Any, backup_id: str) -> dict[str, Any]:
     """Losslessly roll back HA registries and config entries from a verified backup."""
     config_dir = _config_dir_of(hass)
-    payload = await _run_blocking(hass, load_backup_file, config_dir, backup_id)
+    payload = await _run_blocking(hass, load_backup_file, config_dir, backup_id, False)
     snap_data = payload["snapshot"]
     ent_snaps = snap_data.get("entity_registry") or []
     dev_snaps = snap_data.get("device_registry") or []
