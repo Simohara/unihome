@@ -224,6 +224,23 @@ _MODEL_CLASSES: dict[str, str] = {
 }
 
 
+# Multimode gateway plans: method, shell started over miIO, step text, key dir, check text, warning.
+_MULTIMODE_PLANS: dict[str, tuple[str, str, str, str, str, str]] = {
+    "multimode_gw1": (
+        "telnet", "/data/bin/busybox telnetd -l /bin/sh",
+        "Open the local miIO developer channel and enable telnetd (runs on this host)",
+        "/data/.ssh", "Verify the internal mosquitto is listening on 1883",
+        "telnet is unauthenticated once enabled; keep it on the LAN only",
+    ),
+    "multimode_gw2": (
+        "ssh", "/etc/init.d/dropbear start",
+        "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+        "/mnt/config/ssh", "Confirm internal mosquitto on 1883",
+        "gateway 2 reverts dropbear on OTA; re-run after firmware updates",
+    ),
+}
+
+
 class RootManager:
     """Produces a :class:`RootPlan` per device class and gates execution.
 
@@ -358,46 +375,27 @@ class RootManager:
         return RootResult(plan=plan, executed=True, results=results, message="ok")
 
     # -- per-class plans ---------------------------------------------------
-    def _plan_multimode_gw1(self, ip: str, token: str, pubkey: str | None) -> RootPlan:
-        argv, shown = _miio_raw(
-            ip, token, "set_ip_info", '["PUT=/data/bin/busybox telnetd -l /bin/sh"]')
+    @staticmethod
+    def _plan_multimode(model_class: str, ip: str, token: str, pubkey: str | None) -> RootPlan:
+        """Both Multimode gateways: open a shell over miIO, add our key, check mosquitto."""
+        method, shell_cmd, open_desc, key_dir, verify_desc, warning = _MULTIMODE_PLANS[model_class]
+        argv, shown = _miio_raw(ip, token, "set_ip_info", f'["PUT={shell_cmd}"]')
         return RootPlan(
-            model_class="multimode_gw1",
-            method="telnet",
+            model_class=model_class,
+            method=method,
             steps=[
-                RootStep(
-                    "Open the local miIO developer channel and enable telnetd (runs on this host)",
-                    command=shown, where="host", argv=argv,
-                ),
-                _key_step("/data/.ssh", pubkey),
-                RootStep(
-                    "Verify the internal mosquitto is listening on 1883",
-                    command="netstat -ltn | grep ':1883'",
-                ),
+                RootStep(open_desc, command=shown, where="host", argv=argv),
+                _key_step(key_dir, pubkey),
+                RootStep(verify_desc, command="netstat -ltn | grep ':1883'"),
             ],
-            warnings=[
-                "telnet is unauthenticated once enabled; keep it on the LAN only",
-            ],
+            warnings=[warning],
         )
 
+    def _plan_multimode_gw1(self, ip: str, token: str, pubkey: str | None) -> RootPlan:
+        return self._plan_multimode("multimode_gw1", ip, token, pubkey)
+
     def _plan_multimode_gw2(self, ip: str, token: str, pubkey: str | None) -> RootPlan:
-        argv, shown = _miio_raw(ip, token, "set_ip_info", '["PUT=/etc/init.d/dropbear start"]')
-        return RootPlan(
-            model_class="multimode_gw2",
-            method="ssh",
-            steps=[
-                RootStep(
-                    "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
-                    command=shown, where="host", argv=argv,
-                ),
-                _key_step("/mnt/config/ssh", pubkey),
-                RootStep(
-                    "Confirm internal mosquitto on 1883",
-                    command="netstat -ltn | grep ':1883'",
-                ),
-            ],
-            warnings=["gateway 2 reverts dropbear on OTA; re-run after firmware updates"],
-        )
+        return self._plan_multimode("multimode_gw2", ip, token, pubkey)
 
     def _plan_aqara_hub(self, ip: str, token: str, pubkey: str | None) -> RootPlan:
         argv, shown = _miio_raw(ip, token, "enable_telnet_service", "")
