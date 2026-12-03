@@ -3,6 +3,7 @@ import asyncio
 import time
 
 from unihome.core.types import PropKey
+from tests.helpers import wait_until
 
 from .test_transport import DID, bus, fake, info, make  # noqa: F401  (fixtures)
 
@@ -15,10 +16,7 @@ def _gets(fake):
 
 async def _until(pred, limit=5.0):
     """Yield to the loop until pred() holds; the limit only bounds a broken run."""
-    end = asyncio.get_running_loop().time() + limit
-    while not pred():
-        assert asyncio.get_running_loop().time() < end, "condition not reached"
-        await asyncio.sleep(0)
+    await wait_until(pred, limit, step=0)
 
 
 async def test_parallel_chunks_overlap(bus, fake):

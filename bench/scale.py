@@ -99,43 +99,18 @@ async def _child(n: int, idle: float, profile_top: int, mem_top: int = 0) -> dic
     import logging
 
     logging.disable(logging.WARNING)
-    from homeassistant.core import HomeAssistant
+    import homeassistant.core  # noqa: F401  (imported before rss_imported, as before)
 
-    from bench.common import rss_mb
-    from tests.ha.conftest import FakeConfigEntries, FakeHttp, Harness, light_info, load_doc, plug_info
-    from unihome.core.spec import SpecLoader
-    from unihome.core.types import TransportKind
+    import tests.ha.conftest  # noqa: F401
+    from bench.common import count_loop_ticks, rss_mb
+    from tests.helpers import add_numbered_lights_plugs, light_plug_harness
 
     rss_imported = rss_mb()
-    loop = asyncio.get_running_loop()
-    ticks = [0]
-    real = loop._run_once                                  # type: ignore[attr-defined]
-
-    def counted() -> None:
-        ticks[0] += 1
-        real()
-
-    loop._run_once = counted                               # type: ignore[attr-defined]
+    ticks = count_loop_ticks(asyncio.get_running_loop())
     with tempfile.TemporaryDirectory(prefix="uh_scale_", dir=os.environ.get("KIROCREW_SCRATCH")) as tmp:
-        hass = HomeAssistant(tmp)
-        hass.config_entries = FakeConfigEntries(hass)
-        hass.http = FakeHttp()
-        loader = SpecLoader(None, None)
-        loader.add(load_doc("light"), model="fake.light.v1")
-        loader.add(load_doc("plug"), model="fake.plug.v1")
-        h = Harness(hass, loader)
+        hass, h = light_plug_harness(tmp)
         _index_device_registry()
-        devs, state = [], {}
-        for i in range(n):
-            did = f"9{i:05d}"
-            if i % 2:
-                devs.append(light_info(did=did, name=f"lamp {i}", ip=None))
-                state[(did, 2, 1)], state[(did, 2, 2)] = False, 10
-            else:
-                devs.append(plug_info(did=did, name=f"plug {i}"))
-                state[(did, 2, 1)] = False
-        h.add(TransportKind.XIAOMIHUB, devs, state=state)
-        h.probe_open.add(("127.0.0.1", 1883))
+        add_numbered_lights_plugs(h, n)
         prof = None
         if mem_top:
             import tracemalloc

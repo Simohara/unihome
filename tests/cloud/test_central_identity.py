@@ -3,14 +3,14 @@ import datetime
 import hashlib
 
 from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
 
 from unihome.transports.cloud.account import (
     CENTRAL_CERT_RENEW_MARGIN, cert_needs_renewal, default_central_cn, make_csr, new_client_id,
 )
 from unihome.account_providers import mijia_root_from
+from tests.helpers import self_signed
 
 
 def test_cn_uses_full_sha1_of_client_id():
@@ -37,14 +37,9 @@ def test_client_id_is_64bit_decimal_and_random():
 
 
 def _cert(days_left: float) -> str:
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
-    now = datetime.datetime.now(datetime.UTC)
-    c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-         .serial_number(1).not_valid_before(now - datetime.timedelta(days=1))
-         .not_valid_after(now + datetime.timedelta(days=days_left)).sign(key, hashes.SHA256()))
-    from cryptography.hazmat.primitives import serialization
-    return c.public_bytes(serialization.Encoding.PEM).decode()
+    pem, _key = self_signed("t", valid_for=datetime.timedelta(days=days_left),
+                            valid_before=datetime.timedelta(days=1))
+    return pem.decode()
 
 
 def test_renewal_window_is_three_days():

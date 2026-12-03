@@ -77,19 +77,19 @@ def _with_month_first_points(costs: Iterable[dict[str, Any]]) -> list[dict[str, 
     return rows
 
 
-def build_usage_statistics(user_id: str, daily: list[dict[str, Any]], tz_suffix: str = "+08:00") -> dict[str, Any]:
-    rows = sorted((r for r in daily if r.get("date")), key=lambda r: str(r["date"]))
-    states = [max(0.0, float(r.get("total_usage") or 0.0)) for r in rows]
+def _series(rows: list[dict[str, Any]], states: list[float], *, statistic_id: str, name: str, unit: str,
+            unit_class: str | None, tz_suffix: str) -> dict[str, Any]:
+    """One HA long-term statistics series: a daily ``state`` and its running ``sum`` per row."""
     sums = running_sum(states)
     return {
         "has_mean": False,
         "has_sum": True,
         "mean_type": MEAN_TYPE_NONE,
-        "unit_class": UNIT_CLASS_ENERGY,
-        "statistic_id": usage_statistic_id(user_id),
+        "unit_class": unit_class,
+        "statistic_id": statistic_id,
         "source": STAT_SOURCE,
-        "name": f"国网用电量 {slug_user(user_id)}",
-        "unit_of_measurement": ENERGY_UNIT,
+        "name": name,
+        "unit_of_measurement": unit,
         "stats": [
             {"start": f'{r["date"]}T00:00:00{tz_suffix}', "state": s_state, "sum": s}
             for r, s_state, s in zip(rows, states, sums)
@@ -97,24 +97,18 @@ def build_usage_statistics(user_id: str, daily: list[dict[str, Any]], tz_suffix:
     }
 
 
+def build_usage_statistics(user_id: str, daily: list[dict[str, Any]], tz_suffix: str = "+08:00") -> dict[str, Any]:
+    rows = sorted((r for r in daily if r.get("date")), key=lambda r: str(r["date"]))
+    states = [max(0.0, float(r.get("total_usage") or 0.0)) for r in rows]
+    return _series(rows, states, statistic_id=usage_statistic_id(user_id), name=f"国网用电量 {slug_user(user_id)}",
+                   unit=ENERGY_UNIT, unit_class=UNIT_CLASS_ENERGY, tz_suffix=tz_suffix)
+
+
 def build_daily_cost_statistics(user_id: str, costs: list[dict[str, Any]], tz_suffix: str = "+08:00") -> dict[str, Any]:
     rows = _with_month_first_points(c for c in costs if c.get("date"))
     states = [max(0.0, round(float(c.get("cost") or 0.0), 4)) for c in rows]
-    sums = running_sum(states)
-    return {
-        "has_mean": False,
-        "has_sum": True,
-        "mean_type": MEAN_TYPE_NONE,
-        "unit_class": UNIT_CLASS_NONE,
-        "statistic_id": cost_statistic_id(user_id),
-        "source": STAT_SOURCE,
-        "name": f"国网电费 {slug_user(user_id)}",
-        "unit_of_measurement": COST_UNIT,
-        "stats": [
-            {"start": f'{c["date"]}T00:00:00{tz_suffix}', "state": s_state, "sum": s}
-            for c, s_state, s in zip(rows, states, sums)
-        ],
-    }
+    return _series(rows, states, statistic_id=cost_statistic_id(user_id), name=f"国网电费 {slug_user(user_id)}",
+                   unit=COST_UNIT, unit_class=UNIT_CLASS_NONE, tz_suffix=tz_suffix)
 
 
 def build_period_usage_statistics(
@@ -125,21 +119,8 @@ def build_period_usage_statistics(
 ) -> dict[str, Any]:
     rows = sorted((r for r in daily if r.get("date")), key=lambda r: str(r["date"]))
     states = [period_usage(r, period) for r in rows]
-    sums = running_sum(states)
-    return {
-        "has_mean": False,
-        "has_sum": True,
-        "mean_type": MEAN_TYPE_NONE,
-        "unit_class": UNIT_CLASS_ENERGY,
-        "statistic_id": period_usage_statistic_id(user_id, period),
-        "source": STAT_SOURCE,
-        "name": f"国网{PERIOD_NAMES[period]}电量 {slug_user(user_id)}",
-        "unit_of_measurement": ENERGY_UNIT,
-        "stats": [
-            {"start": f'{r["date"]}T00:00:00{tz_suffix}', "state": s_state, "sum": s}
-            for r, s_state, s in zip(rows, states, sums)
-        ],
-    }
+    return _series(rows, states, statistic_id=period_usage_statistic_id(user_id, period), name=f"国网{PERIOD_NAMES[period]}电量 {slug_user(user_id)}",
+                   unit=ENERGY_UNIT, unit_class=UNIT_CLASS_ENERGY, tz_suffix=tz_suffix)
 
 
 def build_period_cost_statistics(
@@ -153,21 +134,8 @@ def build_period_cost_statistics(
         key=lambda c: str(c["date"]),
     )
     states = [max(0.0, round(float(c["periods"].get(period) or 0.0), 4)) for c in rows]
-    sums = running_sum(states)
-    return {
-        "has_mean": False,
-        "has_sum": True,
-        "mean_type": MEAN_TYPE_NONE,
-        "unit_class": UNIT_CLASS_NONE,
-        "statistic_id": period_cost_statistic_id(user_id, period),
-        "source": STAT_SOURCE,
-        "name": f"国网{PERIOD_NAMES[period]}电费 {slug_user(user_id)}",
-        "unit_of_measurement": COST_UNIT,
-        "stats": [
-            {"start": f'{c["date"]}T00:00:00{tz_suffix}', "state": s_state, "sum": s}
-            for c, s_state, s in zip(rows, states, sums)
-        ],
-    }
+    return _series(rows, states, statistic_id=period_cost_statistic_id(user_id, period), name=f"国网{PERIOD_NAMES[period]}电费 {slug_user(user_id)}",
+                   unit=COST_UNIT, unit_class=UNIT_CLASS_NONE, tz_suffix=tz_suffix)
 
 
 def build_all_account_statistics(

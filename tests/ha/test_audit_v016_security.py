@@ -6,10 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, User
 from homeassistant.exceptions import Unauthorized
@@ -25,49 +21,18 @@ from unihome.core.types import DeviceInfo, TransportKind
 from unihome.platforms.esphome.manager import EspHomeNodeSpec
 from unihome.stack import ServiceRecord, StackParts, build_stack
 from unihome.transports.cloud.account import AccountSnapshot, CentralCert
+from tests.helpers import self_signed
 
 from .conftest import DOMAIN, FAKE_TOKEN, MemStore, light_info, plug_info
 
 
 def _self_signed_pem(cn: str) -> bytes:
-    key = ec.generate_private_key(ec.SECP256R1())
-    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
-    now = datetime.datetime.now(datetime.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subj)
-        .issuer_name(subj)
-        .public_key(key.public_key())
-        .serial_number(int.from_bytes(cn.encode("utf-8"), "big") or 1)
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(days=30))
-        .sign(key, hashes.SHA256())
-    )
-    return cert.public_bytes(serialization.Encoding.PEM)
+    serial = int.from_bytes(cn.encode("utf-8"), "big") or 1
+    return self_signed(cn, valid_for=datetime.timedelta(days=30), serial=serial)[0]
 
 
 def _client_key_and_cert(cn: str = "mips.1.x.1") -> tuple[bytes, bytes]:
-    key = ec.generate_private_key(ec.SECP256R1())
-    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
-    now = datetime.datetime.now(datetime.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subj)
-        .issuer_name(subj)
-        .public_key(key.public_key())
-        .serial_number(99)
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(days=30))
-        .sign(key, hashes.SHA256())
-    )
-    return (
-        cert.public_bytes(serialization.Encoding.PEM),
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ),
-    )
+    return self_signed(cn, valid_for=datetime.timedelta(days=30), serial=99)
 
 
 class _Perms:

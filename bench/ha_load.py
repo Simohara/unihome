@@ -60,42 +60,16 @@ def _rss_mb() -> float:
 
 async def _child(n: int, seconds: float) -> dict:
     sys.path[:0] = [str(ROOT / "tests" / "ha" / "stubs"), str(ROOT)]
-    from homeassistant.core import HomeAssistant
-
-    from tests.ha.conftest import FakeConfigEntries, FakeHttp, Harness, load_doc, light_info, plug_info
-    from unihome.core.spec import SpecLoader
+    from bench.common import count_loop_ticks
+    from tests.helpers import add_numbered_lights_plugs, light_plug_harness
     from unihome.core.types import TransportKind
 
-    loop = asyncio.get_running_loop()
-    ticks = [0]
-    real = loop._run_once                                  # type: ignore[attr-defined]
-
-    def counted() -> None:
-        ticks[0] += 1
-        real()
-
-    loop._run_once = counted                               # type: ignore[attr-defined]
+    ticks = count_loop_ticks(asyncio.get_running_loop())
 
     tmp = Path(os.environ.get("KIROCREW_SCRATCH") or os.environ.get("TMPDIR") or "/tmp") / f"ha_load_{os.getpid()}"
     tmp.mkdir(parents=True, exist_ok=True)
-    hass = HomeAssistant(str(tmp))
-    hass.config_entries = FakeConfigEntries(hass)
-    hass.http = FakeHttp()
-    loader = SpecLoader(None, None)
-    loader.add(load_doc("light"), model="fake.light.v1")
-    loader.add(load_doc("plug"), model="fake.plug.v1")
-    h = Harness(hass, loader)
-    devs, state = [], {}
-    for i in range(n):
-        did = f"9{i:05d}"
-        if i % 2:
-            devs.append(light_info(did=did, name=f"lamp {i}", ip=None))
-            state[(did, 2, 1)], state[(did, 2, 2)] = False, 10
-        else:
-            devs.append(plug_info(did=did, name=f"plug {i}"))
-            state[(did, 2, 1)] = False
-    h.add(TransportKind.XIAOMIHUB, devs, state=state)
-    h.probe_open.add(("127.0.0.1", 1883))
+    hass, h = light_plug_harness(str(tmp))
+    devs = add_numbered_lights_plugs(h, n)
     t0 = time.perf_counter()
     entry = await h.setup()              # poll off during setup (the stub waits for all tasks)
     setup_s = time.perf_counter() - t0

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from custom_components.unihome.const import SERVICES
+from tests.helpers import leaves, shape
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / "custom_components" / "unihome"
@@ -25,10 +26,7 @@ PANEL_LANGS = (
 _PH_RE = re.compile(r"\{[a-zA-Z0-9_]+\}|\$\{[^}]+\}")
 
 
-def _shape(obj):
-    if isinstance(obj, dict):
-        return {k: _shape(v) for k, v in obj.items()}
-    return type(obj).__name__
+_shape = shape
 
 
 def _placeholders(obj, path=""):
@@ -40,13 +38,7 @@ def _placeholders(obj, path=""):
     return {path: sorted(_PH_RE.findall(obj))}
 
 
-def _leaves(obj, path=""):
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            out.update(_leaves(v, f"{path}.{k}"))
-        return out
-    return {path: obj}
+_leaves = leaves
 
 
 def test_all_13_ha_translation_files_exist():

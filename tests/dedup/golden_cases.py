@@ -22,6 +22,7 @@ import random
 import ssl
 import struct
 from typing import Any
+from tests.helpers import stream_reader
 
 FAKE_TOKEN = "00112233445566778899aabbccddeeff"
 
@@ -74,12 +75,7 @@ async def acall(fn, *a, mod=None, **kw) -> Any:
     return norm(r)
 
 
-def reader(data: bytes, eof: bool = True) -> asyncio.StreamReader:
-    r = asyncio.StreamReader()
-    r.feed_data(data)
-    if eof:
-        r.feed_eof()
-    return r
+reader = stream_reader
 
 
 def m(name: str) -> Any:

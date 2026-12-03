@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 from unihome.core.spec import INT_FORMATS, SpecAction, SpecProperty, DeviceSpec
@@ -80,12 +81,18 @@ def _from_list(prop: SpecProperty, v: Any) -> Any:
     return cand
 
 
-def _numeric_str(s: str) -> bool:
+def accepts(parse: Callable[[Any], Any], value: Any) -> bool:
+    """True when ``parse(value)`` returns, False when it raises ``ValueError`` (other errors
+    propagate)."""
     try:
-        float(s)
+        parse(value)
     except ValueError:
         return False
     return True
+
+
+def _numeric_str(s: str) -> bool:
+    return accepts(float, s)
 
 
 def coerce_value(prop: SpecProperty, value: Any, *, clamp: bool = False) -> Any:

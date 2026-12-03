@@ -8,10 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 from homeassistant.config_entries import ConfigEntry
 
 from custom_components.unihome.cloud import CloudAccountManager
@@ -20,6 +16,7 @@ from custom_components.unihome.const import MODE_CLOUD, MODE_LOCAL
 from unihome.core.types import TransportKind
 from unihome.transports.cloud import AccountSnapshot
 from unihome.transports.cloud.account import default_central_cn
+from tests.helpers import self_signed
 
 from .conftest import DOMAIN, MemStore, light_info
 
@@ -31,27 +28,7 @@ def _write_sha256_dict(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _make_self_signed_cert(cn: str, *, days: int = 10) -> tuple[bytes, bytes]:
-    key = ec.generate_private_key(ec.SECP256R1())
-    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
-    now = datetime.datetime.now(datetime.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subj)
-        .issuer_name(subj)
-        .public_key(key.public_key())
-        .serial_number(1)
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(days=days))
-        .sign(key, hashes.SHA256())
-    )
-    return (
-        cert.public_bytes(serialization.Encoding.PEM),
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ),
-    )
+    return self_signed(cn, valid_for=datetime.timedelta(days=days))
 
 
 def _populate_fake_xh_storage(
@@ -97,6 +74,16 @@ def _populate_fake_xh_storage(
     return entry_data
 
 
+def _recording_sync(calls: list[str]) -> Any:
+    """A fake ``sync_account`` that records the region and returns one light."""
+    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
+        calls.append(region)
+        return AccountSnapshot(region=region, auth_style="oauth", user_id="1234567890",
+                               devices=[light_info()])
+
+    return fake_sync
+
+
 def _make_flow(hass: Any) -> UniHomeConfigFlow:
     flow = UniHomeConfigFlow()
     flow.hass = hass
@@ -140,15 +127,7 @@ async def test_cloud_account_async_load_auto_import_false_skips_xiaomi_home(tmp_
     )
     mem: dict[str, Any] = {}
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     acc = CloudAccountManager(
         fake_hass,
@@ -191,15 +170,7 @@ async def test_setup_entry_local_mode_skips_auto_import_and_disables_cloud_trans
     hass.config_entries.entries[xh_entry.entry_id] = xh_entry
 
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     harness.account_kw["sync"] = fake_sync
     harness.add(TransportKind.CLOUD_HTTP, [light_info()])
@@ -235,15 +206,7 @@ async def test_setup_entry_cloud_mode_allows_xiaomi_home_auto_import(hass, harne
     hass.config_entries.entries[xh_entry.entry_id] = xh_entry
 
     sync_calls: list[str] = []
-
-    async def fake_sync(api: Any, region: str, **kw: Any) -> AccountSnapshot:
-        sync_calls.append(region)
-        return AccountSnapshot(
-            region=region,
-            auth_style="oauth",
-            user_id="1234567890",
-            devices=[light_info()],
-        )
+    fake_sync = _recording_sync(sync_calls)
 
     harness.account_kw["sync"] = fake_sync
     harness.add(TransportKind.CLOUD_HTTP, [light_info()])

@@ -4,17 +4,10 @@ from __future__ import annotations
 import asyncio
 import socket
 from dataclasses import dataclass
+from tests.helpers import free_port  # noqa: F401  (re-exported for the stab1 tests)
 
 from ..dedup.broker import Broker
 from .vclock import VirtualLoop, open_fd_set, open_fds
-
-
-def free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 class FlakyBroker(Broker):

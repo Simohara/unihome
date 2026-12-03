@@ -7,38 +7,29 @@ import logging
 import time
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import serialization
 
 from unihome.core.bus import EventBus
 from unihome.transports.central_mips import CertSlot, CentralMipsTransport
 from unihome.transports.central_mips import mqtt as M
 from unihome.transports.central_mips.renew import RENEW_MARGIN, CertRenewer, cert_not_after
 
+from tests.helpers import self_signed, wait_until
 from tests.central.dnsbuild import FakeBrowser, profile, response
-from tests.central.fakes import FakeHub, Pki, _name, _pem_key
+from tests.central.fakes import FakeHub, Pki, _pem_key
 
 FAST = {"request_timeout": 0.5, "connect_timeout": 2.0, "reconnect_min": 0.05,
         "reconnect_max": 0.2, "keepalive": 0, "rediscover_interval": 0.1, "cert_check_interval": 0.1}
 
 
 def pem_valid_for(seconds: float) -> str:
-    now = dt.datetime.now(dt.UTC)
-    key = ec.generate_private_key(ec.SECP256R1())
-    cert = (x509.CertificateBuilder().subject_name(_name("mips.1.x.2")).issuer_name(_name("mips.1.x.2"))
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - dt.timedelta(days=1))
-            .not_valid_after(now + dt.timedelta(seconds=seconds)).sign(key, hashes.SHA256()))
-    return cert.public_bytes(serialization.Encoding.PEM).decode()
+    pem, _key = self_signed("mips.1.x.2", valid_for=dt.timedelta(seconds=seconds),
+                            valid_before=dt.timedelta(days=1), serial=None)
+    return pem.decode()
 
 
 async def until(pred, timeout=3.0):
-    end = time.monotonic() + timeout
-    while not pred():
-        if time.monotonic() > end:
-            raise AssertionError("condition not met")
-        await asyncio.sleep(0.01)
+    await wait_until(pred, timeout, msg="condition not met", clock=time.monotonic)
 
 
 # ----------------------------------------------------------------------- renewer

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import tests.ha.conftest  # noqa: F401  (puts the HA stubs on sys.path)
+from tests.helpers import leaves
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / "custom_components" / "unihome"
@@ -18,13 +19,7 @@ HERE = Path(__file__).resolve().parent
 OTHER_LANGS = ("de", "es", "fr", "it", "ja", "nl", "pt", "pt-BR", "ru", "tr", "zh-Hant")
 
 
-def _leaves(obj, path=""):
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            out.update(_leaves(v, f"{path}.{k}"))
-        return out
-    return {path: obj}
+_leaves = leaves
 
 
 @pytest.mark.parametrize("lang", OTHER_LANGS)

@@ -14,6 +14,7 @@ from unihome.transports.central_mips import (
     StaticCertProvider,
 )
 from unihome.transports.central_mips.transport import CODE_TIMEOUT
+from tests.helpers import wait_until
 
 from .dnsbuild import FakeBrowser, profile, response
 from .fakes import FakeHub, Pki
@@ -50,11 +51,7 @@ async def tr(hub, pki):
 
 
 async def until(pred, timeout=2.0):
-    end = asyncio.get_running_loop().time() + timeout
-    while not pred():
-        if asyncio.get_running_loop().time() > end:
-            raise AssertionError("condition not met")
-        await asyncio.sleep(0.01)
+    await wait_until(pred, timeout, msg="condition not met")
 
 
 def test_config_defaults():

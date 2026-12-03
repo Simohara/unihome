@@ -662,6 +662,21 @@ def test_offline_cli_scan_backup_apply_restore(tmp_path, capsys):
     assert "integrity check failed" in capsys.readouterr().err
 
 
+def _run_migration_view(script: str, ok_marker: str) -> None:
+    """Run ``script`` as an ES module in node with MIGRATION_VIEW_PATH set; it must print ``ok_marker``."""
+    import os
+    r = subprocess.run(
+        ["node", "--input-type=module"],
+        input=script,
+        env={**os.environ, "MIGRATION_VIEW_PATH": str(FE_DIR / "migration-view.js")},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert ok_marker in r.stdout
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_migration_view_js_renders_and_handles_actions():
     script = """
@@ -711,17 +726,7 @@ await mod.handleAction({ fn: "restore", ds: { id: "mig_1" }, panel, WS: {} });
 if (calls.length < 5) throw new Error("expected ws calls");
 console.log("migration_view_ok");
 """
-    import os
-    r = subprocess.run(
-        ["node", "--input-type=module"],
-        input=script,
-        env={**os.environ, "MIGRATION_VIEW_PATH": str(FE_DIR / "migration-view.js")},
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert r.returncode == 0, r.stderr + r.stdout
-    assert "migration_view_ok" in r.stdout
+    _run_migration_view(script, "migration_view_ok")
 
 
 def test_migration_constants_present():
@@ -1190,17 +1195,7 @@ if (!calls.some(([t]) => t === "unihome/migration_scan")) {
 }
 console.log("hygiene_ok");
 """
-    import os
-    r = subprocess.run(
-        ["node", "--input-type=module"],
-        input=script,
-        env={**os.environ, "MIGRATION_VIEW_PATH": str(FE_DIR / "migration-view.js")},
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert r.returncode == 0, r.stderr + r.stdout
-    assert "hygiene_ok" in r.stdout
+    _run_migration_view(script, "hygiene_ok")
 
 
 def test_snapshot_handles_mapping_proxy_entity_options(hass):

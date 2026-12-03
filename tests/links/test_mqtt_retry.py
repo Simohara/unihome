@@ -2,22 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-import socket
 
 from unihome.core.bus import EventBus
 from unihome.transports.cloud import CloudMqttTransport
+from tests.helpers import free_port
 
 from ..cloud.fakes import FAKE_CLIENT_ID, FakeBroker
 from ..cloud.test_oauth_http import logged_in
 from .helpers import until
-
-
-def free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 def make(cloud, oauth, port):

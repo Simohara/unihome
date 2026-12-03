@@ -9,33 +9,12 @@ from __future__ import annotations
 import pytest
 
 from custom_components.unihome import entity as E
+from tests.helpers import add_numbered_lights_plugs, light_plug_harness
 
 
 async def _home(tmp_path, tag, n=6, opts=None):
-    from homeassistant.core import HomeAssistant
-
-    from tests.ha.conftest import FakeConfigEntries, FakeHttp, Harness, light_info, load_doc, plug_info
-    from unihome.core.spec import SpecLoader
-    from unihome.core.types import TransportKind
-
-    hass = HomeAssistant(str(tmp_path / tag))
-    hass.config_entries = FakeConfigEntries(hass)
-    hass.http = FakeHttp()
-    loader = SpecLoader(None, None)
-    loader.add(load_doc("light"), model="fake.light.v1")
-    loader.add(load_doc("plug"), model="fake.plug.v1")
-    h = Harness(hass, loader)
-    devs, state = [], {}
-    for i in range(n):
-        did = f"9{i:05d}"
-        if i % 2:
-            devs.append(light_info(did=did, name=f"lamp {i}", ip=None))
-            state[(did, 2, 1)], state[(did, 2, 2)] = False, 10
-        else:
-            devs.append(plug_info(did=did, name=f"plug {i}"))
-            state[(did, 2, 1)] = False
-    h.add(TransportKind.XIAOMIHUB, devs, state=state)
-    h.probe_open.add(("127.0.0.1", 1883))
+    _hass, h = light_plug_harness(str(tmp_path / tag))
+    add_numbered_lights_plugs(h, n)
     entry = await h.setup(options=opts or {})
     return h, entry
 

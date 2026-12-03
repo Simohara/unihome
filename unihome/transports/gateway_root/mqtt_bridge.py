@@ -458,23 +458,8 @@ class GatewayRootTransport(Transport):
         want = {(v.key.did, v.key.siid, v.key.piid): v for v in values}
         # G2: listen before publishing so an echo during publish() is not lost
         t0 = time.monotonic()
-        collector, unsub = self._start_collect(set(want), self.config.set_timeout)
-        try:
-            for did, vs in by_did.items():
-                if self._is_gateway_miio(did):
-                    self._miio_req_id = (self._miio_req_id + 1) % 2_000_000_000 or 1
-                    await self.bridge.publish(
-                        self.config.miio_send_topic,
-                        mgl03_conv.encode_miio_set(did, vs, req_id=self._miio_req_id),
-                    )
-                else:
-                    await self.bridge.publish(
-                        self.config.zigbee_send_topic, zigbee_conv.encode_set(did, vs))
-            echoes = await collector
-        finally:
-            unsub()
-            if not collector.done():
-                collector.cancel()
+        echoes = await self._publish_and_collect(set(want), self.config.set_timeout, by_did,
+                                                 mgl03_conv.encode_miio_set, zigbee_conv.encode_set)
         if echoes:
             self._record_rtt((time.monotonic() - t0) * 1000.0, clock=None)
         out: list[PropValue] = []
@@ -536,19 +521,24 @@ class GatewayRootTransport(Transport):
             by_did.setdefault(k.did, []).append(k)
         # BLE is push-only: never wait for a reply that cannot come
         want = {(k.did, k.siid, k.piid) for ks in by_did.values() for k in ks}
-        # subscribe before publishing so no reply is missed
+        return await self._publish_and_collect(want, timeout, by_did,
+                                               mgl03_conv.encode_miio_get, zigbee_conv.encode_get)
+
+    async def _publish_and_collect(
+        self, want: set[tuple[str, int, int]], timeout: float, by_did: dict[str, list[Any]],
+        miio_encode: Callable[..., Any], zigbee_encode: Callable[[str, list[Any]], Any],
+    ) -> dict[tuple[str, int, int], PropValue]:
+        """Listen for ``want`` first (so no reply is missed), publish one request per device
+        (miio topic for the gateway itself, zigbee topic otherwise), return what came back."""
         collector, unsub = self._start_collect(want, timeout)
         try:
-            for did, ks in by_did.items():
+            for did, items in by_did.items():
                 if self._is_gateway_miio(did):
                     self._miio_req_id = (self._miio_req_id + 1) % 2_000_000_000 or 1
                     await self.bridge.publish(
-                        self.config.miio_send_topic,
-                        mgl03_conv.encode_miio_get(did, ks, req_id=self._miio_req_id),
-                    )
+                        self.config.miio_send_topic, miio_encode(did, items, req_id=self._miio_req_id))
                 else:
-                    await self.bridge.publish(
-                        self.config.zigbee_send_topic, zigbee_conv.encode_get(did, ks))
+                    await self.bridge.publish(self.config.zigbee_send_topic, zigbee_encode(did, items))
             return await collector
         finally:
             unsub()

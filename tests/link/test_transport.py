@@ -12,6 +12,7 @@ from unihome.transports.base import NotSupported, TransportError
 from unihome.transports.xiaomihub import XhubConfig
 from unihome.transports.xiaomihub import protocol as P
 from unihome.transports.xiaomihub.link import LinkConfig, LinkedXiaomiHubTransport
+from tests.helpers import poll_until
 
 from ..xhub.fakes import FakeBroker, FakeHub
 from .refserver import RefLinkServer
@@ -23,13 +24,7 @@ LFAST = dict(connect_timeout_s=0.5, request_timeout_s=1.0, keepalive_s=5.0, firs
 KEY = "fake-test-key"
 
 
-async def until(pred, timeout=3.0):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if pred():
-            return True
-        await asyncio.sleep(0.01)
-    return pred()
+until = poll_until
 
 
 class Rig:
