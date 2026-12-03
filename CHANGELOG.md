@@ -5,6 +5,40 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.14] - 2026-12-03
+
+### Added
+
+* **AI control, off by default** (`unihome/ai/`, `ai_control.py`, `websocket_ai.py`, panel `ai-view.js`):
+  - Works with any OpenAI-compatible endpoint. Auto-detect browses loopback only (`127.0.0.1:8092/v1`, then `:11434/v1`, then `:1234/v1`); optional masked API key; model picked from `/v1/models`.
+  - New **AI** page in the panel: describe what you want, preview the planned steps, then run them; confirm or reject risky steps; audit list with undo; plain-word rules that the model compiles into local rules you approve, which then run locally with loop guards; an optional steward mode; per-device "allow AI control" switches grouped by room. 13 languages.
+  - HA conversation agent "UniHome AI" (added only once AI is on) and service `unihome.ai_command` (admin only, `dry_run`).
+  - Safety: AI never unlocks a lock; locks, door/window/garage openers, valves, heaters, cooking appliances, alarm panels and cameras run only after a confirm in the panel; unknown fields, raw commands, reset/reboot actions and out-of-range values are rejected; keys and prompts are never logged.
+
+### Security
+
+* The `lan_direct` SSH relay on the central hub only accepts the SSH client's own address (it was reachable from the whole LAN).
+* BTHome devices with a bindkey and Haier devices with a key drop plaintext frames, so nearby senders cannot fake their events.
+* SSH fast-link host keys are kept in `<config>/.storage`; the SSH password is no longer in the `ssh` process environment; `ssh-rsa` is used only as a fallback for old hubs.
+* Backups are restored and exported from HA by id only; `import_xh` validates the account id and imports certificate and key only as a pair; diagnostics redact more key names and passwords inside URLs.
+
+### Fixed
+
+* **Path Health**: a cloud "device offline" answer no longer counts as a path error or opens the device's circuit; cloud reads are batched per refresh with kept connections; a device that local paths reach asks the cloud at most once per 5 minutes; offline devices back off in the poll loop; cloud push shows "connecting" and always reconnects; hub ping time no longer includes our own queueing. Error types and reasons show in Path Health; nothing new is written to the HA log.
+* White (color temperature) and dimmable lights no longer get color controls in the device dialog.
+* Rolling back a migration no longer stops half way in real HA; State Grid syncs after an HA restart instead of waiting a full interval; a cancelled hub connect no longer leaves its SSH process running.
+* Errors in lazily loaded panel pages show as a message instead of being lost.
+* Works on the declared HA floor 2024.7 (fan flags, recorder statistics metadata).
+
+### Performance
+
+* Faster entity setup (one plan per spec shape, shared device info, cached name matching) and a router latency window kept in order instead of re-sorted per read.
+* The panel loads UI languages, the root wizard and the AI page only when used; ESPHome OTA no longer blocks the event loop.
+
+### Tests
+
+* CI is green again (timing-dependent tests fixed); 93-100 % coverage on the modules added in 0.1.4-0.1.13; 3068 tests.
+
 ## [0.1.13] - 2026-12-03
 
 ### Fixed
