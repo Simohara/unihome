@@ -775,7 +775,7 @@ return this._render();
 }
 case "lazy": {
 const mod = await this._lazyMod(ds.mod);
-return mod.handleAction && mod.handleAction({ fn: ds.fn, el, ds, panel: this, WS });
+return mod.handleAction && await mod.handleAction({ fn: ds.fn, el, ds, panel: this, WS });
 }
 }
 } catch (e) {

@@ -43,7 +43,7 @@ function days(list, s) {
 }
 
 function cmp(c, name, s, esc) {
-  const op = c.op === "changed" ? esc(s.op_changed) : `${OPS[c.op] || esc(c.op)} ${esc(fmtV(c.value, s))}`;
+  const op = c.op === "changed" ? esc(s.op_changed) : `${esc(OPS[c.op] || c.op)} ${esc(fmtV(c.value, s))}`;
   return `${esc(name(c.device))} · ${esc(c.prop)} ${op}`;
 }
 
