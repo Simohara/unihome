@@ -160,13 +160,18 @@ _HVAC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def hvac_mode_from_text(text: str) -> str | None:
-    """Map a mode description (English or Chinese) to an HA hvac mode name."""
+def _first_pattern(text: Any, patterns: tuple[tuple[str, re.Pattern[str]], ...]) -> str | None:
+    """Name of the first pattern found in ``text`` (stripped, lower case), else None."""
     t = str(text).strip().lower()
-    for name, pat in _HVAC_PATTERNS:
+    for name, pat in patterns:
         if pat.search(t):
             return name
     return None
+
+
+def hvac_mode_from_text(text: str) -> str | None:
+    """Map a mode description (English or Chinese) to an HA hvac mode name."""
+    return _first_pattern(text, _HVAC_PATTERNS)
 
 
 class ClimateConverter(Converter):
@@ -531,11 +536,7 @@ _VACUUM_STATES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def vacuum_state_from_text(text: str) -> str | None:
-    t = str(text).strip().lower()
-    for name, pat in _VACUUM_STATES:
-        if pat.search(t):
-            return name
-    return None
+    return _first_pattern(text, _VACUUM_STATES)
 
 
 class VacuumConverter(Converter):
