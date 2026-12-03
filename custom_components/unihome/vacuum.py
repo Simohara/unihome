@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.components import vacuum as ha_vacuum
 from homeassistant.components.vacuum import StateVacuumEntity, VacuumEntityFeature
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from .entity import UniHomeEntity, async_setup_platform_entities, first_keyword
 
 # HA >= 2025.1 uses VacuumActivity + ``activity``; older releases use string ``state``.
 VacuumActivity = getattr(ha_vacuum, "VacuumActivity", None)
@@ -22,11 +22,7 @@ _WORDS: tuple[tuple[tuple[str, ...], str], ...] = (
 
 
 def activity_word(description: str) -> str | None:
-    d = description.lower()
-    for words, act in _WORDS:
-        if any(w in d for w in words):
-            return act
-    return None
+    return first_keyword(description, _WORDS)
 
 
 class UniHomeVacuum(UniHomeEntity, StateVacuumEntity):

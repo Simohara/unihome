@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from .entity import UniHomeEntity, async_setup_platform_entities, first_keyword
 
 _KEYWORDS: tuple[tuple[tuple[str, ...], HVACMode], ...] = (
     (("auto",), HVACMode.AUTO),
@@ -19,11 +19,7 @@ SWING_ON, SWING_OFF = "on", "off"
 
 
 def hvac_for(description: str) -> HVACMode | None:
-    d = description.lower()
-    for words, mode in _KEYWORDS:
-        if any(w in d for w in words):
-            return mode
-    return None
+    return first_keyword(description, _KEYWORDS)
 
 
 class UniHomeClimate(UniHomeEntity, ClimateEntity):

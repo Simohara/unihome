@@ -5,7 +5,7 @@ import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 _LOG = logging.getLogger(__name__)
 
 EntityFactory = Callable[["UniHomeRuntime", Any, Any, bool], Entity]
+_V = TypeVar("_V")
 
 SPEC_MISSING_KEY = "spec_missing"
 
@@ -33,6 +34,15 @@ def spec_missing_desc() -> Any:
 
     return EntityDesc(platform=Platform.SENSOR, key=SPEC_MISSING_KEY, name="Spec missing", siid=0,
                       options={"diagnostic": SPEC_MISSING_KEY})
+
+
+def first_keyword(description: str, table: tuple[tuple[tuple[str, ...], _V], ...]) -> _V | None:
+    """Value of the first ``(words, value)`` row with a word inside ``description`` (any case)."""
+    d = description.lower()
+    for words, value in table:
+        if any(w in d for w in words):
+            return value
+    return None
 
 
 def role_ref(desc: Any, role: str) -> tuple[int, int] | None:
