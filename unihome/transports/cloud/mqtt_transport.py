@@ -131,7 +131,7 @@ class CloudMqttTransport(Transport):
         # trying, not idle.
         self.health.state = "idle" if self._stopped else "connecting"
         if err is not None:
-            self._record_error(type(err).__name__)
+            self._record_error(err)       # type and message: the panel and the log show why
 
     def _on_bus_devices(self, payload: Any) -> None:
         parsed = parse_devices_bus_payload(payload)

@@ -42,9 +42,10 @@ def mark_error(
     *,
     count: bool = True,
     disconnect: bool = False,
+    err_type: str | None = None,
 ) -> None:
     """Record an error on *transport*'s health and optional ``_last_error`` attribute."""
-    record_error(transport.health, err, count=count, disconnect=disconnect)
+    record_error(transport.health, err, count=count, disconnect=disconnect, err_type=err_type)
     if hasattr(transport, "_last_error"):
         transport._last_error = transport.health.last_error
 

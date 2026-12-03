@@ -1157,6 +1157,7 @@ class UniHomeRuntime:
                 "rtt_ms": getattr(h, "rtt_ms_ewma", None),
                 "errors": int(getattr(h, "errors", 0) or 0),
                 "last_error": str(getattr(h, "last_error", "") or "")[:200],
+                "last_error_type": str(getattr(h, "last_error_type", "") or "")[:80],
                 "devices": n,
                 "push": bool(getattr(t, "supports_push", False)),
                 "host": _host_of(t),
@@ -1170,7 +1171,7 @@ class UniHomeRuntime:
             rows.append({"name": kind, "label": kind, "kind": kind,
                          "state": "disabled" if d.get("enabled") is False else (d.get("state") or "idle"),
                          "connected": False, "rtt_ms": None, "errors": 0,
-                         "last_error": str(d.get("error") or "")[:200], "devices": 0, "push": False,
+                         "last_error": str(d.get("error") or "")[:200], "last_error_type": "", "devices": 0, "push": False,
                          "enabled": d.get("enabled"), "source": d.get("source"), "reason": d.get("reason", ""),
                          "built": False})
         return rows

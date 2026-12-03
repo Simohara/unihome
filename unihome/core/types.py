@@ -94,5 +94,6 @@ class TransportHealth:
     rtt_ms_ewma: float | None = None
     errors: int = 0
     last_error: str = ""
+    last_error_type: str = ""      # class of the latest error; kept after the path recovers
     last_ok: float | None = None
     state: str = "idle"            # idle | searching | connecting | connected | waiting_login | error | disabled

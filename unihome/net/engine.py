@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import socket
 import ssl
 import time
@@ -15,6 +16,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from typing import Any, TypeVar
 
 from .backoff import Backoff
+from .pathlog import warn_path
 
 _T = TypeVar("_T")
 
@@ -68,21 +70,46 @@ def record_rtt(
     return ms
 
 
+_TYPE_NAME = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:Error|Exception|Refused|Reset|Timeout)\b")
+
+
+def _error_type(err: BaseException | str, explicit: str | None) -> str:
+    """The exception class, or for free text the first class-like name in it ("link lost:
+    ConnectionResetError" -> ConnectionResetError), a timeout phrase, else "error"."""
+    if explicit:
+        return explicit
+    if isinstance(err, BaseException):
+        return type(err).__name__
+    m = _TYPE_NAME.search(err or "")
+    if m:
+        return m.group(0)
+    low = (err or "").lower()
+    return "TimeoutError" if ("timeout" in low or "timed out" in low) else "error"
+
+
 def record_error(
     health: Any,
     err: BaseException | str,
     *,
     count: bool = True,
     disconnect: bool = False,
+    err_type: str | None = None,
 ) -> None:
-    """Record a failure message and optional error counter / disconnect transition."""
+    """Record a failure message and optional error counter / disconnect transition.
+
+    ``last_error_type`` (the exception class, or ``err_type``) stays until the next error, so
+    a panel can say what the errors were after the path recovered. The first error of each
+    path per ``pathlog.WINDOW_S`` is logged at WARNING with the type and a short redacted reason."""
     if count:
         health.errors += 1
     msg = err if isinstance(err, str) else (str(err) or type(err).__name__)
     health.last_error = msg[:200]
+    etype = _error_type(err, err_type)
+    health.last_error_type = etype
     if disconnect:
         health.connected = False
         health.state = "error"
+    warn_path(health, "error", etype, msg)
 
 
 def configure_tcp_socket(writer: asyncio.StreamWriter) -> None:

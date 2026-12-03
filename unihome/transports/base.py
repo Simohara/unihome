@@ -129,5 +129,6 @@ class Transport(abc.ABC):
         *,
         count: bool = True,
         disconnect: bool = False,
+        err_type: str | None = None,
     ) -> None:
-        record_error(self.health, err, count=count, disconnect=disconnect)
+        record_error(self.health, err, count=count, disconnect=disconnect, err_type=err_type)

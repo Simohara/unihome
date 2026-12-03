@@ -766,7 +766,7 @@ class MiioLanTransport(Transport):
                     last = f"{method}: {type(exc).__name__}"
                     quiet_probe = self.subscribe and count_error and dev.rpc_ok == 0 and dev.last_hello is not None
                     if count_error and not quiet_probe and not self.subscribe:
-                        self.health.errors += 1
+                        self._record_error(last, err_type=type(exc).__name__)
                     timeout = min(timeout * 2, self.max_timeout)
                     if sent and not retry:
                         ambiguous = True
@@ -795,7 +795,7 @@ class MiioLanTransport(Transport):
                 )
         elif count_error:
             if self.subscribe:
-                self.health.errors += 1
+                self._record_error(last, err_type="TimeoutError" if "Timeout" in last else "OSError")
             dev.rpc_fails += 1
             if dev.rpc_fails >= 3:
                 dev.rpc_backoff_until = time.monotonic() + capped_doubling(

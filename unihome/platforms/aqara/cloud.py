@@ -80,8 +80,7 @@ class AqaraCloudTransport(Transport):
         except NotSupported:
             raise
         except Exception as exc:
-            self.health.errors += 1
-            self.health.last_error = type(exc).__name__
+            self._record_error(exc)
             raise TransportError("aqara cloud list_devices failed") from exc
         self.devices = {}
         for r in rows:
@@ -124,7 +123,7 @@ class AqaraCloudTransport(Transport):
             except NotSupported:
                 raise
             except Exception as exc:
-                self.health.errors += 1
+                self._record_error(exc)
                 raise TransportError("aqara cloud read failed") from exc
             for rid, val in vals.items():
                 pos = rmap.get(rid)
@@ -158,7 +157,7 @@ class AqaraCloudTransport(Transport):
             except NotSupported:
                 raise
             except Exception as exc:
-                self.health.errors += 1
+                self._record_error(exc)
                 raise TransportError("aqara cloud write failed") from exc
             for v in vs:
                 rid = rev.get((v.key.siid, v.key.piid))
