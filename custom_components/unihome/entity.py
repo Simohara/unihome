@@ -285,6 +285,8 @@ class EntityManager:
         self.by_device: dict[str, int] = {}
         self.descs: dict[str, list[Any]] = {}        # did -> descriptions with an entity
         self.objects: dict[str, Entity] = {}         # unique id -> entity object
+        # did -> the inputs of the last complete build; a repeat call with the same inputs adds nothing
+        self._built: dict[str, tuple[Any, ...]] = {}
         self._dinfo: dict[str, Any] | None = None    # device info shared while one device's entities are made
 
     @contextmanager
@@ -312,6 +314,7 @@ class EntityManager:
         """Drop everything known about ``did``; returns its live entity objects."""
         descs = self.descs.pop(did, [])
         self.by_device.pop(did, None)
+        self._built.pop(did, None)
         ents = []
         for d in descs:
             uid = f"{did}_{d.key}"
@@ -506,10 +509,36 @@ class EntityManager:
             _LOG.exception("bad entity %s", getattr(desc, "key", "?"))
             return None
 
+    def _build_inputs(self, did: str, info: Any) -> tuple[Any, ...] | None:
+        """Everything that decides which entities a build of ``did`` yields (names and other
+        text do not: an entity that is already known is never touched again). None while the
+        spec is not here yet, so a spec that arrives later still adds its entities."""
+        rt = self.rt
+        spec = rt.hub.spec_for(did)
+        if spec is None:
+            return None
+        raw = (rt.entry.options or {}).get("display")
+        shown = ()
+        if isinstance(raw, Mapping) and raw:
+            prefix = f"{did}_"
+            shown = tuple(sorted((str(k), repr(v)) for k, v in raw.items() if str(k).startswith(prefix)))
+        rssi = isinstance((getattr(info, "extra", None) or {}).get("rssi"), (int, float))
+        return (spec, getattr(rt.hub, "overrides", None), info.model, rssi, bool(rt.option("hide_non_standard", True)),
+                bool(rt.option("link_stats")), shown)
+
+    @staticmethod
+    def _same_inputs(a: tuple[Any, ...], b: tuple[Any, ...]) -> bool:
+        # the spec and the customizes are compared by identity: a new object is a new build
+        return a[0] is b[0] and a[1] is b[1] and a[2:] == b[2:]
+
     async def async_add_device(self, did: str) -> int:
         info = self.rt.hub.device(did)
         if info is None or did in self.rt.excluded:
             return 0
+        inputs = self._build_inputs(did, info)
+        done = self._built.get(did)
+        if inputs is not None and done is not None and self._same_inputs(done, inputs):
+            return 0       # a second call for the same device (device event plus add_all): nothing new
         try:
             descs = await self._descriptions(did)
         except Exception:
@@ -549,6 +578,9 @@ class EntityManager:
         for platform, ents in by_platform.items():
             self._adders[platform][0](ents)
         self.by_device[did] = self.by_device.get(did, 0) + added
+        after = self._build_inputs(did, info)
+        if after is not None and (inputs is None or self._same_inputs(inputs, after)):
+            self._built[did] = after             # (inputs that moved during the build are not trusted)
         return added
 
 
