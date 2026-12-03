@@ -965,7 +965,7 @@ class CentralMipsTransport(Transport):
                     self._changed.update(batch)
                     fails += 1
                     if fails == 1:
-                        _LOG.info("central_mips device list refresh failed: %s", exc)
+                        _LOG.debug("central_mips device list refresh failed: %s", exc)
                     else:
                         _LOG.debug("central_mips device list refresh failed (%d): %s", fails, exc)
                     await asyncio.sleep(capped_doubling(_REFRESH_RETRY_MIN, _REFRESH_RETRY_MAX, fails - 1))

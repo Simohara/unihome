@@ -1,7 +1,7 @@
 # R12 bench-oss: Home Assistant, openHAB, ioBroker, Node-RED, Matter bridges, 小爱 bridges
 
 Lane `bench-oss`, round R12. Research only; branch `lane/r12-bench-oss` at `main` 433146e. No
-code changes, no binaries, no firmware downloaded here, `192.168.1.0/24` never touched.
+code changes, no binaries, no firmware downloaded here, `the home LAN subnet` never touched.
 
 ## 1. Home Assistant 2026 (dashboards, tile cards, Assist, voice satellites)
 
@@ -233,11 +233,11 @@ with the COMMON.md clean-room rule.
 
 **Retargeted by conductor correction, 2026-12-04.** The user's "中宏网管... 反编译固件... 未来 usb 直接
 接到 macos 服务器上控制" was about **中宏/中弘 (ZhongHong), the VRF gateway that controls the central
-air conditioning**, at `192.168.1.251` (web admin `admin`, no password) — **not** the Xiaomi
+air conditioning**, at `<gateway-lan-ip>` (web admin `admin`, no password) — **not** the Xiaomi
 central hub (`central_mips`/`xiaomi.router.rd08`), which is a separate device `hub2` keeps
 optimising this round. Everything below is retargeted accordingly, per `docs/lanes/R12.md`'s
 correction note. **Research only in this report too: no binaries, no firmware download, the device
-is never opened, and `192.168.1.0/24` is never touched** — that includes not connecting to the
+is never opened, and `the home LAN subnet` is never touched** — that includes not connecting to the
 gateway's own TCP port 9999 from this lane. A separate lane, **`zhong1`
 (`unihome-lanes/r12-zhong1`)**, is already building the normal, supported path: a clean-room TCP
 driver against port 9999 as a UniHome `climate` platform, push-based (the gateway already pushes
@@ -287,7 +287,7 @@ toolchain be in scope. None of this was performed, attempted, or simulated again
 gateway in this round.
 
 ### A USB-RS485 (or UART) path to the macOS server, vs today's TCP
-* **Today**: UniHome (via `zhong1`) ↔ TCP ↔ `192.168.1.251:9999` ↔ (gateway's own master logic) ↔
+* **Today**: UniHome (via `zhong1`) ↔ TCP ↔ `<gateway-lan-ip>:9999` ↔ (gateway's own master logic) ↔
   RS-485 ↔ indoor units. The gateway is the bus's one master; everything else is a client of its
   TCP layer, and only one TCP client at a time.
 * **A USB-RS485 adapter on the Mac** (an FTDI FT232R / Silicon Labs CP210x / CH340-class USB
