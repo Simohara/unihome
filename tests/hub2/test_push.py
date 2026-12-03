@@ -7,7 +7,8 @@ import json
 
 import pytest
 
-from unihome.core.bus import EventBus
+from unihome.core.bus import AVAILABILITY, EventBus
+from unihome.core.types import TransportKind
 from unihome.transports.central_mips import CentralMipsTransport, StaticCertProvider
 
 from ..central.fakes import FakeHub, Pki
@@ -60,11 +61,15 @@ async def test_has_push_is_per_device(tr, hub):
 
 
 async def test_has_push_follows_reconnect(tr, hub):
+    # FAST reconnects in <0.2 s, so the "down" window is too brief to catch by polling
+    # tr.connected; observe it through the availability event instead (3.13 timing-safe).
+    avail: list = []
+    tr.bus.subscribe(AVAILABILITY, avail.append)
+    before = hub.connects
     await hub.kick()
-    assert await until(lambda: not tr.connected, 30.0)
-    assert tr.has_push("1001") is False          # link down: poll it (or another path)
-    assert await until(lambda: tr.connected, 30.0)
-    assert await until(lambda: tr.has_push("1001"), 30.0)   # push returns after the resync, not at connect
+    assert await until(lambda: ("1001", False, TransportKind.CENTRAL_MIPS) in avail, 30.0)
+    assert await until(lambda: tr.connected and hub.connects > before, 30.0)
+    assert await until(lambda: tr.has_push("1001"), 30.0)   # push returns after the resync
     assert await until(lambda: subscribed(hub, "1001"), 30.0)
 
 
