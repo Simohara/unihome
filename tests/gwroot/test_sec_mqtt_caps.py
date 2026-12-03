@@ -7,14 +7,10 @@ import pytest
 
 from unihome.transports.cloud import mqtt_client as cloud_mqtt
 from unihome.transports.gateway_root import mqtt as gw_mqtt
+from tests.helpers import stream_reader
 
 
-def _reader(data: bytes, eof: bool = True) -> asyncio.StreamReader:
-    r = asyncio.StreamReader()
-    r.feed_data(data)
-    if eof:
-        r.feed_eof()
-    return r
+_reader = stream_reader
 
 
 async def _serve_once(data: bytes):
