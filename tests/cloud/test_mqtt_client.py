@@ -156,7 +156,10 @@ async def test_connect_error_retries_until_broker_up():
     await srv.wait_closed()
     c = MqttClient("127.0.0.1", port, client_id="x", backoff_min=0.02, backoff_max=0.05)
     await c.start()
-    await asyncio.sleep(0.15)
+    end = asyncio.get_running_loop().time() + 10
+    while not c.last_error:
+        assert asyncio.get_running_loop().time() < end, "no connect error recorded"
+        await asyncio.sleep(0.005)
     assert not c.connected and c.last_error
     b.server = await asyncio.start_server(b._handle, "127.0.0.1", port)
     b.port = port
