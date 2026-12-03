@@ -4,15 +4,20 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from custom_components.unihome import import_xh as ix
-from custom_components.unihome.import_xh import discover_xiaomi_home_storage
-from tests.xh_import.test_import_xh import _make_self_signed_cert, _write_sha256_dict
+_STUBS = str(Path(__file__).resolve().parents[1] / "ha" / "stubs")
+if _STUBS not in sys.path:
+    sys.path.insert(0, _STUBS)
+
+from custom_components.unihome import import_xh as ix  # noqa: E402
+from custom_components.unihome.import_xh import discover_xiaomi_home_storage  # noqa: E402
+from tests.xh_import.test_import_xh import _make_self_signed_cert, _write_sha256_dict  # noqa: E402
 
 UID = "1234567890"
 VDID = "9988776655443322"
