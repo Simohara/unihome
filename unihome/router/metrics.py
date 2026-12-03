@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, insort
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -49,8 +50,25 @@ class PathStats:
     def add_latency(self, ms: float) -> None:
         if not math.isfinite(ms):
             return
-        self.lat_ms.append(0.0 if ms < 0.0 else ms)
-        self._sorted = None
+        v = 0.0 if ms < 0.0 else ms
+        lat = self.lat_ms
+        srt = self._sorted
+        if srt is not None:
+            # keep the sorted copy in step (one removal, one insertion) instead of sorting again
+            # on the next read; any mismatch falls back to the lazy rebuild
+            if len(lat) == lat.maxlen:
+                if lat:
+                    i = bisect_left(srt, lat[0])
+                    if i < len(srt) and srt[i] == lat[0]:
+                        del srt[i]
+                    else:
+                        srt = None
+                else:
+                    srt = None
+            if srt is not None:
+                insort(srt, v)
+        lat.append(v)
+        self._sorted = srt
 
     def clear(self) -> None:
         """Reset all counters and bounded sample/outcome windows."""
