@@ -100,6 +100,14 @@ const DEVICES = [
   D("100015", "多模网关", "lumi.gateway.mcn001", "书房", "wifi", "gateway_root:10.0.0.20", 9.1, [ent("sensor", "子设备", "6")], { ip: "10.0.0.20" }),
 ];
 
+// demo.html?devices=500 adds copies of the sample devices (new ids, names, rooms and entities) for load tests
+for (let i = 0, extra = Math.max(0, (+qs.get("devices") || 0) - DEVICES.length), base = DEVICES.length - 1; i < extra; i++) {
+  const c = structuredClone(DEVICES[i % base]);
+  c.did = String(200000 + i); c.name = `${c.name} ${i + 1}`; c.room = `房间 ${i % 25}`; c.parent_did = null;
+  for (const e of c.entities) { e.key = `${e.platform}_${++n}`; e.entity_id = `${e.platform}.demo_${n}`; }
+  DEVICES.push(c);
+}
+
 const states = {};
 for (const d of DEVICES) for (const e of d.entities) { states[e.entity_id] = { entity_id: e.entity_id, state: e._state, attributes: e._attr }; delete e._state; delete e._attr; }
 
