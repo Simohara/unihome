@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from unihome.net.engine import kill_process
+from unihome.net.engine import finish_cleanup, kill_process
 
 _LOG = logging.getLogger(__name__)
 
@@ -597,6 +597,11 @@ class CentralSshBridge:
     async def _kill_proc(self) -> None:
         proc, self._proc = self._proc, None
         task, self._err_task = self._err_task, None
+        # once detached from self, a cancelled wait would leave the process running
+        await finish_cleanup(self._reap(proc, task))
+
+    @staticmethod
+    async def _reap(proc: Any, task: asyncio.Task[None] | None) -> None:
         await kill_process(proc)
         if task is not None:
             task.cancel()

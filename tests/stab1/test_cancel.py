@@ -96,3 +96,163 @@ def test_xiaomihub_link(phase, link_up, sockdir, monkeypatch):
     for p in out:
         print("PROBLEM", p)
     assert out == []
+
+
+@pytest.mark.parametrize("phase", PHASES)
+def test_central_mips(phase, monkeypatch):
+    from unihome.transports.central_mips import CentralMipsTransport, StaticCertProvider
+
+    from ..central.fakes import FakeHub as CentralHub
+    from ..central.fakes import Pki
+    from ..central.test_transport import FAST as CFAST
+    from ..central.test_transport import browser_for
+
+    pki = Pki()
+
+    async def main(loop):
+        hub = CentralHub(pki.server_context())
+        await hub.start()
+        out = await cancel_sweep(loop, lambda: CentralMipsTransport(
+            EventBus(), CFAST, cert_provider=StaticCertProvider(pki.client_bundle()),
+            browser=browser_for(hub)), phase=phase)
+        await hub.stop()
+        return out
+
+    out = run(main, monkeypatch=monkeypatch)
+    for p in out:
+        print("PROBLEM", p)
+    assert out == []
+
+
+@pytest.mark.parametrize("phase", PHASES)
+def test_miio_lan(phase, monkeypatch):
+    from unihome.transports.miio_lan.transport import MiioLanTransport
+
+    from ..ha.conftest import FAKE_TOKEN
+
+    async def main(loop):
+        dev = DeviceInfo(did="901", model="fake.plug.v1", ip="127.0.0.1", token=FAKE_TOKEN)
+        return await cancel_sweep(loop, lambda: MiioLanTransport(EventBus(), devices=[dev], bind_host="127.0.0.1", subscribe=True), phase=phase)
+
+    out = run(main, monkeypatch=monkeypatch)
+    for p in out:
+        print("PROBLEM", p)
+    assert out == []
+
+
+class _StubbornProc:
+    """A fake ssh process that ignores SIGTERM (as a wedged ssh can); only SIGKILL ends it."""
+
+    def __init__(self) -> None:
+        import asyncio as _a
+        self.returncode = None
+        self.terms = self.kills = 0
+        self._exit = _a.Event()
+        self.stderr = None
+
+    def terminate(self) -> None:
+        self.terms += 1
+
+    def kill(self) -> None:
+        self.kills += 1
+        self.returncode = -9
+        self._exit.set()
+
+    async def wait(self) -> int:
+        await self._exit.wait()
+        return self.returncode
+
+
+@pytest.mark.parametrize("k", [0, 1, 2, 5])
+def test_cancelled_ssh_bridge_stop_still_kills_the_process(k, monkeypatch):
+    """A cancelled stop used to drop the ssh process after SIGTERM: one that ignored it ran on."""
+    import asyncio
+
+    from unihome.transports.central_mips.ssh_bridge import CentralSshBridge
+
+    async def main(loop):
+        procs = []
+
+        async def spawn(argv, env):
+            procs.append(_StubbornProc())
+            return procs[-1]
+
+        async def wait(host, port, timeout, proc):
+            return None
+
+        b = CentralSshBridge({"enabled": True, "host": "192.0.2.9", "remote_port": 1883},
+                             spawn_fn=spawn, wait_fn=wait)
+        await b.start()
+        task = asyncio.ensure_future(b.stop())
+        for _ in range(k):
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(10)
+        if b._proc is procs[0]:              # cancelled before stop() ran: still owned, stop again
+            await b.stop()
+        return procs[0].returncode, procs[0].terms, procs[0].kills
+
+    rc, terms, kills = run(main, monkeypatch=monkeypatch)
+    assert rc is not None and terms == 1 and kills == 1
+
+
+def test_cancelled_central_drop_still_stops_the_ssh_fast_link(monkeypatch):
+    """``_drop`` detached the MQTT client and the SSH bridge, then awaited the client: a stop
+    cancelled there never stopped the bridge, and its ssh/socat child ran on."""
+    import asyncio
+
+    from unihome.transports.central_mips import CentralMipsTransport
+
+    class SlowClient:
+        async def disconnect(self):
+            await asyncio.sleep(2)
+
+    class Bridge:
+        stopped = 0
+
+        async def stop(self):
+            Bridge.stopped += 1
+
+    async def main(loop):
+        t = CentralMipsTransport(EventBus(), {"enabled": True, "host": "192.0.2.5"})
+        t._mqtt, t._ssh_bridge = SlowClient(), Bridge()
+        task = asyncio.ensure_future(t.stop())
+        await asyncio.sleep(0.5)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(10)
+        return Bridge.stopped
+
+    assert run(main, monkeypatch=monkeypatch) == 1
+
+
+def test_cancelled_ble_scanner_source_stop_still_stops_the_scanner(monkeypatch):
+    import asyncio
+
+    from unihome.ble.sources import BleakSource
+
+    class Scanner:
+        stopped = 0
+
+        def __init__(self, detection_callback=None):
+            pass
+
+        async def start(self):
+            pass
+
+        async def stop(self):
+            await asyncio.sleep(1)
+            Scanner.stopped += 1
+
+    async def main(loop):
+        src = BleakSource(None, scanner_factory=Scanner)
+        await src.start()
+        task = asyncio.ensure_future(src.stop())
+        await asyncio.sleep(0.2)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(5)
+        return Scanner.stopped
+
+    assert run(main, monkeypatch=monkeypatch) == 1

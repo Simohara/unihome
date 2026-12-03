@@ -24,7 +24,7 @@ from unihome.core.types import (
     is_write_ok,
 )
 from unihome.net.backoff import Backoff, capped_doubling, extended_delay
-from unihome.net.engine import cancel_tasks, chunked, record_connected
+from unihome.net.engine import cancel_tasks, chunked, finish_cleanup, record_connected
 from unihome.transports._common import normalize_excluded
 from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
 
@@ -564,10 +564,8 @@ class CentralMipsTransport(Transport):
         self._subscribed.clear()
         self._deferred_devices = None
         self._last_op_rtt_ms.clear()
-        if client is not None:
-            await client.disconnect()
-        if bridge is not None:
-            await bridge.stop()
+        # both are detached now: a cancelled wait must not leave the SSH child running
+        await finish_cleanup(self._close_link(client, bridge))
         if publish:
             offline = {}
             for did, dev in self._devices.items():
@@ -578,6 +576,15 @@ class CentralMipsTransport(Transport):
                 offline[did] = replace(dev, online=False)
             self._devices = offline
         self._lost.set()
+
+    @staticmethod
+    async def _close_link(client: Any, bridge: Any) -> None:
+        try:
+            if client is not None:
+                await client.disconnect()
+        finally:
+            if bridge is not None:
+                await bridge.stop()
 
     def _ssh_enabled(self) -> bool:
         return bool(self.config.ssh and self.config.ssh.get("enabled") and self.config.ssh.get("host"))

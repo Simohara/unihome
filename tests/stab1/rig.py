@@ -6,7 +6,7 @@ import socket
 from dataclasses import dataclass
 
 from ..dedup.broker import Broker
-from .vclock import VirtualLoop, open_fds
+from .vclock import VirtualLoop, open_fd_set, open_fds
 
 
 def free_port() -> int:
@@ -61,6 +61,12 @@ class Snap:
                 and self.fds <= other.fds + fds)
 
 
+async def real_pause(seconds: float) -> None:
+    """Let ``seconds`` of real time pass (threads and the kernel catch up)."""
+    import time as _t
+    await asyncio.get_running_loop().run_in_executor(None, _t.sleep, seconds)
+
+
 async def settle(seconds: float = 1.0) -> None:
     """Let a few real loop turns pass (I/O lands) and ``seconds`` of virtual time."""
     for _ in range(5):
@@ -108,6 +114,7 @@ async def cancel_sweep(loop: VirtualLoop, make, *, phase: str = "start", max_k: 
     await settle()
     base = Snap.take(loop)
     base_names = task_names(loop)
+    base_fds = open_fd_set()
     streak = 0
     for k in range(max_k):
         t = make()
@@ -130,13 +137,37 @@ async def cancel_sweep(loop: VirtualLoop, make, *, phase: str = "start", max_k: 
             problems.append((k, f"stop after cancel raised {type(exc).__name__}"))
         await settle(2.0)
         now = Snap.take(loop)
+        if not now.within(base, timers=2):      # executor threads may hold a file a moment
+            await real_pause(0.3)
+            await settle(2.0)
+            now = Snap.take(loop)
         if not now.within(base, timers=2):
             extra = sorted(set(task_names(loop)) - set(base_names))
-            problems.append((k, f"left {now} vs {base}: {extra}"))
+            problems.append((k, f"left {now} vs {base}: {extra} {describe_fds(open_fd_set() - base_fds)}"))
             await settle(60)
             base = Snap.take(loop)
             base_names = task_names(loop)
+            base_fds = open_fd_set()
         streak = streak + 1 if finished else 0
         if streak >= done_streak:
             break
     return problems
+
+
+def describe_fds(fds) -> list[str]:
+    out = []
+    for fd in sorted(fds):
+        try:
+            s = socket.socket(fileno=fd)
+        except OSError:
+            out.append(f"{fd}:not-a-socket")
+            continue
+        try:
+            try:
+                peer = s.getpeername()
+            except OSError:
+                peer = None
+            out.append(f"{fd}:{s.getsockname()}->{peer}")
+        finally:
+            s.detach()
+    return out

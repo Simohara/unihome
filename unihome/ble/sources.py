@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from unihome.net.engine import finish_cleanup
 from unihome.net.jsonwire import loads, loads_object
 
 from .ad import Advertisement
@@ -90,7 +91,7 @@ class BleakSource:
         scanner, self._scanner = self._scanner, None
         was_running, self.running = self.running, False
         if scanner is not None and was_running:
-            await scanner.stop()
+            await finish_cleanup(scanner.stop())     # detached: a cancelled wait would leak it
 
 
 class HaBluetoothSource:
