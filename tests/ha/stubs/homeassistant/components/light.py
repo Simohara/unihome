@@ -11,6 +11,7 @@ class ColorMode(StrEnum):
     BRIGHTNESS = "brightness"
     COLOR_TEMP = "color_temp"
     RGB = "rgb"
+    WHITE = "white"
 
 
 class LightEntityFeature(IntFlag):
