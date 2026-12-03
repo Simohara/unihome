@@ -212,6 +212,24 @@ def parse_probe_output(
     )
 
 
+def lan_direct_command(lan_port: int, remote_port: int) -> str:
+    """Remote shell command for the ``lan_direct`` socat relay.
+
+    The relay forwards the hub's unauthenticated plaintext MIPS broker, so it only accepts the
+    address this SSH session comes from (``$SSH_CLIENT``, set by OpenSSH and dropbear). Without
+    ``range=`` every LAN, guest-Wi-Fi or WAN client that reaches the router could control every
+    device. No client address means no relay (exit 97)."""
+    lp = validate_port(int(lan_port))
+    rp = validate_port(int(remote_port))
+    return (
+        'c="${SSH_CLIENT%% *}"; c="${c#::ffff:}"; '
+        '[ -n "$c" ] || exit 97; '
+        'case "$c" in *:*) r="[$c]/128";; *) r="$c/32";; esac; '
+        f"exec socat TCP-LISTEN:{lp},reuseaddr,fork,nodelay,range=$r "
+        f"TCP:127.0.0.1:{rp},nodelay"
+    )
+
+
 def _pick_free_loopback_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -436,10 +454,7 @@ class CentralSshBridge:
 
         if mode == "lan_direct":
             # RAM-only socat forwarder on router: dies immediately when SSH closes, zero flash writes.
-            remote_cmd = (
-                f"exec socat TCP-LISTEN:{cfg.lan_port},reuseaddr,fork,nodelay "
-                f"TCP:127.0.0.1:{remote_port},nodelay"
-            )
+            remote_cmd = lan_direct_command(cfg.lan_port, remote_port)
             argv = _base_ssh_argv(cfg) + [f"{cfg.user}@{cfg.host}", remote_cmd]
             target_host, target_port = cfg.host, cfg.lan_port
         else:
