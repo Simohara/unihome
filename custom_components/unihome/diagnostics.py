@@ -277,6 +277,12 @@ async def async_get_config_entry_diagnostics(
                              "audit": ai.executor.audit(limit=20)}
             except Exception as e:
                 out["ai"] = {"error": type(e).__name__}
+        try:
+            from .voice_audit import audit_voice_readiness
+
+            out["voice_audit"] = audit_voice_readiness(rt)
+        except Exception as e:
+            out["voice_audit"] = {"error": type(e).__name__}
         dids = list(rt.hub.devices)
         batch_fn = getattr(rt, "_routes_batch", None)
         routes = batch_fn(dids) if callable(batch_fn) else {}

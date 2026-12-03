@@ -70,6 +70,56 @@ _BINARY_TRIGGER_MAP: dict[str, tuple[str, str]] = {
     "lock": ("unlocked", "locked"),
 }
 
+BUTTON_TRIGGER_ALIASES: dict[str, frozenset[str]] = {
+    "button_short_press": frozenset({
+        "click",
+        "single",
+        "single_click",
+        "press",
+        "short_press",
+        "button_1_single",
+    }),
+    "button_double_press": frozenset({
+        "double",
+        "double_click",
+        "double_press",
+        "button_1_double",
+    }),
+    "button_long_press": frozenset({
+        "long",
+        "long_press",
+        "hold",
+        "long_click",
+        "long_click_press",
+        "button_1_hold",
+    }),
+}
+
+
+def _norm_event_type(etype: str) -> str:
+    return etype.strip().lower().replace("-", "_")
+
+
+def _trigger_event_types(desc: Any) -> list[str]:
+    """Raw event types plus canonical HA button aliases supported by ``desc``."""
+    types = list(event_types(desc))
+    normed = {_norm_event_type(t) for t in types}
+    for alias, raw_names in BUTTON_TRIGGER_ALIASES.items():
+        if alias not in types and (normed & raw_names):
+            types.append(alias)
+    return types
+
+
+def _matches_event_trigger(raw_type: str | None, want_type: str) -> bool:
+    if raw_type is None:
+        return False
+    if raw_type == want_type:
+        return True
+    raw_names = BUTTON_TRIGGER_ALIASES.get(want_type)
+    if raw_names is not None:
+        return _norm_event_type(raw_type) in raw_names
+    return False
+
 
 def _platform_str(desc: Any) -> str:
     plat = getattr(desc, "platform", None)
@@ -170,7 +220,7 @@ async def async_get_triggers(hass: HomeAssistant, device_id: str) -> list[dict[s
     seen: set[tuple[str, str]] = set()
     for desc in await _device_descs(rt, did):
         if _platform_str(desc) == "event":
-            for etype in event_types(desc):
+            for etype in _trigger_event_types(desc):
                 pair = (desc.key, etype)
                 if pair not in seen:
                     seen.add(pair)
@@ -214,7 +264,7 @@ async def async_validate_trigger_config(
     for desc in await _device_descs(rt, did):
         if desc.key != want_key:
             continue
-        if _platform_str(desc) == "event" and want_type in event_types(desc):
+        if _platform_str(desc) == "event" and want_type in _trigger_event_types(desc):
             return config
         state_spec = _state_trigger_specs(desc)
         if state_spec is not None and want_type in state_spec[1]:
@@ -253,8 +303,10 @@ async def async_attach_trigger(
         raise InvalidDeviceAutomationConfig(f"device {device_id} is not a loaded UniHome device")
     want_type, want_key = config[CONF_TYPE], config[CONF_SUBTYPE]
     descs = [d for d in await _device_descs(rt, did) if d.key == want_key]
-    event_matches = [d for d in descs if _platform_str(d) == "event"]
-    state_matches = [(d, spec) for d in descs if (spec := _state_trigger_specs(d)) is not None]
+    event_matches = [d for d in descs if _platform_str(d) == "event" and want_type in _trigger_event_types(d)]
+    state_matches = [
+        (d, spec) for d in descs if (spec := _state_trigger_specs(d)) is not None and want_type in spec[1]
+    ]
     if not event_matches and not state_matches:
         raise InvalidDeviceAutomationConfig(f"unknown trigger {want_key}/{want_type}")
 
@@ -285,8 +337,11 @@ async def async_attach_trigger(
     def on_push(kind: str, payload: Any) -> None:
         if kind == "event":
             for desc in event_matches:
-                if resolve_event_type(desc, payload) == want_type:
+                resolved = resolve_event_type(desc, payload)
+                if _matches_event_trigger(resolved, want_type):
                     attrs = event_attributes(payload, rt.hub.spec_for(did))
+                    if resolved != want_type:
+                        attrs.setdefault("event_type", resolved)
                     what = f"{want_key} {want_type}"
                     if attrs.get("source_name"):
                         what = f"{what} ({attrs['source_name']})"
