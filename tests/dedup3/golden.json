@@ -1,0 +1,1880 @@
+{
+ "mappers": {
+  "activity_word": {
+   "": null,
+   "  Cool  ": null,
+   "123": null,
+   "AUTO": null,
+   "Abnormal": "error",
+   "Auto": null,
+   "Back": "returning",
+   "Busy": "cleaning",
+   "Charged": "docked",
+   "Charging": "docked",
+   "Cleaning": "cleaning",
+   "Clear": null,
+   "Cool": null,
+   "Cooling": null,
+   "Dehumidify": null,
+   "Dock": "docked",
+   "Dry": null,
+   "Drying": null,
+   "Dust Collecting": null,
+   "Error": "error",
+   "Fan": null,
+   "Fault": "error",
+   "Full": "docked",
+   "Go Charging": "returning",
+   "Go Home": "returning",
+   "HEAT_COOL": null,
+   "Heat": null,
+   "Idle": "idle",
+   "Mopping": "cleaning",
+   "Off": null,
+   "Pause": "paused",
+   "Paused": "paused",
+   "Returning": "returning",
+   "Room": null,
+   "Shut down": null,
+   "Sleep": "idle",
+   "Spot": null,
+   "Standby": "idle",
+   "Stop": null,
+   "Stuck": null,
+   "Sweeping": "cleaning",
+   "Trapped": null,
+   "Ventilation": null,
+   "Wait": "idle",
+   "Warm": null,
+   "Washing": null,
+   "Wind": null,
+   "Working": "cleaning",
+   "Zone": null,
+   "auto mode": null,
+   "blow": null,
+   "cold": null,
+   "heat cool": null,
+   "hot": null,
+   "power off": null,
+   "refrigerate": null,
+   "unknown": null,
+   "休眠": null,
+   "停止": null,
+   "充电": null,
+   "关": null,
+   "关机": null,
+   "关闭": null,
+   "制冷": null,
+   "制热": null,
+   "回充": null,
+   "基站": null,
+   "待机": null,
+   "扫地": null,
+   "拖地": null,
+   "故障": null,
+   "智能": null,
+   "暂停": null,
+   "空闲": null,
+   "自动": null,
+   "送风": null,
+   "除湿": null
+  },
+  "hvac_for": {
+   "": null,
+   "  Cool  ": "cool",
+   "123": null,
+   "AUTO": "auto",
+   "Abnormal": null,
+   "Auto": "auto",
+   "Back": null,
+   "Busy": null,
+   "Charged": null,
+   "Charging": null,
+   "Cleaning": null,
+   "Clear": null,
+   "Cool": "cool",
+   "Cooling": "cool",
+   "Dehumidify": "dry",
+   "Dock": null,
+   "Dry": "dry",
+   "Drying": "dry",
+   "Dust Collecting": null,
+   "Error": null,
+   "Fan": "fan_only",
+   "Fault": null,
+   "Full": null,
+   "Go Charging": null,
+   "Go Home": null,
+   "HEAT_COOL": "cool",
+   "Heat": "heat",
+   "Idle": null,
+   "Mopping": null,
+   "Off": null,
+   "Pause": null,
+   "Paused": null,
+   "Returning": null,
+   "Room": null,
+   "Shut down": null,
+   "Sleep": null,
+   "Spot": null,
+   "Standby": null,
+   "Stop": null,
+   "Stuck": null,
+   "Sweeping": null,
+   "Trapped": null,
+   "Ventilation": "fan_only",
+   "Wait": null,
+   "Warm": "heat",
+   "Washing": null,
+   "Wind": "fan_only",
+   "Working": null,
+   "Zone": null,
+   "auto mode": "auto",
+   "blow": null,
+   "cold": null,
+   "heat cool": "cool",
+   "hot": null,
+   "power off": null,
+   "refrigerate": null,
+   "unknown": null,
+   "休眠": null,
+   "停止": null,
+   "充电": null,
+   "关": null,
+   "关机": null,
+   "关闭": null,
+   "制冷": null,
+   "制热": null,
+   "回充": null,
+   "基站": null,
+   "待机": null,
+   "扫地": null,
+   "拖地": null,
+   "故障": null,
+   "智能": null,
+   "暂停": null,
+   "空闲": null,
+   "自动": null,
+   "送风": null,
+   "除湿": null
+  },
+  "hvac_mode_from_text": {
+   "": null,
+   "  Cool  ": "cool",
+   "123": null,
+   "AUTO": "auto",
+   "Abnormal": null,
+   "Auto": "auto",
+   "Back": null,
+   "Busy": null,
+   "Charged": null,
+   "Charging": null,
+   "Cleaning": null,
+   "Clear": null,
+   "Cool": "cool",
+   "Cooling": "cool",
+   "Dehumidify": "dry",
+   "Dock": null,
+   "Dry": "dry",
+   "Drying": "dry",
+   "Dust Collecting": null,
+   "Error": null,
+   "Fan": "fan_only",
+   "Fault": null,
+   "Full": null,
+   "Go Charging": null,
+   "Go Home": null,
+   "HEAT_COOL": "heat_cool",
+   "Heat": "heat",
+   "Idle": null,
+   "Mopping": null,
+   "Off": "off",
+   "Pause": null,
+   "Paused": null,
+   "Returning": null,
+   "Room": null,
+   "Shut down": "off",
+   "Sleep": null,
+   "Spot": null,
+   "Standby": null,
+   "Stop": null,
+   "Stuck": null,
+   "Sweeping": null,
+   "Trapped": null,
+   "Ventilation": "fan_only",
+   "Wait": null,
+   "Warm": "heat",
+   "Washing": null,
+   "Wind": "fan_only",
+   "Working": null,
+   "Zone": null,
+   "auto mode": "auto",
+   "blow": "fan_only",
+   "cold": "cool",
+   "heat cool": "heat_cool",
+   "hot": "heat",
+   "power off": "off",
+   "refrigerate": "cool",
+   "unknown": null,
+   "休眠": null,
+   "停止": null,
+   "充电": null,
+   "关": "off",
+   "关机": "off",
+   "关闭": "off",
+   "制冷": "cool",
+   "制热": "heat",
+   "回充": null,
+   "基站": null,
+   "待机": null,
+   "扫地": null,
+   "拖地": null,
+   "故障": null,
+   "智能": "auto",
+   "暂停": null,
+   "空闲": null,
+   "自动": "auto",
+   "送风": "fan_only",
+   "除湿": "dry"
+  },
+  "vacuum_state_from_text": {
+   "": null,
+   "  Cool  ": null,
+   "123": null,
+   "AUTO": null,
+   "Abnormal": "error",
+   "Auto": null,
+   "Back": "returning",
+   "Busy": null,
+   "Charged": "docked",
+   "Charging": "docked",
+   "Cleaning": "cleaning",
+   "Clear": "cleaning",
+   "Cool": null,
+   "Cooling": null,
+   "Dehumidify": null,
+   "Dock": "docked",
+   "Dry": null,
+   "Drying": "docked",
+   "Dust Collecting": "docked",
+   "Error": "error",
+   "Fan": null,
+   "Fault": "error",
+   "Full": null,
+   "Go Charging": "returning",
+   "Go Home": null,
+   "HEAT_COOL": null,
+   "Heat": null,
+   "Idle": "idle",
+   "Mopping": "cleaning",
+   "Off": null,
+   "Pause": "paused",
+   "Paused": "paused",
+   "Returning": "returning",
+   "Room": "cleaning",
+   "Shut down": null,
+   "Sleep": "idle",
+   "Spot": "cleaning",
+   "Standby": "idle",
+   "Stop": "idle",
+   "Stuck": "error",
+   "Sweeping": "cleaning",
+   "Trapped": "error",
+   "Ventilation": null,
+   "Wait": null,
+   "Warm": null,
+   "Washing": "docked",
+   "Wind": null,
+   "Working": "cleaning",
+   "Zone": "cleaning",
+   "auto mode": null,
+   "blow": null,
+   "cold": null,
+   "heat cool": null,
+   "hot": null,
+   "power off": null,
+   "refrigerate": null,
+   "unknown": null,
+   "休眠": "idle",
+   "停止": "idle",
+   "充电": "docked",
+   "关": null,
+   "关机": null,
+   "关闭": null,
+   "制冷": null,
+   "制热": null,
+   "回充": "returning",
+   "基站": "docked",
+   "待机": "idle",
+   "扫地": "cleaning",
+   "拖地": "cleaning",
+   "故障": "error",
+   "智能": null,
+   "暂停": "paused",
+   "空闲": "idle",
+   "自动": null,
+   "送风": null,
+   "除湿": null
+  }
+ },
+ "plans": {
+  "lumi.gateway.aqcn02|key=False|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=False|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=False|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=False|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=True|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=True|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=True|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push"
+   ]
+  },
+  "lumi.gateway.aqcn02|key=True|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "aqara_hub",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "enable_telnet_service",
+      ""
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command enable_telnet_service ''",
+     "description": "Enable telnet via the local developer command (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the zigbee daemon's MQTT is reachable on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "some Aqara hubs disable telnet after a cloud firmware push",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mcn001|key=False|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /mnt/config/ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates"
+   ]
+  },
+  "lumi.gateway.mcn001|key=False|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /mnt/config/ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mcn001|key=False|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /mnt/config/ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates"
+   ]
+  },
+  "lumi.gateway.mcn001|key=False|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /mnt/config/ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mcn001|key=True|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /mnt/config/ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /mnt/config/ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /mnt/config/ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates"
+   ]
+  },
+  "lumi.gateway.mcn001|key=True|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /mnt/config/ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /mnt/config/ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /mnt/config/ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mcn001|key=True|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /mnt/config/ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /mnt/config/ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /mnt/config/ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates"
+   ]
+  },
+  "lumi.gateway.mcn001|key=True|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "ssh",
+   "model_class": "multimode_gw2",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/etc/init.d/dropbear start\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/etc/init.d/dropbear start\"]'",
+     "description": "Enable dropbear ssh via the local miIO developer channel (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /mnt/config/ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /mnt/config/ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /mnt/config/ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm internal mosquitto on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "gateway 2 reverts dropbear on OTA; re-run after firmware updates",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mgl03|key=False|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /data/.ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only"
+   ]
+  },
+  "lumi.gateway.mgl03|key=False|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /data/.ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mgl03|key=False|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /data/.ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only"
+   ]
+  },
+  "lumi.gateway.mgl03|key=False|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "",
+     "description": "Add your OpenSSH public key to /data/.ssh/authorized_keys (no key supplied, manual)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mgl03|key=True|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "<token>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /data/.ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /data/.ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /data/.ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only"
+   ]
+  },
+  "lumi.gateway.mgl03|key=True|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /data/.ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /data/.ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /data/.ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "lumi.gateway.mgl03|key=True|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "10.0.0.9",
+      "--token",
+      "0123456789abcdef0123456789abcdef",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip 10.0.0.9 --token '<token>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /data/.ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /data/.ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /data/.ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only"
+   ]
+  },
+  "lumi.gateway.mgl03|key=True|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ],
+   "method": "telnet",
+   "model_class": "multimode_gw1",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [
+      "miiocli",
+      "miotdevice",
+      "--ip",
+      "<device-ip>",
+      "--token",
+      "<token-required>",
+      "raw_command",
+      "set_ip_info",
+      "[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]"
+     ],
+     "command": "miiocli miotdevice --ip '<device-ip>' --token '<token-required>' raw_command set_ip_info '[\"PUT=/data/bin/busybox telnetd -l /bin/sh\"]'",
+     "description": "Open the local miIO developer channel and enable telnetd (runs on this host)",
+     "manual": false,
+     "where": "host"
+    },
+    {
+     "argv": [],
+     "command": "mkdir -p /data/.ssh && (grep -qxF 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' /data/.ssh/authorized_keys 2>/dev/null || echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKE fake@test' >> /data/.ssh/authorized_keys)",
+     "description": "Upload our public key to authorized_keys",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Verify the internal mosquitto is listening on 1883",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "telnet is unauthenticated once enabled; keep it on the LAN only",
+    "device ip unknown",
+    "device token required for the miio step; none set"
+   ]
+  },
+  "x.unknown|key=False|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=False|reveal=False|ip=None": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=False|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=False|reveal=True|ip=None": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=True|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=True|reveal=False|ip=None": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=True|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "x.unknown|key=True|reveal=True|ip=None": {
+   "auto_runnable": false,
+   "blockers": [],
+   "method": "manual",
+   "model_class": "unknown",
+   "reaches_hub": false,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Model not recognised; identify the gateway class first",
+     "manual": true,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "no rooting plan for this model; add it to _MODEL_CLASSES"
+   ]
+  },
+  "xiaomi.router.rd08|key=False|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live"
+   ]
+  },
+  "xiaomi.router.rd08|key=False|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown"
+   ],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live",
+    "device ip unknown"
+   ]
+  },
+  "xiaomi.router.rd08|key=False|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live"
+   ]
+  },
+  "xiaomi.router.rd08|key=False|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown"
+   ],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live",
+    "device ip unknown"
+   ]
+  },
+  "xiaomi.router.rd08|key=True|reveal=False|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live"
+   ]
+  },
+  "xiaomi.router.rd08|key=True|reveal=False|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown"
+   ],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live",
+    "device ip unknown"
+   ]
+  },
+  "xiaomi.router.rd08|key=True|reveal=True|ip=10.0.0.9": {
+   "auto_runnable": true,
+   "blockers": [],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live"
+   ]
+  },
+  "xiaomi.router.rd08|key=True|reveal=True|ip=None": {
+   "auto_runnable": true,
+   "blockers": [
+    "device ip unknown"
+   ],
+   "method": "ssh",
+   "model_class": "router_rd08",
+   "reaches_hub": true,
+   "steps": [
+    {
+     "argv": [],
+     "command": "",
+     "description": "Enable SSH in the router admin UI (one-time, user action)",
+     "manual": true,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ps | grep -E 'homed|miio_client' | grep -v grep",
+     "description": "Confirm the embedded hub process is running (homed/miio_client)",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "netstat -ltn | grep ':1883'",
+     "description": "Confirm the hub's local MQTT broker on 1883",
+     "manual": false,
+     "where": "device"
+    },
+    {
+     "argv": [],
+     "command": "ls -1 /data/homed/*.db 2>/dev/null || ls -1 /tmp/miio/*.json",
+     "description": "Locate the hub's device database for discovery",
+     "manual": false,
+     "where": "device"
+    }
+   ],
+   "warnings": [
+    "a router central hub also serves the production mesh; do not restart its hub process while devices are live",
+    "device ip unknown"
+   ]
+  }
+ },
+ "predicates": {
+  "is_mac": {
+   "": false,
+   " AA:BB:CC:DD:EE:FF ": true,
+   "0": false,
+   "AA-BB-CC-DD-EE-FF": true,
+   "AA:BB:CC:DD:EE": false,
+   "AA:BB:CC:DD:EE:FF": true,
+   "AABBCCDDEEFF00": false,
+   "GG:BB:CC:DD:EE:FF": false,
+   "aa:bb:cc:dd:ee:ff": true,
+   "aabb.ccdd.eeff": false,
+   "aabbccddeeff": true,
+   "not a mac": false
+  },
+  "numeric_str": {
+   "": false,
+   " 2 ": true,
+   "+3": true,
+   "-1": true,
+   "-inf": true,
+   ".5": true,
+   "0": true,
+   "0x10": false,
+   "1": true,
+   "1.2.3": false,
+   "1.5": true,
+   "1_000": true,
+   "1e3": true,
+   "5.": true,
+   "abc": false,
+   "e": false,
+   "inf": true,
+   "nan": true,
+   "true": false,
+   "１２": true
+  }
+ }
+}
