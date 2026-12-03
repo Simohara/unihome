@@ -5,6 +5,10 @@ import { AI_STR } from "./ai-i18n.js";
 
 export const RISKS = ["lock", "opener", "valve", "heater", "cooking", "alarm", "camera"];
 const OPS = { eq: "=", ne: "≠", gt: ">", ge: "≥", lt: "<", le: "≤" };
+// page-only styles, theme variables only (the panel's CSS stays the same size)
+const AI_CSS = ".ai-page textarea{width:100%;box-sizing:border-box;resize:vertical}.ai-page h3{font-size:14px;margin:14px 0 6px}"
+  + ".ai-dev.risky{border-left:3px solid var(--uh-warn);padding-left:10px}.ai-room+.ai-room{margin-top:8px}"
+  + ".ai-rule{margin-top:12px;box-shadow:none;border:1px solid var(--uh-div)}.ai-audit{font-size:13px}";
 
 export function aiStrings(lang) {
   return Object.assign({}, AI_STR.en, AI_STR[lang] || {});
@@ -209,7 +213,7 @@ ${devs.length ? roomNames.map((room) => `<section class="ai-room"><h3>${esc(room
 <span><b>${esc(x.name)}</b></span>${riskPill(x.risk, s, esc)}${x.has_spec === false ? `<span class="pill">${esc(s.no_spec)}</span>` : ""}<span class="sp"></span>
 <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="allow" data-did="${esc(x.did)}" ${x.allowed ? "checked" : ""} ${x.has_spec === false && !x.allowed ? "disabled" : ""} aria-label="${esc(s.allow)}: ${esc(x.name)}"><span>${esc(s.allow)}</span></label></div>`).join("")}</section>`).join("") : `<p class="muted">${esc(s.dev_none)}</p>`}</div>`;
 
-  return `${offBanner}<div class="grid ai-page">${status}${command}${pending}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
+  return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
 }
 
 function errCode(e) {
