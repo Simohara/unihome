@@ -34,7 +34,7 @@ SECRET_KEYS = frozenset({
     "passtoken", "cookie", "cookies", "cert", "certificate", "client_cert", "private_key",
     "ca", "ca_pem", "cert_pem", "key_pem", "psk", "mac", "user_id", "userid", "session", "api",
     "stok", "oauth", "oauth_state", "key_path", "ssh_key", "passphrase", "client_secret",
-    "authorization", "lan_password", "pincode", "passcode",
+    "authorization", "lan_password", "pincode", "passcode", "api_key", "apikey", "ai_api_key",
 })
 TO_REDACT: frozenset[str] = SECRET_KEYS
 
@@ -262,6 +262,19 @@ async def async_get_config_entry_diagnostics(
                 "last_error": getattr(sgcc, "last_error", ""),
                 "cooldown_until": getattr(sgcc, "cooldown_until", 0.0),
             }
+        ai = getattr(rt, "ai", None)
+        if ai is not None:
+            # status and audit only: prompts and replies are never kept, the key never shown
+            try:
+                st = ai.status()
+                out["ai"] = {**{k: st.get(k) for k in ("enabled", "actions_enabled", "model",
+                                                       "detected", "key_set", "rules",
+                                                       "pending")},
+                             "allowed_count": len(st.get("allowed") or ()),
+                             "steward": st.get("steward"),
+                             "audit": ai.executor.audit(limit=20)}
+            except Exception as e:
+                out["ai"] = {"error": type(e).__name__}
         dids = list(rt.hub.devices)
         batch_fn = getattr(rt, "_routes_batch", None)
         routes = batch_fn(dids) if callable(batch_fn) else {}

@@ -1,0 +1,214 @@
+"""Run validated plan steps through the hub, with cooldowns, a rate limit, audit and undo.
+
+``control`` is duck typed like :class:`unihome.core.hub.Hub`:
+
+* ``cached(PropKey) -> PropValue | None``
+* ``async set_props(did, {(siid, piid): value}) -> list[PropValue]``
+* ``async action(did, siid, aiid, params) -> dict``
+
+so every write still goes through the hub's spec check and then the router.
+
+Safety:
+
+* one switch (:attr:`Executor.enabled`) stops every AI action, rules and steward included;
+* steps marked ``needs_confirm`` run only with ``confirm=True`` from the panel source;
+* per-device cooldown and a global sliding-window rate limit for every AI source;
+* the audit ring keeps time, source, action, value before and after and a short reason,
+  never prompts or replies;
+* :meth:`Executor.undo` writes the values from before back (actions cannot be undone).
+"""
+from __future__ import annotations
+
+import itertools
+import logging
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+from unihome.core.types import PropKey, is_write_ok
+
+from .catalog import RISK_LOCK, clean_text
+from .plan import Step
+
+_LOG = logging.getLogger(__name__)
+
+DEVICE_COOLDOWN_S = 2.0
+RATE_PER_MIN = 20
+AUDIT_SIZE = 200
+CONFIRM_SOURCES = frozenset({"panel"})
+SOURCE_UNDO = "undo"
+
+
+@dataclass(slots=True)
+class RunResult:
+    batch: int
+    done: list[dict[str, Any]] = field(default_factory=list)
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"batch": self.batch, "done": self.done, "skipped": self.skipped}
+
+
+class Executor:
+    def __init__(
+        self,
+        control: Any,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+        cooldown_s: float = DEVICE_COOLDOWN_S,
+        rate_per_min: int = RATE_PER_MIN,
+        audit_size: int = AUDIT_SIZE,
+    ) -> None:
+        self.control = control
+        self.clock = clock
+        self.wall = wall
+        self.cooldown_s = float(cooldown_s)
+        self.rate_per_min = int(rate_per_min)
+        self.enabled = True
+        self._audit: deque[dict[str, Any]] = deque(maxlen=int(audit_size))
+        self._last_by_did: dict[str, float] = {}
+        self._window: deque[float] = deque()
+        self._batches = itertools.count(1)
+        self.listeners: list[Callable[[dict[str, Any]], None]] = []
+
+    # ------------------------------------------------------------ helpers
+
+    def _before(self, step: Step) -> Any:
+        if step.kind != "set":
+            return None
+        cached = getattr(self.control, "cached", None)
+        pv = cached(PropKey(step.did, step.siid, step.iid)) if callable(cached) else None
+        return pv.value if pv is not None and getattr(pv, "code", 0) == 0 else None
+
+    def _rate_ok(self, now: float) -> bool:
+        while self._window and now - self._window[0] >= 60.0:
+            self._window.popleft()
+        return len(self._window) < self.rate_per_min
+
+    def _record(self, row: dict[str, Any]) -> dict[str, Any]:
+        self._audit.append(row)
+        for cb in tuple(self.listeners):
+            try:
+                cb(dict(row))
+            except Exception:
+                _LOG.exception("AI audit listener failed")
+        return row
+
+    def _row(self, batch: int, step: Step, source: str, reason: str) -> dict[str, Any]:
+        return {"ts": round(self.wall(), 3), "batch": batch, "source": clean_text(source, 40),
+                "did": step.did, "name": step.name, "kind": step.kind, "target": step.target,
+                "siid": step.siid, "iid": step.iid,
+                "value": step.value if step.kind == "set" else list(step.args),
+                "before": None, "after": None, "ok": False, "error": "",
+                "reason": clean_text(reason, 120), "undone": False, "risk": step.risk}
+
+    # --------------------------------------------------------------- run
+
+    async def run(
+        self,
+        steps: Iterable[Step],
+        *,
+        source: str,
+        reason: str = "",
+        confirm: bool = False,
+    ) -> RunResult:
+        res = RunResult(batch=next(self._batches))
+        confirmed = confirm and source in CONFIRM_SOURCES
+        for step in steps:
+            row = self._row(res.batch, step, source, reason)
+            why = self._gate(step, source, confirmed)
+            if why:
+                row["error"] = why
+                self._record(row)
+                res.skipped.append({**step.to_dict(), "why": why})
+                continue
+            now = self.clock()
+            self._last_by_did[step.did] = now
+            if source != SOURCE_UNDO:
+                self._window.append(now)
+            row["before"] = self._before(step)
+            try:
+                ok, after = await self._apply(step)
+            except Exception as e:      # spec check or transport failure: audited, not raised
+                ok, after = False, None
+                row["error"] = clean_text(type(e).__name__, 40)
+            row["ok"], row["after"] = ok, after
+            if not ok and not row["error"]:
+                row["error"] = "device refused"
+            self._record(row)
+            (res.done if ok else res.skipped).append(
+                {**step.to_dict(), **({} if ok else {"why": row["error"]})})
+        return res
+
+    def _gate(self, step: Step, source: str, confirmed: bool) -> str:
+        if not self.enabled:
+            return "AI actions are switched off"
+        if step.needs_confirm and not confirmed and source != SOURCE_UNDO:
+            return "needs confirm in the UniHome panel"
+        if source == SOURCE_UNDO:
+            return ""
+        now = self.clock()
+        last = self._last_by_did.get(step.did)
+        if last is not None and now - last < self.cooldown_s:
+            return "device cooldown"
+        if not self._rate_ok(now):
+            return "rate limit"
+        return ""
+
+    async def _apply(self, step: Step) -> tuple[bool, Any]:
+        if step.kind == "set":
+            res = await self.control.set_props(step.did, {(step.siid, step.iid): step.value})
+            codes = [getattr(r, "code", -1) for r in res or ()]
+            ok = bool(codes) and all(is_write_ok(c) for c in codes)
+            return ok, step.value if ok else None
+        out = await self.control.action(step.did, step.siid, step.iid, step.args)
+        code = out.get("code", 0) if isinstance(out, dict) else 0
+        return is_write_ok(code), None
+
+    # -------------------------------------------------------------- audit
+
+    def audit(self, limit: int = AUDIT_SIZE) -> list[dict[str, Any]]:
+        rows = list(self._audit)[-max(0, int(limit)):]
+        return [dict(r) for r in reversed(rows)]
+
+    def last_batch(self, *, undoable: bool = True) -> int | None:
+        for r in reversed(self._audit):
+            if r["source"] == SOURCE_UNDO:
+                continue
+            if not undoable or (r["ok"] and r["kind"] == "set" and not r["undone"]
+                                and r["before"] is not None):
+                return int(r["batch"])
+        return None
+
+    async def undo(self, batch: int | None = None) -> RunResult:
+        """Write back the values from before ``batch`` (default: the last undoable batch)."""
+        if batch is None:
+            batch = self.last_batch()
+        rows = [r for r in self._audit if batch is not None and r["batch"] == batch
+                and r["source"] != SOURCE_UNDO]
+        steps: list[Step] = []
+        skipped: list[dict[str, Any]] = []
+        for r in reversed(rows):
+            if not r["ok"] or r["undone"]:
+                continue
+            if r.get("risk") == RISK_LOCK:
+                skipped.append({"did": r["did"], "target": r["target"],
+                                "why": "AI never unlocks a lock"})
+                continue
+            if r["kind"] != "set" or r["before"] is None:
+                skipped.append({"did": r["did"], "target": r["target"],
+                                "why": "cannot be undone"})
+                continue
+            r["undone"] = True
+            steps.append(Step(did=r["did"], alias="", name=r["name"], kind="set",
+                              target=r["target"], siid=r["siid"], iid=r["iid"],
+                              value=r["before"], risk=r.get("risk")))
+        res = await self.run(steps, source=SOURCE_UNDO, reason=f"undo batch {batch}")
+        res.skipped.extend(skipped)
+        return res
+
+
+__all__ = ["CONFIRM_SOURCES", "Executor", "RunResult", "SOURCE_UNDO"]

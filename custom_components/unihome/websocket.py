@@ -20,6 +20,7 @@ from ._util import stack_options as _stack_options
 from ._util import update_entry_options
 from .const import CLOUD_REGIONS, CONF_MODE, DOMAIN, LOG_BUFFER, MODE_CLOUD, ROOT_CONFIRM_WORD
 from .settings import SettingsError, apply_flat, flat_options, schema
+from .websocket_ai import AI_COMMANDS
 
 _LOG = logging.getLogger(__name__)
 MAX_DID = 64
@@ -625,6 +626,7 @@ async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) 
     from unihome.transports.central_mips.ssh_bridge import CentralSshConfig, probe_central_ssh
 
     from .redact import MASK
+    from .stack_adapter import central_ssh_known_hosts
 
     stored = rt.option("central_ssh") or {}
     host = str(msg.get("host") or "").strip()
@@ -640,6 +642,7 @@ async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) 
             user=str(msg.get("user") or "root"),
             key_path=str(msg.get("key_path") or ""),
             password=pwd,
+            known_hosts=central_ssh_known_hosts(getattr(getattr(hass, "config", None), "config_dir", None)),
         ).validated()
     except ValueError as e:
         connection.send_error(msg["id"], "invalid_settings", str(e))
@@ -1528,6 +1531,7 @@ COMMANDS = (
     ws_customizes_get, ws_customizes_search, ws_customizes_set,
     ws_migration_scan, ws_migration_backups, ws_migration_backup, ws_migration_apply,
     ws_migration_restore, ws_migration_export, ws_migration_delete, ws_migration_import,
+    *AI_COMMANDS,
 )
 
 

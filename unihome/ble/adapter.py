@@ -144,6 +144,7 @@ class BleAdapter:
         self.stats: dict[str, int] = {
             "frames": 0, "published": 0, "duplicate": 0, "unknown_device": 0,
             "no_key": 0, "decrypt_failed": 0, "bad_frame": 0, "mesh_messages": 0,
+            "plain_rejected": 0,
         }
 
     # ---- devices -----------------------------------------------------------
@@ -267,6 +268,15 @@ class BleAdapter:
         self.stats["published"] += n
         return n
 
+    def _expects_encryption(self, frame_mac: str, adv_info: BleKeyInfo | None) -> bool:
+        if adv_info is not None and adv_info.bindkey:
+            return True
+        dev = self._devs.get(frame_mac)
+        if dev is not None:
+            return bool(dev.key)
+        info = self.keys.lookup(frame_mac)
+        return bool(info is not None and info.bindkey)
+
     def ingest_bthome(
         self,
         uuid16: int,
@@ -296,6 +306,11 @@ class BleAdapter:
             return 0
         if not frame.mac:
             self.stats["bad_frame"] += 1
+            return 0
+        if not frame.encrypted and self._expects_encryption(frame.mac, info):
+            # A device with a bindkey only sends encrypted BTHome; a plaintext frame for it (from
+            # the advertiser's MAC or the MAC inside the payload) is a spoof (R9 S3).
+            self.stats["plain_rejected"] += 1
             return 0
         dev = self._resolve(
             frame.mac,

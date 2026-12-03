@@ -35,6 +35,7 @@ _LOG = logging.getLogger(__name__)
 FRESH_HOURS_DEFAULT = 8
 FIRST_SYNC_DAYS = 90
 RESYNC_OVERLAP_DAYS = 14
+FIRST_WAKE_MIN_S = 300.0       # never sync in the first minutes after HA starts
 
 
 def _storage_dir(hass: Any) -> Path:
@@ -157,13 +158,31 @@ class SgccHub:
             except asyncio.CancelledError:
                 pass
 
+    async def _first_delay(self, fresh_s: float) -> float:
+        """Seconds until the stored last sync goes stale (R9 C2).
+
+        Sleeping a full ``fresh_hours`` after every start meant an HA that restarts more often
+        than that never synced on its own. Never synced keeps the old full interval (the panel's
+        Sync button runs the first one)."""
+        if not self._meta_loaded:
+            await self._run_blocking(self._load_last_sync_at_sync)
+        if not self.last_sync_at:
+            return fresh_s
+        due = self.last_sync_at + fresh_s - time.time()
+        return max(FIRST_WAKE_MIN_S, min(fresh_s, due))
+
     async def _loop(self) -> None:
+        first = True
         while True:
             cfg = self._cfg()
             if not cfg.get("enabled") or not cfg.get("account"):
                 break
             hours = max(1, int(cfg.get("fresh_hours") or FRESH_HOURS_DEFAULT))
-            await asyncio.sleep(hours * 3600)
+            delay: float = hours * 3600
+            if first:
+                first = False
+                delay = await self._first_delay(delay)
+            await asyncio.sleep(delay)
             cfg = self._cfg()
             if not cfg.get("enabled") or not cfg.get("account"):
                 break

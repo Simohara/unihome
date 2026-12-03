@@ -246,3 +246,19 @@ migrate_restore:
       required: true
       selector:
         text:
+
+ai_command:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+    dry_run:
+      required: false
+      default: false
+      selector:
+        boolean:
+    language:
+      required: false
+      selector:
+        text:
