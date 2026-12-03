@@ -37,8 +37,31 @@ class NotSupported(TransportError):
     """This transport cannot reach this device; router skips it silently."""
 
 
+#: MIoT codes that say the cloud or hub answered, and the device behind it did not:
+#: -704042011 device offline, -704083036 device did not answer in time. They describe the
+#: device, never the path, so they are not path errors and never open a circuit.
+DEVICE_OFFLINE_CODES = frozenset({-704042011, -704083036})
+
+
+class DeviceOffline(TransportError):
+    """The path works but the device behind it is offline (``code`` is the MIoT code).
+
+    The router may still try another path; it counts neither as a path error nor as a
+    circuit-breaker failure, and the transport's health does not change."""
+
+    code: int | None = None
+
+    def __init__(self, msg: str = "", *, code: int | None = None) -> None:
+        super().__init__(msg)
+        self.code = code
+
+
 class Transport(abc.ABC):
     kind: TransportKind
+    #: Keys one full-device read should send in a single ``get_props`` call. ``None`` keeps
+    #: the caller's default. A path that pays a whole network round trip per call (cloud)
+    #: sets it high so a refresh is one call, not one per few keys.
+    read_batch: int | None = None
 
     def __init__(self, bus: EventBus) -> None:
         self.bus = bus

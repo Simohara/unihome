@@ -69,7 +69,9 @@ from typing import Any, TypeVar
 
 from unihome.core.bus import AVAILABILITY, EVENT, PROP, EventBus
 from unihome.core.types import ActionCall, Event, PropKey, PropValue, TransportKind, is_write_ok
-from unihome.transports.base import AmbiguousTransportError, NotSupported, Transport, TransportError
+from unihome.transports.base import (
+    DEVICE_OFFLINE_CODES, AmbiguousTransportError, DeviceOffline, NotSupported, Transport, TransportError,
+)
 
 from .breaker import BreakerState, CircuitBreaker
 from .config import RouterConfig, is_cloud
@@ -153,6 +155,7 @@ class TransportRouter:
         self._last_batch: dict[str, _WriteBatch] = {}   # tail of the per-did chain
         self._pins: dict[str, str] = {}                 # did -> pinned path name
         self._read_count: dict[str, int] = {}           # did -> routed reads (exploration)
+        self._cloud_miss: dict[str, float] = {}         # did -> last cache-miss fall-through to cloud
         self._push: dict[tuple[TransportKind, str], tuple[float, int]] = {}  # (kind, did) -> (last, n)
         self._recent_events: dict[tuple[str, int, int], tuple[float, set]] = {}
         self._guards: dict[str, dict[str, _WriteGuard]] = {}         # did -> path -> guard
@@ -283,6 +286,7 @@ class TransportRouter:
         self._tracked_dids.pop(did, None)
         self._pins.pop(did, None)
         self._read_count.pop(did, None)
+        self._cloud_miss.pop(did, None)
         for k in [k for k in self._breakers if k[1] == did]:
             del self._breakers[k]
         for k in [k for k in self._path_stats if k[1] == did]:
@@ -377,6 +381,7 @@ class TransportRouter:
         for did in evict:
             self._tracked_dids.pop(did, None)
             self._read_count.pop(did, None)
+            self._cloud_miss.pop(did, None)
         for k in [k for k in self._breakers if k[1] in evict]:
             del self._breakers[k]
         for k in [k for k in self._path_stats if k[1] in evict]:
@@ -840,7 +845,9 @@ class TransportRouter:
                 res = await asyncio.wait_for(fn(t), timeout)
             else:
                 res = await fn(t)
-        except NotSupported:
+        except (NotSupported, DeviceOffline):
+            # no verdict on the path: it cannot serve this device (unsupported, or the device
+            # is offline). Neither failure rate, circuit nor demotion may see it.
             br.release()
             self._bump(t, did, "unsupported", op=op)
             raise
@@ -1113,6 +1120,26 @@ class TransportRouter:
             raise first_err
         return [_clone_pv(got[k]) for k in keys]
 
+    def _cloud_miss_held(self, did: str) -> bool:
+        """True when a cache-miss fall-through already went to the cloud for ``did`` within
+        ``cloud_miss_gap_s``; otherwise stamps now and lets this one go."""
+        gap = self.config.cloud_miss_gap_s
+        if gap <= 0:
+            return False
+        now = self._clock()
+        last = self._cloud_miss.get(did)
+        if last is not None and now - last < gap:
+            return True
+        self._cloud_miss[did] = now
+        return False
+
+    def read_batch_size(self, did: str, default: int) -> int:
+        """Keys per ``get_props`` call for a full read of ``did``: the first path's own
+        ``read_batch`` (cloud sends them all in one call), else ``default``."""
+        cands = self.candidates(did, "read")
+        n = getattr(cands[0], "read_batch", None) if cands else None
+        return max(1, int(n)) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else default
+
     async def _get_did(self, did: str, keys: list[PropKey]) -> list[PropValue]:
         await self._wait_writes(did)
         if not self.config.dedup_reads:
@@ -1146,6 +1173,8 @@ class TransportRouter:
             for i, nxt in enumerate(rest):
                 if not missing:
                     break
+                if is_cloud(nxt.kind) and not is_cloud(t.kind) and self._cloud_miss_held(did):
+                    continue            # the local path answered; the cloud was asked lately
                 if not self._breaker(nxt, did).acquire():
                     self._bump(nxt, did, "skipped_open", op="read")
                     continue
@@ -1408,6 +1437,11 @@ class TransportRouter:
                 if ok_n == 0:
                     if codes and all(c in _UNSUPPORTED_CODES for c in codes):
                         raise NotSupported(f"{self.name_of(tr)}: write unsupported ({codes[0]})")
+                    # Only the cloud: its "offline" is about the device. A hub or LAN path that
+                    # reports it may itself be the broken leg, so those still count as failures.
+                    if is_cloud(tr.kind) and codes and all(c in DEVICE_OFFLINE_CODES for c in codes):
+                        raise DeviceOffline(f"{self.name_of(tr)}: device offline ({codes[0]})",
+                                            code=codes[0])
                     bad_code = codes[0] if codes else ROUTER_ERROR
                     raise TransportError(f"{self.name_of(tr)}: write failed (code {bad_code})")
                 return raw

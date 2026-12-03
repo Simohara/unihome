@@ -45,6 +45,12 @@ class RouterConfig:
     push_fresh_s: float = 600.0
     event_dup_window: float = 2.0       # same event from two paths within this = one event
 
+    # A push-only local cache (xiaomihub) answers -4001 for props that never pushed. The read
+    # then falls through to the other paths, cloud last. For a device a local path reaches,
+    # that cloud call is made at most once per this many seconds (0 = every time), so
+    # a refresh of a device the home already serves locally does not become a cloud call.
+    cloud_miss_gap_s: float = 300.0
+
     # exploration: a read path that is never first is never measured. Every
     # ``explore_every``-th read of a device goes first to the next local, healthy path whose
     # read latency for the device is unmeasured or older than ``explore_stale_s`` (normal

@@ -12,7 +12,7 @@ from unihome.core.types import ActionCall, DeviceInfo, PropKey, PropValue, Trans
 from unihome.net.backoff import Backoff
 from unihome.net.engine import cancel_task
 from unihome.transports._common import normalize_excluded
-from unihome.transports.base import Transport, TransportError
+from unihome.transports.base import DeviceOffline, Transport, TransportError
 from unihome.transports.cloud.api import CloudApi
 
 T = TypeVar("T")
@@ -21,6 +21,11 @@ _EWMA = 0.2
 
 class CloudHttpTransport(Transport):
     kind = TransportKind.CLOUD_HTTP
+
+    @property
+    def read_batch(self) -> int:  # type: ignore[override]
+        """One cloud call carries as many keys as the API allows (a refresh is one round trip)."""
+        return max(1, int(getattr(self.api, "max_batch", 100) or 100))
 
     def __init__(self, bus: EventBus, api: CloudApi, *, list_on_start: bool = True,
                  initial_devices: Iterable[DeviceInfo] = (), retry_delay_s: float = 5.0,
@@ -72,6 +77,12 @@ class CloudHttpTransport(Transport):
         t0 = self._clock()
         try:
             res = await coro
+        except DeviceOffline:
+            # the cloud answered; the device is offline. The path is fine: keep its health
+            # (no error, no disconnect) and let the router move on.
+            now = self._clock()
+            self._record_rtt((now - t0) * 1000.0, alpha=_EWMA, clock=lambda: now, update_state=True)
+            raise
         except TransportError as e:
             self._record_error(e, disconnect=True)
             raise
