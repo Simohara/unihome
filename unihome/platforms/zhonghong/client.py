@@ -50,17 +50,19 @@ class ZhongHongClient:
     """Async gateway session. Callbacks run on the event loop and must not block.
 
     ``on_frame(frame)`` gets every checked frame; ``on_state(connected, error)`` fires on
-    every connect and disconnect.
+    every connect and disconnect; ``on_rtt(ms)`` after each answered health probe.
     """
 
     def __init__(self, cfg: ZhongHongConfig, *,
                  on_frame: Callable[[P.Frame], None],
                  on_state: Callable[[bool, str], None] | None = None,
+                 on_rtt: Callable[[float], None] | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  open_connection: Callable[..., Any] | None = None) -> None:
         self.cfg = cfg
         self._on_frame = on_frame
         self._on_state = on_state or (lambda _c, _e: None)
+        self._on_rtt = on_rtt or (lambda _ms: None)
         self._clock = clock
         self._open = open_connection or asyncio.open_connection
         self._backoff = Backoff(cfg.backoff_min, cfg.backoff_max, jitter="spread")
@@ -215,6 +217,7 @@ class ZhongHongClient:
                 continue                 # last_rx is still old: the next probe goes at once
             self.probe_failures = 0
             self.last_probe_rtt_ms = max(0.0, (self._clock() - sent) * 1000.0)
+            self._on_rtt(self.last_probe_rtt_ms)
 
     # -------------------------------------------------------------- sending
 

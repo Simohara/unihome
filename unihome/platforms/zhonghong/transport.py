@@ -66,7 +66,8 @@ class ZhongHongTransport(Transport):
         self._started = False
         self._offline_timer: asyncio.TimerHandle | None = None
         self.client = ZhongHongClient(cfg, on_frame=self._on_frame, on_state=self._on_state,
-                                      clock=clock, open_connection=open_connection)
+                                      on_rtt=self._on_probe_rtt, clock=clock,
+                                      open_connection=open_connection)
         for out, ind, name in units:
             self._unit(out, ind, name=name, announce=False)
 
@@ -255,6 +256,9 @@ class ZhongHongTransport(Transport):
                 self._mark_offline()
                 return
             self._offline_timer = loop.call_later(self._offline_grace, self._mark_offline)
+
+    def _on_probe_rtt(self, ms: float) -> None:
+        self._record_rtt(ms, alpha=0.3, clock=self._clock)
 
     def _mark_offline(self) -> None:
         self._offline_timer = None
