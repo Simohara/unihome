@@ -23,7 +23,7 @@ from unihome.transports.base import NotSupported, Transport, TransportError
 
 from . import converter as C
 from . import protocol as P
-from .client import ZhongHongClient, ZhongHongConfig
+from .client import ZhongHongClient, ZhongHongConfig, ZhongHongUdpClient
 
 #: result code of a write the gateway never echoed
 CODE_NO_ECHO = -2
@@ -65,9 +65,18 @@ class ZhongHongTransport(Transport):
         self._by_did: dict[str, tuple[int, int]] = {}
         self._started = False
         self._offline_timer: asyncio.TimerHandle | None = None
-        self.client = ZhongHongClient(cfg, on_frame=self._on_frame, on_state=self._on_state,
-                                      on_rtt=self._on_probe_rtt, clock=clock,
-                                      open_connection=open_connection)
+        if cfg.transport == "udp":
+            self.client: ZhongHongClient | ZhongHongUdpClient = ZhongHongUdpClient(
+                cfg, on_frame=self._on_frame, on_state=self._on_state,
+                on_rtt=self._on_probe_rtt, clock=clock,
+                create_endpoint=open_connection,
+            )
+        else:
+            self.client = ZhongHongClient(
+                cfg, on_frame=self._on_frame, on_state=self._on_state,
+                on_rtt=self._on_probe_rtt, clock=clock,
+                open_connection=open_connection,
+            )
         for out, ind, name in units:
             self._unit(out, ind, name=name, announce=False)
 
@@ -183,8 +192,20 @@ class ZhongHongTransport(Transport):
         self.health.last_ok = self._clock()
         new: list[DeviceInfo] = []
         for pres in frame.presence():
-            if pres.addr not in self._units:
-                new.append(self._unit(*pres.addr, announce=False).info)
+            unit = self._units.get(pres.addr)
+            if unit is None and pres.online:
+                unit = self._unit(*pres.addr, announce=False)
+                new.append(unit.info)
+            if unit is not None and pres.online == P.ONLINE_OFF and unit.online is not False:
+                unit.online = False
+                self.bus.publish(
+                    AVAILABILITY, AvailEvent(unit.info.did, False, self.kind, origin=self)
+                )
+            elif unit is not None and pres.online == P.ONLINE_OK and unit.online is not True:
+                unit.online = True
+                self.bus.publish(
+                    AVAILABILITY, AvailEvent(unit.info.did, True, self.kind, origin=self)
+                )
         if new:
             self._announce(new)
         for st in frame.statuses():
@@ -295,8 +316,8 @@ class ZhongHongTransport(Transport):
 
     def snapshot(self) -> dict[str, Any]:
         """Panel/diagnostics view: no secrets here (the protocol has none)."""
-        return {"host": self.cfg.host, "port": self.cfg.port, "gateway": self.cfg.gateway_addr,
-                "units": len(self._units), **self.client.stats()}
+        return {"host": self.cfg.host, "port": self.cfg.port, "transport": self.cfg.transport,
+                "gateway": self.cfg.gateway_addr, "units": len(self._units), **self.client.stats()}
 
 
 def register_spec(loader: Any) -> None:

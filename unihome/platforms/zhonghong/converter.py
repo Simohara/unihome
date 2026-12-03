@@ -29,8 +29,22 @@ ALL_PROPS: tuple[tuple[int, int], ...] = (ON, MODE, TARGET, FAULT, FAN, ROOM)
 WRITABLE: dict[tuple[int, int], int] = {ON: P.FN_POWER, MODE: P.FN_MODE, TARGET: P.FN_TARGET,
                                         FAN: P.FN_FAN}
 
-_MODE_TEXT = {0x01: "Cool", 0x02: "Dry", 0x04: "Fan", 0x08: "Heat"}
-_FAN_TEXT = {0x04: "Low", 0x05: "Medium Low", 0x02: "Medium", 0x03: "Medium High", 0x01: "High"}
+_MODE_TEXT = {
+    0x00: "Auto",
+    0x01: "Cool",
+    0x02: "Dry",
+    0x04: "Fan",
+    0x08: "Heat",
+}
+_FAN_TEXT = {
+    0x00: "Auto",
+    0x06: "Breeze",
+    0x04: "Low",
+    0x05: "Medium Low",
+    0x02: "Medium",
+    0x03: "Medium High",
+    0x01: "High",
+}
 
 
 def _prop(iid: int, name: str, code: str, fmt: str, access: list[str], **kw: Any) -> dict[str, Any]:

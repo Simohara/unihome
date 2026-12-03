@@ -47,7 +47,12 @@ _SECTIONS = {
     "zhonghong": _l("ZhongHong 空调网关", "ZhongHong AC gateway"),
 }
 
-ZH_PORT, ZH_GW = 9999, 1          # unihome.platforms.zhonghong.protocol defaults
+ZH_PORT, ZH_GW = 0, 0             # 0 = protocol default (UDP 43708 / TCP 9999), gw 0 on B17
+ZH_TRANSPORTS = ("udp", "tcp")
+_ZH_TRANSPORT_OPTS = [
+    {"value": "udp", "label": _l("UDP 直连 (43708, 推荐)", "UDP direct (43708, recommended)")},
+    {"value": "tcp", "label": _l("TCP 长连接 (9999)", "TCP persistent (9999)")},
+]
 
 _TRI_OPTS = [{"value": "auto", "label": _l("自动", "Auto")},
              {"value": "on", "label": _l("开启", "On")},
@@ -166,14 +171,20 @@ SCHEMA: list[dict[str, Any]] = [
               "Now and then AI looks for safe actions on the allowed devices; everything is audited")),
     _field("ai_steward_interval", "int", 900, "ai", _l("AI 管家间隔(秒)", "AI steward interval (s)"),
            _l("至少 300 秒", "At least 300 s"), min=300, max=86400),
-    _field("zhonghong_enabled", "bool", True, "zhonghong", _l("启用中宏空调网关", "Use the ZhongHong gateway"),
+    _field("zhonghong_enabled", "bool", True, "zhonghong",
+           _l("启用 ZhongHong 空调网关", "Use the ZhongHong gateway"),
            _l("填写网关地址后生效;不扫描局域网", "Takes effect once an address is set; the LAN is never scanned")),
     _field("zhonghong_host", "str", "", "zhonghong", _l("网关地址", "Gateway address"),
            _l("手动填写网关 IP;留空 = 关闭", "Type the gateway IP; empty = off"), placeholder="10.0.0.9"),
+    _field("zhonghong_transport", "select", "udp", "zhonghong", _l("通信方式", "Transport"),
+           _l("B17 等本地固件用 UDP 43708 (<1 ms)", "Use UDP 43708 (<1 ms) on B17 and local firmwares"),
+           options=_ZH_TRANSPORT_OPTS),
     _field("zhonghong_port", "int", ZH_PORT, "zhonghong", _l("网关端口", "Gateway port"),
-           _l("默认 9999", "Default 9999"), min=1, max=65535),
+           _l("0 = 协议默认 (UDP 43708 / TCP 9999)", "0 = protocol default (UDP 43708 / TCP 9999)"),
+           min=0, max=65535),
     _field("zhonghong_gateway_addr", "int", ZH_GW, "zhonghong", _l("网关编号", "Gateway number"),
-           _l("网关上设置的地址,默认 1", "The address set on the gateway, default 1"), min=0, max=255),
+           _l("网关地址 (B17 默认 0; UDP 自动识别)", "Gateway address (0 on B17; auto-detected on UDP)"),
+           min=0, max=255),
 ]
 SCHEMA_KEYS = frozenset(f["key"] for f in SCHEMA)
 SECRET_KEYS = ("ble_bindkeys",)
@@ -184,7 +195,8 @@ AI_FIELDS = {"ai_enabled": "enabled", "ai_base_url": "base_url", "ai_api_key": "
              "ai_steward": "steward", "ai_steward_interval": "steward_interval_s"}
 MAX_AQARA_HOSTS = 16
 # flat key -> options["zhonghong"] field
-ZH_FIELDS = {"zhonghong_enabled": "enabled", "zhonghong_host": "host", "zhonghong_port": "port",
+ZH_FIELDS = {"zhonghong_enabled": "enabled", "zhonghong_host": "host",
+             "zhonghong_transport": "transport", "zhonghong_port": "port",
              "zhonghong_gateway_addr": "gateway_addr"}
 MAX_AQARA_PASSWORD = 64
 ACCEPTED_KEYS = SCHEMA_KEYS | set(SECRET_KEYS)
@@ -237,7 +249,9 @@ def flat_options(stored: dict[str, Any] | None) -> dict[str, Any]:
     zh = o.get("zhonghong") if isinstance(o.get("zhonghong"), dict) else {}
     out["zhonghong_enabled"] = zh.get("enabled") is not False
     out["zhonghong_host"] = str(zh.get("host") or "")
-    for key, name, dflt, lo, hi in (("zhonghong_port", "port", ZH_PORT, 1, 65535),
+    tr = zh.get("transport")
+    out["zhonghong_transport"] = tr if tr in ZH_TRANSPORTS else "udp"
+    for key, name, dflt, lo, hi in (("zhonghong_port", "port", ZH_PORT, 0, 65535),
                                     ("zhonghong_gateway_addr", "gateway_addr", ZH_GW, 0, 255)):
         try:
             out[key] = _int(zh.get(name, dflt), lo, hi, key)
@@ -442,8 +456,12 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
                 if host is None or not host_ok(host):
                     raise SettingsError("invalid ZhongHong gateway address")
                 zh["host"] = host
+            elif k == "zhonghong_transport":
+                if not isinstance(v, str) or v not in ZH_TRANSPORTS:
+                    raise SettingsError("zhonghong_transport must be udp or tcp")
+                zh["transport"] = v
             elif k == "zhonghong_port":
-                zh["port"] = _int(v, 1, 65535, k)
+                zh["port"] = _int(v, 0, 65535, k)
             else:
                 zh["gateway_addr"] = _int(v, 0, 255, k)
         elif k in AI_FIELDS:

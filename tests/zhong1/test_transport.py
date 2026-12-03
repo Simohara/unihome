@@ -15,7 +15,7 @@ from unihome.platforms.zhonghong import protocol as P
 from unihome.platforms.zhonghong.transport import CODE_NO_DATA, CODE_NO_ECHO
 from unihome.transports.base import NotSupported, TransportError
 
-from .fake_gateway import FakeGateway, FakeUnit, status_frame
+from .fake_gateway import FakeGateway, FakeUdpGateway, FakeUnit, status_frame
 
 
 async def until(cond, timeout: float = 3.0) -> None:
@@ -279,3 +279,105 @@ async def test_predeclared_units_exist_before_the_gateway_answers() -> None:
         assert t.health.state in ("connecting", "error")
     finally:
         await t.stop()
+
+
+# ------------------------------------------------------------------ UDP 43708 transport
+
+def udp_cfg(port: int, **kw) -> ZhongHongConfig:
+    base = dict(
+        host="127.0.0.1",
+        port=port,
+        gateway_addr=0,
+        transport="udp",
+        poll_interval=0.15,
+        probe_timeout=0.15,
+        ack_timeout=0.5,
+        backoff_min=0.05,
+        backoff_max=0.2,
+        connect_timeout=0.6,
+    )
+    base.update(kw)
+    return ZhongHongConfig(**base)
+
+
+async def test_udp_session_learns_gw0_syncs_units_and_writes_auto_fan() -> None:
+    fake = await FakeUdpGateway(
+        [
+            FakeUnit(1, 1, on=0, target=25, mode=0x02, fan=0x04, room=26),
+            FakeUnit(1, 6, on=0, target=26, mode=0x01, fan=0x04, room=26, online=2),
+        ],
+        gw=0,
+        strict_gw=True,
+    ).start()
+    bus = EventBus()
+    rec = Rec(bus)
+    # Start with gateway_addr=1: handshake auto-discovers real gateway_addr=0 on retry!
+    t = ZhongHongTransport(bus, udp_cfg(fake.port, gateway_addr=1, min_command_gap=0.08))
+    did11 = C.make_did("127.0.0.1_1", 1, 1)
+    did16 = C.make_did("127.0.0.1_1", 1, 6)
+    await t.start()
+    try:
+        await until(lambda: t.client.connected and len(t._units) == 2)
+        snap = t.snapshot()
+        assert snap["transport"] == "udp" and snap["active_gateway"] == 0
+        assert snap["gateway_uid"] == "0102030405060708090A0B0C0D0E0F10"
+        # Unit 1-6 had bus online=2 first, then status frame marked it online; push bus offline:
+        fake.units[(1, 6)].online = 2
+        if fake._transport and fake.last_peer:
+            from .fake_gateway import bus_frame
+
+            fake._transport.sendto(bus_frame(0, list(fake.units.values())), fake.last_peer)
+        await until(lambda: (did16, False) in {(a[0], a[1]) for a in rec.avail})
+
+        # Write power ON + mode Auto (0x00) + fan Auto (0x00) + target 32C on 1-1:
+        res = await t.set_props([
+            PropValue(PropKey(did11, *C.ON), True),
+            PropValue(PropKey(did11, *C.MODE), 0x00),
+            PropValue(PropKey(did11, *C.FAN), 0x00),
+            PropValue(PropKey(did11, *C.TARGET), 32),
+        ])
+        assert [r.code for r in res] == [0, 0, 0, 0]
+        assert (fake.units[(1, 1)].on, fake.units[(1, 1)].mode, fake.units[(1, 1)].fan,
+                fake.units[(1, 1)].target) == (1, 0x00, 0x00, 32)
+        # All 4 commands used learned gateway byte 0x00 and respected min_command_gap:
+        cmd_times = [
+            ts for req, ts in zip(fake.received, fake.received_at)
+            if len(req) == 7 and req[1] in P.CONTROL_FUNCTIONS
+        ]
+        assert len(cmd_times) == 4
+        assert all(
+            b - a >= 0.06 for a, b in zip(cmd_times, cmd_times[1:])
+        )
+        # Next UDP poll confirms state and clears pending:
+        await until(lambda: not t._units[(1, 1)].pending)
+        assert rec.last(did11, C.FAN) == 0x00 and rec.last(did11, C.TARGET) == 32
+    finally:
+        await t.stop()
+        await fake.stop()
+
+
+async def test_udp_silence_reconnects_and_stop_leaves_no_tasks() -> None:
+    before = {x for x in asyncio.all_tasks() if not x.done()}
+    fake = await FakeUdpGateway([FakeUnit(1, 1, on=1, target=24, mode=0x01, fan=0x06)]).start()
+    bus = EventBus()
+    rec = Rec(bus)
+    t = ZhongHongTransport(
+        bus,
+        udp_cfg(fake.port, poll_interval=0.08, probe_timeout=0.08, max_probe_failures=2),
+        offline_grace=0.15,
+    )
+    did11 = C.make_did("127.0.0.1_0", 1, 1)
+    await t.start()
+    try:
+        await until(lambda: t.client.connected and rec.last(did11, C.FAN) == 0x06)
+        fake.answer_queries = False
+        await until(lambda: not t.client.connected, timeout=2.0)
+        await until(lambda: (did11, False) in {(a[0], a[1]) for a in rec.avail}, timeout=2.0)
+        fake.answer_queries = True
+        await until(lambda: t.client.connected and t.client.sessions >= 2, timeout=2.0)
+        await until(lambda: [a[1] for a in rec.avail if a[0] == did11][-1] is True)
+    finally:
+        await t.stop()
+        await fake.stop()
+    left = {x for x in asyncio.all_tasks() if not x.done()} - before
+    assert left == set()
