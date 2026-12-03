@@ -72,7 +72,11 @@ async def test_panel_probe_uses_the_same_known_hosts_file(hass, monkeypatch):
         def send_error(self, _id, code, msg):
             self.error = (code, msg)
 
-    monkeypatch.setattr(ws_mod, "_need_rt", lambda *_a: _Rt())
+    # the handler reads _need_rt from the module it is defined in (ws_gateway since R10)
+    import sys
+
+    handler_mod = sys.modules[ws_mod.ws_central_ssh_probe.__module__]
+    monkeypatch.setattr(handler_mod, "_need_rt", lambda *_a: _Rt())
     monkeypatch.setattr("unihome.transports.central_mips.ssh_bridge.probe_central_ssh", fake_probe)
     conn = _Conn()
     handler = getattr(ws_mod.ws_central_ssh_probe, "__wrapped__", ws_mod.ws_central_ssh_probe)
