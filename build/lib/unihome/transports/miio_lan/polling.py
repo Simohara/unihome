@@ -1,0 +1,138 @@
+"""Adaptive polling for devices without push.
+
+Each device is polled with one batched get. The interval drops to ``min_interval``
+when a value changes (or after ``poke``) and grows by ``factor`` while values
+stay the same, up to ``max_interval``. Changed values are published on the bus.
+
+Devices with push are not polled: the transport's own ``has_push(did)`` (miio LAN
+subscription) or another source in ``push_sources(did)`` (usually
+``TransportRouter.push_sources``) that pushed state recently. Such a device is checked again
+every ``max_interval`` and polled as soon as its push lapses. The poller's own kind is ignored
+in ``push_sources``: the values it publishes itself must not count as push. ``poke`` still
+polls once.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Iterable
+
+from unihome.core.bus import PROP
+from unihome.core.types import PropKey
+from unihome.transports.base import Transport, TransportError
+
+_LOG = logging.getLogger(__name__)
+
+
+class AdaptivePoller:
+    def __init__(
+        self,
+        transport: Transport,
+        *,
+        min_interval: float = 5.0,
+        max_interval: float = 120.0,
+        factor: float = 1.5,
+        push_sources: Callable[[str], Iterable[object]] | None = None,
+    ) -> None:
+        self.transport = transport
+        self.push_sources = push_sources
+        self.min_interval = min_interval
+        self.max_interval = max_interval
+        self.factor = factor
+        self._keys: dict[str, list[PropKey]] = {}
+        self._interval: dict[str, float] = {}
+        self._last: dict[PropKey, object] = {}
+        self._wake: dict[str, asyncio.Event] = {}
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._forced: set[str] = set()
+        self.skipped = 0            # polls skipped because the device pushes
+
+    def pushed(self, did: str) -> bool:
+        """True while ``did`` has live push, so a poll is not needed. Sync, I/O-free."""
+        has = getattr(self.transport, "has_push", None)
+        try:
+            if callable(has) and has(did):
+                return True
+            if self.push_sources is None:
+                return False
+            own = self.transport.kind
+            return any(k != own for k in self.push_sources(did))
+        except Exception:
+            _LOG.debug("push check for %s failed", did, exc_info=True)
+            return False
+
+    def interval(self, did: str) -> float | None:
+        return self._interval.get(did)
+
+    def watch(self, did: str, keys: Iterable[PropKey]) -> None:
+        self._keys[did] = list(dict.fromkeys(keys))
+        self._interval[did] = self.min_interval
+        self._wake.setdefault(did, asyncio.Event())
+        if did not in self._tasks:
+            self._tasks[did] = asyncio.get_running_loop().create_task(self._run(did))
+
+    def unwatch(self, did: str) -> None:
+        task = self._tasks.pop(did, None)
+        if task:
+            task.cancel()
+        self._keys.pop(did, None)
+        self._interval.pop(did, None)
+        self._wake.pop(did, None)
+        self._forced.discard(did)
+
+    def poke(self, did: str) -> None:
+        """Poll soon, e.g. right after a set; resets the interval."""
+        if did in self._interval:
+            self._interval[did] = self.min_interval
+            self._forced.add(did)
+            self._wake[did].set()
+
+    async def poll_once(self, did: str) -> bool:
+        """One poll. Returns True if any value changed. Publishes changes."""
+        keys = self._keys.get(did) or []
+        if not keys:
+            return False
+        changed = False
+        for pv in await self.transport.get_props(keys):
+            if pv.code != 0:
+                continue
+            if pv.key not in self._last or self._last[pv.key] != pv.value:
+                self._last[pv.key] = pv.value
+                changed = True
+                self.transport.bus.publish(PROP, pv)
+        cur = self._interval.get(did, self.min_interval)
+        self._interval[did] = self.min_interval if changed else min(cur * self.factor,
+                                                                      self.max_interval)
+        return changed
+
+    async def _run(self, did: str) -> None:
+        while did in self._keys:
+            try:
+                if did in self._forced or not self.pushed(did):
+                    self._forced.discard(did)
+                    await self.poll_once(did)
+                else:
+                    self.skipped += 1
+                    self._interval[did] = self.max_interval
+            except TransportError as exc:
+                _LOG.debug("poll %s failed: %s", did, exc)
+                self._interval[did] = min(self._interval.get(did, self.min_interval)
+                                          * self.factor, self.max_interval)
+            wake = self._wake.get(did)
+            if wake is None:
+                return
+            try:
+                await asyncio.wait_for(wake.wait(), self._interval.get(did, self.min_interval))
+            except TimeoutError:
+                pass
+            wake.clear()
+
+    async def stop(self) -> None:
+        tasks = list(self._tasks.values())
+        for did in list(self._tasks):
+            self.unwatch(did)
+        for t in tasks:
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass

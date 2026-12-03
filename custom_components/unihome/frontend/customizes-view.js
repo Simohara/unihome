@@ -24,6 +24,8 @@ const L = {
     edit: "编辑",
     no_models: "没有匹配的型号。",
     spec: "MIoT 规格 ↗",
+    badge_shipped: "内置规则",
+    badge_custom: "已定制",
   },
   en: {
     title: "Device Catalog & Customizes",
@@ -48,6 +50,8 @@ const L = {
     edit: "Edit",
     no_models: "No matching models.",
     spec: "MIoT Spec ↗",
+    badge_shipped: "shipped",
+    badge_custom: "custom",
   },
 };
 
@@ -71,8 +75,8 @@ function renderRow(m, s, esc, selModel) {
   return `<div class="row${isSel ? " sel" : ""}">
     <div class="name"><b>${title}</b><small>${spec}${cat}</small></div>
     <div class="acts">
-      ${m.has_shipped ? `<span class="pill ok">shipped</span>` : ""}
-      ${m.has_user ? `<span class="pill pri">custom</span>` : ""}
+      ${m.has_shipped ? `<span class="pill ok">${esc(s.badge_shipped || "shipped")}</span>` : ""}
+      ${m.has_user ? `<span class="pill pri">${esc(s.badge_custom || "custom")}</span>` : ""}
       <button type="button" class="btn sm${isSel ? " pri" : ""}" data-a="lazy" data-mod="customizes" data-fn="pick" data-model="${esc(m.model)}">${esc(s.edit)}</button>
     </div>
   </div>`;

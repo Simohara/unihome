@@ -1,0 +1,2 @@
+cryptography>=41
+aiohttp>=3.9

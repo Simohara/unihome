@@ -157,3 +157,33 @@ async def test_device_payload_reflects_ha_user_name_and_area(hass, loaded):
     assert row["name"] == "RenamedLamp"
     assert row["room"] == "MasterBedroom"
     assert ha_dev.id not in str(row)
+
+
+async def test_refresh_skips_disabled_entities(hass, loaded):
+    from homeassistant.helpers import entity_registry as er
+
+    from unihome.core.types import PropKey
+    from unihome.transports.central_mips.transport import CentralMipsTransport
+
+    entry, ents, _ = loaded
+    rt = entry.runtime_data
+    reg = er.async_get(hass)
+    # Register 1002 entities in entity_registry and disable switch + indicator light, keep power enabled.
+    for key, dis in (("1002_switch_2", er.RegistryEntryDisabler.USER),
+                     ("1002_light_4", er.RegistryEntryDisabler.USER),
+                     ("1002_sensor_3_2", None)):
+        ent = ents[key]
+        dom, obj_id = ent.entity_id.split(".", 1)
+        reg.async_get_or_create(
+            dom, DOMAIN, ent.unique_id, suggested_object_id=obj_id, disabled_by=dis
+        )
+
+    active = rt._active_refresh_keys(
+        "1002", [PropKey("1002", 2, 1), PropKey("1002", 3, 2), PropKey("1002", 4, 1)]
+    )
+    assert active == [PropKey("1002", 3, 2)]
+
+    # Verify CentralMipsTransport semaphore capacities match low-latency fan-out bounds.
+    t = CentralMipsTransport(rt.hub.bus)
+    assert t._inflight._value == 16
+    assert t._read_inflight._value == 6

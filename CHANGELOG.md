@@ -5,6 +5,21 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.12] - 2026-12-03
+
+### Fixed & Improved
+
+* **Low-Latency `central_mips` Device Refresh (`hub.py`, `runtime.py`, `central_mips/transport.py`)**:
+  - Filtered `Hub.refresh()` property reads via `UniHomeRuntime._active_refresh_keys()` to skip HA-disabled entities/remote vendor registers instead of saturating per-device `_did_locks` with 20–40 unused registers.
+  - Switched `Hub.refresh()` key batches to sequential execution and tuned `CentralMipsTransport` concurrency (`_inflight = Semaphore(16)`, `_read_inflight = Semaphore(6)`), eliminating artificial multi-second queueing delays during startup/reconnect refreshes.
+* **Zero Scroll-Jump Panel & Dialog Rendering (`unihome-panel.js`)**:
+  - Added `_lastHtml` equality short-circuiting across `_paint()` and `_paintDlg()`, ignored background `latency`/`status` pushes when already viewing populated `devices`, preserved `window` + scrollable ancestor `scrollTop` and `.dlg-body` / `.dev-tabs` scroll offsets across updates, removed `content-visibility:auto` height jumps on `.dev`, and switched focus restoration to `{ preventScroll: true }`.
+* **Live 78-Card Type & State Polish (`unihome-panel.js`)**:
+  - Fixed primary classification and compact card readouts across occupancy sensors (`有人`/`无人`), contact/leak/smoke sensors, routers (`路由器 · 台`), night lights (illuminance preference), multi-gang hallway switches, paired temp/humidity badges, and remote switch battery percentages.
+* **Comprehensive Chinese Localization & Clutter Folding (`unihome-panel.js`, `device-view.js`, `customizes-view.js`, `migration-view.js`)**:
+  - Localized transport path names (`米家中枢网关`, `本地中枢服务`, `局域网直连`, `米家云端推送`, `米家云端轮询`, `蓝牙直连`, `多模网关本地`), cloud regions, connection protocols, common entity names/states/select options (`无故障`, `回充待命`, `2 分钟`, `固件版本`, etc. while keeping raw `<option value>` keys intact), `customizes` badges (`内置规则`/`已定制`), and `migration` badges (`预演结果`).
+  - Folded HA-disabled entities inside `<details class="dev-fold">` in `device-view.js` to keep active controls, settings, and live sensors clean and scannable.
+
 ## [0.1.11] - 2026-12-03
 
 ### Improved

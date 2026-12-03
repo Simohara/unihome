@@ -70,11 +70,13 @@ const L = {
     cfg_title: "功能设置",
     cfg_hint: "对应米家 App「功能设置」（上电默认状态、指示灯、童锁、延时、雷达灵敏度、转无线开关等）。",
     cfg_empty: "该设备暂无可调节的功能设置项。",
-    miot_direct: "MIoT 直连",
-    disabled_ent: "HA 未启用",
-    enable_ent: "在 HA 启用",
-    enabled_ok: "已在 Home Assistant 中启用该实体",
+    miot_direct: "本地直连",
+    disabled_ent: "未启用",
+    enable_ent: "启用实体",
+    enabled_ok: "已在家庭中枢中启用该实体",
     ha_more: "历史与实体详情",
+    ha_hub: "家庭中枢",
+    hidden_disabled: "已折叠未启用的扩展项",
     disp_title: "显示与传感器微调",
     disp_binary: "二值展示",
     disp_bool: "开/关",
@@ -83,7 +85,7 @@ const L = {
     disp_dead_zone: "死区阈值",
     disp_reverse: "反转方向",
     tools_title: "规格与型号定制",
-    spec_refresh: "刷新 MIoT 规格",
+    spec_refresh: "刷新设备规格",
     customizes_btn: "型号定制规则",
     raw_title: "开发者：MIoT 原始属性与动作调试",
     raw_read: "读取",
@@ -109,14 +111,14 @@ const L = {
     fallbacks: "降级备用",
     circuit_open: "熔断保护",
     info_title: "设备信息",
-    did: "设备 ID (DID)",
+    did: "设备编号 (DID)",
     model: "设备型号",
-    urn: "MIoT URN",
+    urn: "规格标识 (URN)",
     fw: "固件版本",
     protocol: "接入协议",
-    ip: "局域网 IP",
-    mac: "MAC 地址",
-    bindkey: "蓝牙 Bindkey",
+    ip: "局域网地址",
+    mac: "物理地址",
+    bindkey: "蓝牙密钥",
     key_set: "已就绪",
     key_missing: "缺失（点击配置）",
     latency: "响应延迟",
@@ -125,7 +127,7 @@ const L = {
     saved: "已生效",
     sent: "指令已下发",
     spec: "MIoT 规格",
-    ms: "ms",
+    ms: "毫秒",
     comfortable: "环境舒适",
     dry_air: "空气偏干燥",
     humid_air: "空气偏潮湿",
@@ -204,6 +206,8 @@ const L = {
     enable_ent: "Enable in HA",
     enabled_ok: "Entity enabled in Home Assistant",
     ha_more: "HA History & Entity Details",
+    ha_hub: "Home Assistant",
+    hidden_disabled: "Disabled extended entities",
     disp_title: "Display & Sensor Tuning",
     disp_binary: "Binary format",
     disp_bool: "On/Off",
@@ -262,6 +266,144 @@ const L = {
 };
 
 const HVAC_ZH = { off: "关闭", cool: "制冷", heat: "制热", dry: "除湿", fan_only: "送风", auto: "自动", heat_cool: "冷暖" };
+const CONN_ZH = {
+  conn_mesh: "蓝牙 Mesh 网关",
+  conn_ble: "蓝牙直连 (BLE)",
+  conn_zigbee: "Zigbee 网关",
+  conn_wifi: "Wi-Fi 局域网",
+  mesh: "蓝牙 Mesh",
+  ble: "蓝牙 (BLE)",
+  zigbee: "Zigbee",
+  wifi: "Wi-Fi",
+  lan: "局域网直连",
+  cloud: "米家云端",
+};
+const ENT_ZH = {
+  switch: "开关",
+  light: "照明开关",
+  "indicator light": "指示灯",
+  "physical controls locked": "童锁",
+  "child lock": "童锁",
+  "power-on state": "上电默认状态",
+  "default power-on state": "上电默认状态",
+  firmware: "固件版本",
+  battery: "电量",
+  "battery level": "电池电量",
+  temperature: "温度",
+  "relative humidity": "相对湿度",
+  humidity: "湿度",
+  illumination: "光照度",
+  illuminance: "光照度",
+  "motion detection": "人体移动",
+  "occupancy status": "存在状态",
+  "no motion duration": "无人持续时间",
+  fault: "设备故障",
+  "working time": "运行时长",
+  "filter life level": "滤芯剩余寿命",
+  "fan level": "风速档位",
+  mode: "运行模式",
+  "delay off": "延时关闭",
+  "flex switch": "凌动模式",
+  "wireless switch": "转无线开关",
+  "turn off indicator light": "关闭指示灯",
+  "night light": "夜灯开关",
+  "night light switch": "夜灯开关",
+  "color temperature": "色温",
+  brightness: "亮度",
+  volume: "音量",
+  mute: "静音",
+};
+const STATE_ZH = {
+  on: "开启",
+  off: "关闭",
+  open: "打开",
+  closed: "关闭",
+  opening: "正在打开",
+  closing: "正在关闭",
+  unknown: "未知",
+  unavailable: "不可用",
+  idle: "空闲",
+  standby: "待机",
+  playing: "播放中",
+  paused: "已暂停",
+  cleaning: "清扫中",
+  docked: "回充待命",
+  returning: "返回充电座",
+  error: "异常",
+  charging: "充电中",
+  full: "已充满",
+  otaing: "固件升级中",
+  updating: "更新中",
+  busy: "忙碌",
+  ready: "就绪",
+  normal: "正常",
+  none: "无",
+  home: "在家",
+  not_home: "离家",
+  "no faults": "无故障",
+  "no fault": "无故障",
+  detected: "检测到",
+  clear: "未检测到",
+  occupied: "有人",
+  unoccupied: "无人",
+  locked: "已上锁",
+  unlocked: "已解锁",
+  low: "低",
+  medium: "中",
+  high: "高",
+  auto: "自动",
+  quiet: "静音",
+  silent: "静音",
+  strong: "强力",
+  turbo: "超强",
+  standard: "标准",
+  sleep: "睡眠",
+  warm: "暖光",
+  cool: "冷光",
+  daylight: "日光",
+  default: "默认",
+  remember: "断电记忆",
+  "power off": "默认关闭",
+  "power on": "默认开启",
+  "always on": "常亮",
+  "always off": "常灭",
+  enabled: "已启用",
+  disabled: "已禁用",
+  ...HVAC_ZH,
+};
+function connLabel(proto, isZh) {
+  if (!proto) return "–";
+  if (!isZh) return String(proto);
+  return CONN_ZH[String(proto).toLowerCase()] || CONN_ZH[proto] || String(proto);
+}
+function cleanEntName(e, isZh) {
+  let raw = String((e && (e.name || e.key)) || "").trim();
+  if (!isZh || !raw) return raw;
+  raw = raw.replace(/^[A-Z]\d+\.\s+/, "");
+  const mBit = raw.match(/^(.{2,24}?)\s*[（(](?:bitmask|位掩码|0\s*[:：]|default|默认)[^）)]*[）)]$/i);
+  if (mBit) raw = mBit[1].trim();
+  const low = raw.toLowerCase();
+  if (ENT_ZH[low]) return ENT_ZH[low];
+  if (/^yeelight-scene\b/i.test(raw)) return raw.replace(/^yeelight-scene\b/i, "Yeelight 场景");
+  if (/^ceiling fan\b/i.test(raw)) return raw.replace(/^ceiling fan\b/i, "吸顶风扇");
+  return raw;
+}
+function fmtState(val, isZh) {
+  const s = String(val ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase();
+  if (STATE_ZH[low]) return STATE_ZH[low];
+  let m = s.trim().match(/^(\d+)\s+seconds?$/i);
+  if (m) return `${m[1]} 秒`;
+  m = s.trim().match(/^(\d+)\s+minutes?$/i);
+  if (m) return `${m[1]} 分钟`;
+  m = s.trim().match(/^(\d+)\s+hours?$/i);
+  if (m) return `${m[1]} 小时`;
+  m = s.trim().match(/^level\s*(\d+)$/i);
+  if (m) return `${m[1]} 档`;
+  return s;
+}
+function fmtOpt(val, isZh) { return fmtState(val, isZh); }
 const LIGHT_SCENES = [
   ["day", "sc_day", 100, 5700, "brightness-6"],
   ["warm", "sc_warm", 75, 3000, "lightbulb"],
@@ -489,15 +631,16 @@ function haInfoBtn(e, esc, icon, s) {
   return `<button type="button" class="icb" data-a="lazy" data-mod="device" data-fn="more_info" data-eid="${esc(e.entity_id)}" title="${esc(s.ha_more)}" aria-label="${esc(s.ha_more)}">${icon("information-outline", 14)}</button>`;
 }
 
-function renderControlRow(dev, e, st, s, esc, icon) {
+function renderControlRow(dev, e, st, s, esc, icon, isZh) {
   const a = st.attributes || {}, eid = e.entity_id || "", did = dev.did;
   const activeInHa = !!eid && !e.disabled && st.state !== "unavailable";
   const disHa = !eid ? "disabled" : "", tag = miotTag(e);
+  const labelName = cleanEntName(e, isZh);
 
   const wrap = (rightCtrl, extraHtml = "") => `<div class="ios-row">
     <div class="ios-row-top">
       <div class="ios-ic">${icon(entIcon(e), 17)}</div>
-      <div class="ios-info"><b>${esc(e.name)}</b>
+      <div class="ios-info"><b title="${esc(e.name)}">${esc(labelName)}</b>
         ${!activeInHa && e.siid != null ? `<small><span class="pill pri">${esc(s.miot_direct)}</span>${tag ? `<code>${esc(tag)}</code>` : ""}</small>` : ""}
       </div>
       ${rightCtrl}
@@ -514,7 +657,7 @@ function renderControlRow(dev, e, st, s, esc, icon) {
     if (e.piid != null) {
       if (Array.isArray(e.choices) && e.choices.length) {
         const cur = e.cur_val;
-        const opts = e.choices.map((c) => `<option value="${esc(c.v)}" ${String(c.v) === String(cur) ? "selected" : ""}>${esc(c.l)}</option>`).join("");
+        const opts = e.choices.map((c) => `<option value="${esc(c.v)}" ${String(c.v) === String(cur) ? "selected" : ""}>${esc(fmtOpt(c.l, isZh))}</option>`).join("");
         return wrap(`<select data-ch="dev_ctl" data-mode="miot_prop" data-did="${esc(did)}" data-siid="${e.siid}" data-piid="${e.piid}" data-vtype="${typeof e.choices[0].v}" style="max-width:190px">${opts}</select>`);
       }
       if (e.platform === "number" || Array.isArray(e.vrange)) {
@@ -544,8 +687,8 @@ function renderControlRow(dev, e, st, s, esc, icon) {
     }
     case "select": {
       const opts = Array.isArray(a.options) && a.options.length ? a.options : (Array.isArray(e.choices) ? e.choices.map((c) => c.l) : []);
-      if (!opts.length) return wrap(`<span class="dev-val">${esc(st.state)}</span>`);
-      return wrap(`<select ${disHa} data-ch="dev_ctl" data-mode="sel_opt" data-eid="${esc(eid)}" style="max-width:195px">${opts.map((v) => `<option value="${esc(v)}" ${String(v) === String(st.state) ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`);
+      if (!opts.length) return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`);
+      return wrap(`<select ${disHa} data-ch="dev_ctl" data-mode="sel_opt" data-eid="${esc(eid)}" style="max-width:195px">${opts.map((v) => `<option value="${esc(v)}" ${String(v) === String(st.state) ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>`);
     }
     case "number": {
       const mn = a.min ?? (e.vrange ? e.vrange[0] : 0), mx = a.max ?? (e.vrange ? e.vrange[1] : 100), step = a.step ?? (e.vrange ? e.vrange[2] : 1);
@@ -557,22 +700,23 @@ function renderControlRow(dev, e, st, s, esc, icon) {
     case "button":
       return wrap(`<button type="button" class="btn sm" ${disHa} data-a="svc" data-domain="button" data-svc="press" data-eid="${esc(eid)}">${icon("gesture-tap-button", 15)}${esc(s.press)}</button>`);
     case "text":
-      return wrap(`<span class="dev-val">${esc(st.state)}</span>`, `<div class="dev-srow"><input type="text" data-bind="lazy.device.txt_${esc(e.key)}" value="${esc(st.state === "unknown" || st.state === "unavailable" ? "" : st.state)}" style="flex:1"><button type="button" class="btn sm" ${disHa} data-a="lazy" data-mod="device" data-fn="text_set" data-eid="${esc(eid)}" data-key="${esc(e.key)}">${esc(s.apply)}</button></div>`);
+      return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`, `<div class="dev-srow"><input type="text" data-bind="lazy.device.txt_${esc(e.key)}" value="${esc(st.state === "unknown" || st.state === "unavailable" ? "" : st.state)}" style="flex:1"><button type="button" class="btn sm" ${disHa} data-a="lazy" data-mod="device" data-fn="text_set" data-eid="${esc(eid)}" data-key="${esc(e.key)}">${esc(s.apply)}</button></div>`);
     default:
-      return wrap(`<span class="dev-val">${esc(st.state)}</span>`);
+      return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`);
   }
 }
 
 function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, draft, lang) {
+  const isZh = !!(lang && lang.startsWith("zh"));
   const eid = prim ? (prim.entity_id || "") : "";
   const disHa = !eid ? "disabled" : "";
   const a = st.attributes || {};
-  const metricPills = sensEnts.slice(0, 4).map((se) => {
+  const metricPills = sensEnts.filter((se) => !se.disabled).slice(0, 4).map((se) => {
     const ss = entState(panel, se), sa = ss.attributes || {};
     const val = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : se.cur_val;
     if (val == null || val === "unknown" || val === "unavailable") return "";
     const unit = sa.unit_of_measurement || se.unit || "";
-    return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(se.name)}</span><b>${esc(val)}${esc(unit)}</b></span>`;
+    return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(cleanEntName(se, isZh))}</span><b>${esc(fmtState(val, isZh))}${esc(unit)}</b></span>`;
   }).filter(Boolean).join("");
   const stripHtml = metricPills ? `<div class="mi-metric-strip">${metricPills}</div>` : "";
 
@@ -605,12 +749,12 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const ktPct = hasKt ? Math.max(0, Math.min(100, (((curK || minK) - minK) / ((maxK - minK) || 1)) * 100)) : 50;
     const ktHtml = hasKt ? `<div class="uh-ctl-block"><div class="uh-ctl-hd">${icon("theme-light-dark", 16)}<span>${esc(s.color_temp)}</span><output>${curK || minK}K</output></div><input class="uh-slider kt" type="range" min="${minK}" max="${maxK}" step="50" value="${Math.max(minK, Math.min(maxK, curK || minK))}" style="--pct:${ktPct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="K" data-ch="dev_ctl" data-mode="light_kt" data-eid="${esc(eid)}"><div class="dev-presets">${[[2700, s.warm], [4000, s.neutral], [5700, s.cool]].map(([k, l]) => { const ck = Math.max(minK, Math.min(maxK, k)); return `<button type="button" class="btn sm" ${disHa} data-a="lazy" data-mod="device" data-fn="light_kt" data-eid="${esc(eid)}" data-k="${ck}">${esc(l)} ${ck}K</button>`; }).join("")}</div></div>` : "";
     const rgbHtml = hasRgb ? `<div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(s.rgb_color)}</span></div><div class="swatches">${RGB_SWATCHES.map((c) => `<button type="button" class="swatch" style="background:rgb(${c.join(",")})" ${disHa} data-a="lazy" data-mod="device" data-fn="light_rgb_preset" data-eid="${esc(eid)}" data-rgb="${c.join(",")}" aria-label="rgb(${c.join(",")})"></button>`).join("")}<input class="dev-color" type="color" value="${rgbToHex(a.rgb_color)}" ${disHa} data-ch="dev_ctl" data-mode="light_rgb"></div></div>` : "";
-    const fxHtml = effects.length ? `<div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(s.effect)}</span></div><select ${disHa} data-ch="dev_ctl" data-mode="light_fx">${effects.map((fx) => `<option value="${esc(fx)}" ${fx === a.effect ? "selected" : ""}>${esc(fx)}</option>`).join("")}</select></div>` : "";
+    const fxHtml = effects.length ? `<div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(s.effect)}</span></div><select ${disHa} data-ch="dev_ctl" data-mode="light_fx">${effects.map((fx) => `<option value="${esc(fx)}" ${fx === a.effect ? "selected" : ""}>${esc(fmtOpt(fx, isZh))}</option>`).join("")}</select></div>` : "";
 
     return `<section class="mi-stage ${on ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${on ? "on" : ""}" style="--orb-c:${orbCss}">${icon("lightbulb", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(summaryParts[0])}</div><div class="sub">${esc(summaryParts.slice(1).join(" · ") || prim.name)}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(summaryParts[0])}</div><div class="sub">${esc(summaryParts.slice(1).join(" · ") || cleanEntName(prim, isZh))}</div></div>
         <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="light" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}" aria-label="${esc(on ? s.power_off : s.power_on)}">⏻</button>
       </div>
       ${sceneHtml}${brHtml}${ktHtml}${rgbHtml}${fxHtml}${stripHtml}
@@ -627,7 +771,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const modeGrid = hvacModes.length ? `<div class="dev-presets">${hvacModes.map((m) => `<button type="button" class="btn sm ${st.state === m ? "pri" : ""}" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_mode" data-eid="${esc(eid)}" data-mode="${esc(m)}">${esc(modeLabel(m))}</button>`).join("")}</div>` : "";
     const sels = [["fan_modes", "fan_mode", s.fan_mode, "clim_fan"], ["swing_modes", "swing_mode", s.swing_mode, "clim_swing"], ["preset_modes", "preset_mode", s.preset_mode, "clim_preset"]]
       .filter(([lk]) => Array.isArray(a[lk]) && a[lk].length)
-      .map(([lk, ck, lbl, fn]) => `<label class="field"><span>${esc(lbl)}</span><select ${disHa} data-ch="dev_ctl" data-mode="${fn}" data-eid="${esc(eid)}">${a[lk].map((v) => `<option value="${esc(v)}" ${v === a[ck] ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("");
+      .map(([lk, ck, lbl, fn]) => `<label class="field"><span>${esc(lbl)}</span><select ${disHa} data-ch="dev_ctl" data-mode="${fn}" data-eid="${esc(eid)}">${a[lk].map((v) => `<option value="${esc(v)}" ${v === a[ck] ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select></label>`).join("");
     return `<section class="mi-stage ${on ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-stage-kpi"><div class="big">${esc(tv)}°C</div><div class="sub">${esc(modeLabel(st.state))}${a.current_temperature != null ? ` · ${esc(s.current_temp)} ${esc(a.current_temperature)}°C` : ""}</div></div>
@@ -665,12 +809,12 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     return `<section class="mi-stage ${on ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${on ? "on" : ""}">${icon(isFan ? "fan" : "air-humidifier", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(val)}%</div><div class="sub">${esc(on ? s.power_on : s.power_off)}${curMode ? ` · ${esc(curMode)}` : ""}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(val)}%</div><div class="sub">${esc(on ? s.power_on : s.power_off)}${curMode ? ` · ${esc(fmtOpt(curMode, isZh))}` : ""}</div></div>
         <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="${prim.platform}" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}">⏻</button>
       </div>
       <div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(isFan ? s.fan_speed : s.humidity)}</span><output>${val}%</output></div><input class="uh-slider" type="range" min="${mn}" max="${mx}" step="${isFan ? (a.percentage_step || 1) : 1}" value="${val}" style="--pct:${pct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="%" data-ch="dev_ctl" data-mode="${isFan ? "fan_pct" : "hum_pct"}" data-eid="${esc(eid)}"></div>
       ${isFan && a.oscillating != null ? `<div class="ios-row-top"><b>${esc(s.oscillate)}</b><span style="flex:1"></span><button type="button" class="tog ${a.oscillating ? "on" : ""}" ${disHa} aria-pressed="${!!a.oscillating}" data-a="lazy" data-mod="device" data-fn="fan_osc" data-eid="${esc(eid)}" data-cur="${a.oscillating ? "1" : "0"}"></button></div>` : ""}
-      ${Array.isArray(modeList) && modeList.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="${isFan ? "fan_preset" : "hum_mode"}" data-eid="${esc(eid)}">${modeList.map((v) => `<option value="${esc(v)}" ${v === curMode ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>` : ""}
+      ${Array.isArray(modeList) && modeList.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="${isFan ? "fan_preset" : "hum_mode"}" data-eid="${esc(eid)}">${modeList.map((v) => `<option value="${esc(v)}" ${v === curMode ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>` : ""}
       ${stripHtml}
     </section>`;
   }
@@ -680,10 +824,10 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     return `<section class="mi-stage lit">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb on">${icon("robot-vacuum", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(st.state)}</div><div class="sub">${a.battery_level != null ? `${icon("battery-60", 14)} ${a.battery_level}%` : ""}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(fmtState(st.state, isZh))}</div><div class="sub">${a.battery_level != null ? `${icon("battery-60", 14)} ${a.battery_level}%` : ""}</div></div>
       </div>
       <div class="dev-presets">${cmds.map(([svc, ic, lbl]) => `<button type="button" class="btn sm" ${disHa} data-a="svc" data-domain="vacuum" data-svc="${svc}" data-eid="${esc(eid)}">${icon(ic, 15)}${esc(lbl)}</button>`).join("")}</div>
-      ${Array.isArray(a.fan_speed_list) && a.fan_speed_list.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="vac_speed" data-eid="${esc(eid)}">${a.fan_speed_list.map((v) => `<option value="${esc(v)}" ${v === a.fan_speed ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>` : ""}
+      ${Array.isArray(a.fan_speed_list) && a.fan_speed_list.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="vac_speed" data-eid="${esc(eid)}">${a.fan_speed_list.map((v) => `<option value="${esc(v)}" ${v === a.fan_speed ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>` : ""}
     </section>`;
   }
 
@@ -692,7 +836,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     return `<section class="mi-stage lit">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${locked ? "on" : ""}">${icon(locked ? "lock" : "lock-open-variant", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(locked ? s.locked : s.unlocked)}</div><div class="sub">${esc(prim.name)}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(locked ? s.locked : s.unlocked)}</div><div class="sub">${esc(cleanEntName(prim, isZh))}</div></div>
         <button type="button" class="btn ${locked ? "" : "pri"} sm" ${disHa} data-a="svc" data-domain="lock" data-svc="${locked ? "unlock" : "lock"}" data-eid="${esc(eid)}" ${locked ? 'data-confirm="confirm_unlock"' : ""}>${esc(locked ? s.unlock : s.lock)}</button>
       </div>
       ${stripHtml}
@@ -705,7 +849,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     return `<section class="mi-stage ${playing ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${playing ? "on" : ""}">${icon("speaker", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(st.state)}</div><div class="sub">${esc(a.media_title || prim.name)}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(fmtState(st.state, isZh))}</div><div class="sub">${esc(a.media_title || cleanEntName(prim, isZh))}</div></div>
         <button type="button" class="btn pri sm" ${disHa} data-a="svc" data-domain="media_player" data-svc="media_play_pause" data-eid="${esc(eid)}">${icon(playing ? "pause" : "play", 15)}${esc(s.play_pause)}</button>
       </div>
       ${vol != null ? `<div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(s.volume)}</span><output>${vol}%</output></div><input class="uh-slider" type="range" min="0" max="100" value="${vol}" style="--pct:${vol}%" ${disHa} data-preview="1" data-unit="%" data-ch="dev_ctl" data-mode="mp_vol" data-eid="${esc(eid)}"></div>` : ""}
@@ -717,7 +861,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     return `<section class="mi-stage ${on ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${on ? "on" : ""}">${icon("power-socket-eu", 32)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(on ? s.power_on : s.power_off)}</div><div class="sub">${esc(prim.name)}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(on ? s.power_on : s.power_off)}</div><div class="sub">${esc(cleanEntName(prim, isZh))}</div></div>
         <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="switch" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}">⏻</button>
       </div>
       ${stripHtml}
@@ -727,7 +871,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
   return "";
 }
 
-function renderDispBlock(dev, s, esc, icon) {
+function renderDispBlock(dev, s, esc, icon, isZh) {
   const ents = (dev.entities || []).filter((e) => e.display);
   if (!ents.length) return "";
   const attrs = (e, opt) => `data-ch="dispset" data-did="${esc(dev.did)}" data-key="${esc(e.key)}" data-opt="${opt}"`;
@@ -737,12 +881,13 @@ function renderDispBlock(dev, s, esc, icon) {
       const ctl = e.platform === "binary_sensor"
         ? `<select ${attrs(e, "binary")}>${["bool", "text", "both"].map((m) => `<option value="${m}" ${v.binary === m ? "selected" : ""}>${esc(s["disp_" + m])}</option>`).join("")}</select>`
         : `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label style="font-size:12.5px">${esc(s.disp_dead_zone)} <input type="number" min="0" max="5" value="${esc(v.dead_zone)}" ${attrs(e, "dead_zone")} style="width:60px">%</label><label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px"><input type="checkbox" ${v.reverse ? "checked" : ""} ${attrs(e, "reverse")}>${esc(s.disp_reverse)}</label></div>`;
-      return `<div class="ios-row"><div class="ios-row-top"><div class="ios-info"><b>${esc(e.name)}</b></div>${ctl}</div></div>`;
+      return `<div class="ios-row"><div class="ios-row-top"><div class="ios-info"><b>${esc(cleanEntName(e, isZh))}</b></div>${ctl}</div></div>`;
     }).join("")}</div>`;
 }
 
 export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline, localityOf, deviceType, deviceIcon, KIND_ICONS, lang, tab, draft, busy }) {
   const s = loc(lang);
+  const isZh = !!(lang && lang.startsWith("zh"));
   const d = draft || {};
   const ents = dev.entities || [];
   const cfgEnts = ents.filter((e) => e.entity_category === "config");
@@ -783,7 +928,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
     ctlBody += `<section class="mi-stage lit">
       <div class="mi-paddles">${ctlEnts.map((sw) => {
         const sst = entState(panel, sw), on = sst.state === "on";
-        return `<button type="button" class="mi-paddle ${on ? "on" : ""}" ${sw.entity_id ? "" : "disabled"} data-a="svc" data-domain="switch" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(sw.entity_id || "")}"><span class="mi-paddle-led"></span><b>${esc(sw.name)}</b><span class="muted" style="font-size:12px">${esc(on ? s.power_on : s.power_off)}</span></button>`;
+        return `<button type="button" class="mi-paddle ${on ? "on" : ""}" ${sw.entity_id ? "" : "disabled"} data-a="svc" data-domain="switch" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(sw.entity_id || "")}"><span class="mi-paddle-led"></span><b>${esc(cleanEntName(sw, isZh))}</b><span class="muted" style="font-size:12px">${esc(on ? s.power_on : s.power_off)}</span></button>`;
       }).join("")}</div>
       <div class="muted" style="text-align:center;font-size:11.5px">${esc(s.paddles_hint)}</div>
     </section>`;
@@ -791,8 +936,13 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
     const heroHtml = renderHero(dev, prim, primSt, sensEnts, panel, s, esc, icon, isSpeaker, d, lang);
     if (heroHtml) ctlBody += heroHtml;
     const restCtl = heroHtml ? ctlEnts.filter((e) => e !== prim) : ctlEnts;
-    if (restCtl.length) {
-      ctlBody += `<div class="ios-group"><div class="ios-hd">${icon("tune", 15)}${esc(s.other_ctl)}</div>${restCtl.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon)).join("")}</div>`;
+    const restActive = restCtl.filter((e) => !e.disabled);
+    const restDisabled = restCtl.filter((e) => e.disabled);
+    if (restActive.length) {
+      ctlBody += `<div class="ios-group"><div class="ios-hd">${icon("tune", 15)}${esc(s.other_ctl)}</div>${restActive.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon, isZh)).join("")}</div>`;
+    }
+    if (restDisabled.length) {
+      ctlBody += `<details class="dev-fold"><summary>${icon("tune", 15)}<span>${esc(s.hidden_disabled)} (${restDisabled.length})</span><span style="flex:1"></span>${icon("chevron-down", 18, "muted")}</summary><div class="dev-fold-body" style="padding:0">${restDisabled.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon, isZh)).join("")}</div></details>`;
     }
   }
   if (isSpeaker) {
@@ -818,10 +968,12 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
 
   // 2. Settings Tab
   const specBusy = busy && busy.has("spec:" + dev.did);
+  const cfgActive = cfgEnts.filter((e) => !e.disabled);
+  const cfgDisabled = cfgEnts.filter((e) => e.disabled);
   const cfgGroup = `<div class="ios-group"><div class="ios-hd">${icon("cog-outline", 15)}${esc(s.cfg_title)}</div>
     <div class="ios-row" style="padding-top:4px;padding-bottom:8px"><small class="muted">${esc(s.cfg_hint)}</small></div>
-    ${cfgEnts.length ? cfgEnts.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon)).join("") : `<div class="ios-row"><span class="muted" style="font-size:13px">${esc(s.cfg_empty)}</span></div>`}
-  </div>`;
+    ${cfgActive.length ? cfgActive.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon, isZh)).join("") : (!cfgDisabled.length ? `<div class="ios-row"><span class="muted" style="font-size:13px">${esc(s.cfg_empty)}</span></div>` : "")}
+  </div>${cfgDisabled.length ? `<details class="dev-fold"><summary>${icon("tune", 15)}<span>${esc(s.hidden_disabled)} (${cfgDisabled.length})</span><span style="flex:1"></span>${icon("chevron-down", 18, "muted")}</summary><div class="dev-fold-body" style="padding:0">${cfgDisabled.map((e) => renderControlRow(dev, e, entState(panel, e), s, esc, icon, isZh)).join("")}</div></details>` : ""}`;
   const toolsGroup = `<div class="ios-group"><div class="ios-hd">${icon("swap-horizontal", 15)}${esc(s.tools_title)}</div>
     <div class="ios-row"><div class="acts">
       <button type="button" class="btn sm" data-a="spec_refresh" data-did="${esc(dev.did)}" ${specBusy ? "disabled" : ""}>${icon("refresh", 15, specBusy ? "spin" : "")}${esc(s.spec_refresh)}</button>
@@ -842,25 +994,34 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
       </div>
       ${d.raw_out ? `<pre>${esc(d.raw_out)}</pre>` : ""}
     </div></details>`;
-  const setBody = `${cfgGroup}${renderDispBlock(dev, s, esc, icon)}${toolsGroup}${rawFold}`;
+  const setBody = `${cfgGroup}${renderDispBlock(dev, s, esc, icon, isZh)}${toolsGroup}${rawFold}`;
 
   // 3. Status & Logs Tab
+  const sensActive = sensEnts.filter((e) => !e.disabled);
+  const sensDisabled = sensEnts.filter((e) => e.disabled);
+  const diagActive = diagEnts.filter((e) => !e.disabled);
+  const diagDisabled = diagEnts.filter((e) => e.disabled);
   const tileHtml = (e) => {
     const ss = entState(panel, e), sa = ss.attributes || {};
-    const val = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
+    const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
+    const val = fmtState(rawVal, isZh);
     const unit = sa.unit_of_measurement || e.unit || "";
+    const lbl = cleanEntName(e, isZh);
     return `<div class="bento-tile">
-      <div class="bento-top"><div class="ios-ic" style="width:28px;height:28px;border-radius:8px">${icon(entIcon(e), 15)}</div><span class="bento-lbl" title="${esc(e.name)}">${esc(e.name)}</span>${haInfoBtn(e, esc, icon, s)}</div>
+      <div class="bento-top"><div class="ios-ic" style="width:28px;height:28px;border-radius:8px">${icon(entIcon(e), 15)}</div><span class="bento-lbl" title="${esc(e.name)}">${esc(lbl)}</span>${haInfoBtn(e, esc, icon, s)}</div>
       <div class="bento-val">${esc(val)}${unit ? ` <small class="muted" style="font-size:13px;font-weight:500">${esc(unit)}</small>` : ""}</div>
     </div>`;
   };
-  const sensGrid = sensEnts.length ? `<div class="bento-grid">${sensEnts.map(tileHtml).join("")}</div>` : "";
-  const diagGroup = diagEnts.length ? `<div class="ios-group"><div class="ios-hd">${icon("information-outline", 15)}${esc(s.diag_title)}</div>
-    ${diagEnts.map((e) => {
-      const ss = entState(panel, e), sa = ss.attributes || {}, unit = sa.unit_of_measurement || e.unit || "";
-      return `<div class="ios-row"><div class="ios-row-top"><div class="ios-ic">${icon(entIcon(e), 16)}</div><div class="ios-info"><b>${esc(e.name)}</b></div><span class="dev-val num">${esc(ss.state)}${unit ? ` ${esc(unit)}` : ""}</span>${haInfoBtn(e, esc, icon, s)}</div></div>`;
-    }).join("")}</div>` : "";
-  const sensBody = sensGrid || diagGroup ? `${sensGrid}${diagGroup}` : `<div class="empty" style="padding:32px 16px">${icon("thermometer", 36)}<p>${esc(s.sens_empty)}</p></div>`;
+  const diagRow = (e) => {
+    const ss = entState(panel, e), sa = ss.attributes || {}, unit = sa.unit_of_measurement || e.unit || "";
+    const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
+    return `<div class="ios-row"><div class="ios-row-top"><div class="ios-ic">${icon(entIcon(e), 16)}</div><div class="ios-info"><b title="${esc(e.name)}">${esc(cleanEntName(e, isZh))}</b></div><span class="dev-val num">${esc(fmtState(rawVal, isZh))}${unit ? ` ${esc(unit)}` : ""}</span>${haInfoBtn(e, esc, icon, s)}</div></div>`;
+  };
+  const sensGrid = sensActive.length ? `<div class="bento-grid">${sensActive.map(tileHtml).join("")}</div>` : "";
+  const diagGroup = diagActive.length ? `<div class="ios-group"><div class="ios-hd">${icon("information-outline", 15)}${esc(s.diag_title)}</div>${diagActive.map(diagRow).join("")}</div>` : "";
+  const disSensList = [...sensDisabled, ...diagDisabled];
+  const sensFold = disSensList.length ? `<details class="dev-fold"><summary>${icon("information-outline", 15)}<span>${esc(s.hidden_disabled)} (${disSensList.length})</span><span style="flex:1"></span>${icon("chevron-down", 18, "muted")}</summary><div class="dev-fold-body" style="padding:0">${disSensList.map(diagRow).join("")}</div></details>` : "";
+  const sensBody = sensGrid || diagGroup || sensFold ? `${sensGrid}${diagGroup}${sensFold}` : `<div class="empty" style="padding:32px 16px">${icon("thermometer", 36)}<p>${esc(s.sens_empty)}</p></div>`;
 
   // 4. General & Network Tab
   const roomsList = (panel && panel._s && panel._s.rooms) || [];
@@ -874,7 +1035,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
   const pathOpts = [`<option value="">${esc(s.path_auto)}</option>`].concat(paths.map((p) => `<option value="${esc(p.name)}" ${dev.pinned === p.name ? "selected" : ""} ${p.available === false ? "disabled" : ""}>${esc(pathLabel(p.name))} · ${fmtMs(p.p50_ms)} ${esc(s.ms)}</option>`));
   const netGroup = `<div class="ios-group"><div class="ios-hd">${icon("lan-connect", 15)}${esc(s.route_title)}</div>
     <div class="ios-row">
-      <div class="route-flow"><span>${esc(dev.name || dev.did)}</span><span class="line"></span><span class="pill ok">${esc(pathLabel(dev.path || "–"))} · ${fmtMs(dev.p50_ms)} ${esc(s.ms)}</span><span class="line"></span><span>HA</span></div>
+      <div class="route-flow"><span>${esc(dev.name || dev.did)}</span><span class="line"></span><span class="pill ok">${esc(pathLabel(dev.path || "–"))} · ${fmtMs(dev.p50_ms)} ${esc(s.ms)}</span><span class="line"></span><span>${esc(s.ha_hub)}</span></div>
       <label class="field"><span>${esc(s.path_select)}</span><select data-ch="pathset" data-did="${esc(dev.did)}">${pathOpts.join("")}</select></label>
     </div>
     ${paths.map((p) => `<div class="ios-row"><div class="ios-row-top">${icon((KIND_ICONS && KIND_ICONS[p.kind]) || "lan-connect", 18, "muted")}<div class="ios-info"><b>${esc(pathLabel(p.name))}</b></div><span>${sparkline ? sparkline(p.history, 64, 18) : ""}</span><span class="num">${fmtMs(p.p50_ms)} ${esc(s.ms)}</span>${p.name === dev.path ? `<span class="pill ok">${icon("radiobox-marked", 12)}${esc(s.path_cur)}</span>` : ""}</div></div>`).join("")}
@@ -889,7 +1050,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
       <span>${esc(s.model)}</span><span>${specUrl ? `<a class="speclnk" href="${esc(specUrl)}" target="_blank" rel="noopener noreferrer"><code>${esc(dev.model)}</code> · ${esc(s.spec)} ↗</a>` : `<code>${esc(dev.model || "–")}</code>`}</span>
       ${dev.urn ? `<span>${esc(s.urn)}</span><span><code style="word-break:break-all">${esc(dev.urn)}</code></span>` : ""}
       ${dev.fw_version ? `<span>${esc(s.fw)}</span><span><code>${esc(dev.fw_version)}</code></span>` : ""}
-      <span>${esc(s.protocol)}</span><span>${esc(dev.protocol || "–")}</span>
+      <span>${esc(s.protocol)}</span><span>${esc(connLabel(dev.protocol, isZh))}</span>
       ${dev.ip ? `<span>${esc(s.ip)}</span><span><code>${esc(dev.ip)}</code></span>` : ""}
       ${dev.mac ? `<span>${esc(s.mac)}</span><span><code>${esc(dev.mac)}</code></span>` : ""}
       ${bkPill ? `<span>${esc(s.bindkey)}</span><span>${bkPill}</span>` : ""}

@@ -104,7 +104,7 @@ assert.match(withWhy, /class="badge cloud" title="xiaomihub: &lt;script&gt;x&lt;
 el._s.langPref = "zh";
 assert.match(el._p_devices(), />云端</);
 el._s.devices[0].badge = { locality: "local", code: "pinned", order: [] };
-assert.match(el._p_devices(), /title="已手动固定到 xiaomihub\n尝试顺序: xiaomihub → cloud_http"/);
+assert.match(el._p_devices(), /title="已手动固定到 本地中枢服务\n尝试顺序: 本地中枢服务 → 米家云端轮询"/);
 el._s.langPref = "en";
 // routes: new and legacy paths
 assert.equal(P.viewFromPath("/devices"), "devices");
@@ -407,4 +407,66 @@ assert.equal(subCount, 2, "connectedCallback re-subscribes after detach/reattach
 panel2.disconnectedCallback();
 assert.equal(unsubCount, 2);
 assert.equal(staleUnsubCount, 0);
+
+// v0.1.12 card audit: linp.sensor_occupy.es2 -> sensor "有人" (not light)
+const occDev = {
+  did: "occ1", name: "主卧人体存在传感器", model: "linp.sensor_occupy.es2", room: "R", protocol: "mesh", online: true, path: "central_mips", kind: "central_mips",
+  entities: [
+    { key: "light_4_1", platform: "light", name: "Indicator Light", entity_id: "light.occ_ind" },
+    { key: "occupancy", platform: "binary_sensor", device_class: "occupancy", name: "Occupancy Status", primary: true, entity_id: "binary_sensor.occ_es2" },
+    { key: "sensor_2_2", platform: "sensor", name: "A1. Firmware", entity_category: "diagnostic", disabled: true, entity_id: "sensor.occ_fw" },
+    { key: "sensor_2_3", platform: "sensor", name: "Fault", entity_id: "sensor.occ_fault" },
+    { key: "select_3_1", platform: "select", name: "Delay Off", entity_category: "config", disabled: true, siid: 3, piid: 1, cur_val: "2 Minutes", choices: [{ v: "2 Minutes", l: "2 Minutes" }, { v: "5 Minutes", l: "5 Minutes" }] },
+  ],
+};
+hass.states["light.occ_ind"] = { state: "off", attributes: {} };
+hass.states["binary_sensor.occ_es2"] = { state: "on", attributes: {} };
+hass.states["sensor.occ_fw"] = { state: "1.0.2", attributes: {} };
+hass.states["sensor.occ_fault"] = { state: "No Faults", attributes: {} };
+el._s.langPref = "zh";
+el._s.view = "devices";
+assert.equal(P.deviceType(occDev), "binary_sensor");
+const occCard = el._devCard(occDev);
+assert.match(occCard, /有人/);
+const occSensDlg = Dev.renderDeviceDialog({ dev: occDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "sensors", draft: {}, busy: new Set() });
+assert.match(occSensDlg, /无故障/);
+assert.match(occSensDlg, /dev-fold/);
+assert.match(occSensDlg, /固件版本/);
+const occSetDlg = Dev.renderDeviceDialog({ dev: occDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "settings", draft: {}, busy: new Set() });
+assert.match(occSetDlg, /<option value="2 Minutes" selected>2 分钟<\/option>/);
+assert.match(occSetDlg, /dev-fold/);
+const vacZhDlg = Dev.renderDeviceDialog({ dev: el._s.devices.find((x) => x.did === "3"), panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.match(vacZhDlg, /回充待命/);
+
+// v0.1.12 scroll-jump guard: identical _paint() skips _mount.innerHTML rewrite
+let mountWrites = 0;
+const origDoc = globalThis.document;
+const origWin = globalThis.window;
+try {
+  globalThis.window = { scrollX: 0, scrollY: 120, scrollTo() {} };
+  globalThis.document = {
+    createElement: (tag) => {
+      let ih = "";
+      const node = {
+        tagName: tag.toUpperCase(), style: {},
+        setAttribute() {}, querySelectorAll: () => [], querySelector: () => null,
+        get innerHTML() { return ih; },
+        set innerHTML(v) { ih = v; if (tag === "div") mountWrites += 1; },
+      };
+      return node;
+    },
+  };
+  el.shadowRoot.replaceChildren = () => {};
+  el.shadowRoot.querySelector = () => null;
+  el._mount = null;
+  el._lastHtml = "";
+  el._paint();
+  assert.equal(mountWrites, 1);
+  el._paint();
+  assert.equal(mountWrites, 1, "_paint skips identical HTML DOM rewrite");
+} finally {
+  if (origDoc === undefined) delete globalThis.document; else globalThis.document = origDoc;
+  if (origWin === undefined) delete globalThis.window; else globalThis.window = origWin;
+}
+
 console.log("panel smoke ok");

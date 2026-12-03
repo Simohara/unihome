@@ -83,6 +83,7 @@ class UniHomeRuntime:
         self.stack = stack
         self.bus = bus
         self.hub = stack.hub
+        self.hub.refresh_filter = self._active_refresh_keys
         self.account = account
         if wizard is None:
             from .wizard import RootWizard
@@ -842,6 +843,36 @@ class UniHomeRuntime:
             self._refreshing.add(did)
             self._spawn(self._initial_refresh(did))
         return n
+
+    def _active_refresh_keys(self, did: str, keys: list[Any]) -> list[Any]:
+        """Filter initial/periodic refresh keys to active (non-disabled) entity props."""
+        mgr = getattr(self, "manager", None)
+        descs = (getattr(mgr, "descs", None) or {}).get(did)
+        if not descs:
+            return keys
+        reg = None
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            reg = er.async_get(self.hass)
+        except Exception:
+            reg = None
+        wanted: set[tuple[int, int]] = set()
+        for d in descs:
+            if getattr(d, "disabled", False):
+                continue
+            if reg is not None:
+                try:
+                    eid = reg.async_get_entity_id(sa.kind_str(d.platform), DOMAIN, f"{did}_{d.key}")
+                    re = reg.async_get(eid) if eid else None
+                    if re is not None and getattr(re, "disabled_by", None) is not None:
+                        continue
+                except Exception:
+                    pass
+            for ref in (getattr(d, "props", None) or {}).values():
+                wanted.add((int(ref.siid), int(ref.piid)))
+        filtered = [k for k in keys if (k.siid, k.piid) in wanted]
+        return filtered or keys
 
     async def _initial_refresh(self, did: str) -> None:
         ok = False

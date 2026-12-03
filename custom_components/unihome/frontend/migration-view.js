@@ -14,7 +14,7 @@ const L = {
     title: "切换助理 · 无感迁移与回滚",
     hint: "自动扫描 xiaomi_home / xiaomi_miot / xiaomi_miio / xiaomi_ble / aqara_gateway / xiaomi_gateway3，在保留 entity_id、区域、标签、别名与自动化引用的前提下安全移交至 UniHome，并支持 SHA-256 校验的一键无损回滚。",
     scan: "一键扫描",
-    dry_run: "预演 (Dry-Run)",
+    dry_run: "预演模拟",
     apply: "执行迁移",
     backup_now: "仅创建备份",
     sources_title: "来源集成分布",
@@ -24,18 +24,20 @@ const L = {
     cross: "跨域变更提示",
     unmatched: "未匹配实体",
     refs: "自动化/脚本/看板引用",
-    refs_ok: "entity_id 保留无需修改",
+    refs_ok: "保留原实体 ID 无需修改",
     refs_warn: "需手动检查",
     opts_title: "迁移选项",
     opt_backup: "迁移前自动创建 SHA-256 校验备份",
-    opt_rename: "原样保留 source entity_id（推荐）",
+    opt_rename: "原样保留原实体 ID（推荐）",
     opt_meta: "复制自定义名称、图标、区域、别名、标签与选项",
     opt_disable_ent: "停用已移交的原集成实体",
     opt_disable_entry: "完全切换：停用原集成配置条目",
     tag: "备份备注标签（可选）",
     tag_ph: "例如：切换前快照",
     preview_title: "预演与冲突预览",
-    preview_empty: "点击「一键扫描」或「预演 (Dry-Run)」查看将移交的实体、跨域冲突及自动化影响。",
+    preview_empty: "点击「一键扫描」或「预演模拟」查看将移交的实体、跨域冲突及自动化影响。",
+    dry_badge: "预演结果",
+    ent_unit: "个实体",
     handovers: "将移交的实体",
     cross_list: "跨域匹配（不自动改域，需手动核对）",
     ref_list: "自动化 / 脚本 / 场景 / 看板引用影响",
@@ -103,6 +105,8 @@ const L = {
     conflicts_title: "Entity conflicts (third-party entities untouched)",
     already_migrated: "Already migrated (idempotent no-op)",
     no_scan: "Not scanned yet. Click Scan now to inspect source integrations.",
+    dry_badge: "DRY-RUN",
+    ent_unit: "entities",
   },
 };
 
@@ -217,7 +221,7 @@ function renderPreview(plan, st, refState, s, icon, esc) {
 
   return `<article class="card" style="margin-bottom:16px">
     <h2>${icon("text-box-outline", 20)}<span>${esc(s.preview_title)}</span><span class="sp"></span>
-      ${dryRun ? `<span class="pill pri">DRY-RUN</span>` : ""}
+      ${dryRun ? `<span class="pill pri">${esc(s.dry_badge || "DRY-RUN")}</span>` : ""}
     </h2>
     ${!hasContent ? `<div class="empty" style="padding:24px 16px"><p>${esc(plan ? s.preview_empty : s.no_scan)}</p></div>` : `
       ${alreadyMigrated ? `<div class="banner" style="margin-bottom:12px">${icon("check", 18)}<div><b>${esc(s.already_migrated)}</b>${alreadyCount ? ` <span class="pill ok num">${esc(alreadyCount)}</span>` : ""}</div></div>` : ""}
@@ -248,7 +252,7 @@ function renderBackups(backups, d, busy, s, icon, esc) {
     ${backups.length ? backups.map((b) => `<div class="row">
       <div class="name">
         <b><code>${esc(b.backup_id)}</code>${b.tag ? ` <span class="cat-tag">${esc(b.tag)}</span>` : ""}</b>
-        <small>${esc(b.created_at || "–")} · <span class="num">${esc(b.entity_count ?? 0)}</span> entities · <code>${esc(String(b.sha256 || "").slice(0, 12))}</code></small>
+        <small>${esc(b.created_at || "–")} · <span class="num">${esc(b.entity_count ?? 0)}</span> ${esc(s.ent_unit || "entities")} · <code>${esc(String(b.sha256 || "").slice(0, 12))}</code></small>
       </div>
       <div class="acts">
         <span class="pill ${b.valid !== false ? "ok" : "err"}">${esc(b.valid !== false ? s.valid : s.invalid)}</span>

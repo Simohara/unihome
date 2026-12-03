@@ -130,7 +130,8 @@ class CentralMipsTransport(Transport):
         self._req_id = random.randint(0, P.U32_MAX - 1)
         self._did_locks: dict[str, asyncio.Lock] = {}
         self._pending: dict[int, asyncio.Future] = {}
-        self._inflight = asyncio.Semaphore(8)
+        self._inflight = asyncio.Semaphore(16)
+        self._read_inflight = asyncio.Semaphore(6)
         self._devices: dict[str, DeviceInfo] = {}
         self._subscribed: set[str] = set()
         self._excluded: set[str] = set()
@@ -725,7 +726,7 @@ class CentralMipsTransport(Transport):
             # Hub protocol fact (docs/central-protocol.md): reads are serialised per device
             lock = self._did_locks.setdefault(k.did, asyncio.Lock())
             try:
-                async with lock:
+                async with self._read_inflight, lock:
                     res = await self._request(
                         P.M_GET, P.get_payload(k.did, k.siid, k.piid, local_bus=self._local_bus),
                     )

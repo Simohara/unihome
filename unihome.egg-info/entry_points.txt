@@ -1,0 +1,2 @@
+[console_scripts]
+unihome = unihome.cli.main:main

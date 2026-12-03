@@ -138,6 +138,7 @@ class Hub:
         self._dev_specs: dict[str, DeviceSpec] = {}
         self._virtual_index: dict[int, tuple[DeviceSpec, dict[int, tuple[int, int, Any]]]] = {}
         self.spec_errors: dict[str, str] = {}      # did -> why its spec could not be resolved
+        self.refresh_filter: Callable[[str, list[PropKey]], list[PropKey]] | None = None
         self._device_listeners: list[Callable[[DeviceInfo, bool], None]] = []
         self._unsubs: list[Callable[[], None]] = []
 
@@ -538,15 +539,21 @@ class Hub:
                 params = coerce_action_params(spec, a, params, clamp=clamp)
         return await self.router.call_action(ActionCall(did=did, siid=siid, aiid=aiid, params=params))
 
-    async def refresh(self, did: str, *, concurrency_keys: int = 16) -> list[PropValue]:
-        """Read every readable prop of a device, in batches of ``concurrency_keys``."""
+    async def refresh(self, did: str, *, concurrency_keys: int = 8) -> list[PropValue]:
+        """Read active readable props of a device, one batch at a time."""
         spec = await self.ensure_spec(did)
         if spec is None:
             return []
         keys = [PropKey(did, p.siid, p.piid) for p in spec.iter_props() if p.readable]
+        if callable(self.refresh_filter):
+            filtered = self.refresh_filter(did, keys)
+            if filtered:
+                keys = filtered
         batches = [keys[i:i + concurrency_keys] for i in range(0, len(keys), concurrency_keys)]
-        results = await asyncio.gather(*(self.get_props(b) for b in batches))
-        return [pv for batch in results for pv in batch]
+        out: list[PropValue] = []
+        for b in batches:
+            out.extend(await self.get_props(b))
+        return out
 
 
 class HubError(Exception):
