@@ -36,7 +36,7 @@ async def test_initial_refresh_retries_after_failure_until_code_zero():
         refresh=_refresh,
     )
     rt.manager = SimpleNamespace(async_add_device=lambda did: _coro(1), descs={})
-    rt.supervisor = SimpleNamespace(reads=SimpleNamespace(mark_read=lambda did: None))
+    rt.supervisor = SimpleNamespace(reads=SimpleNamespace(mark_read=lambda did: None), wake=lambda: None)
     rt.excluded = set()
     rt.pending_pins = {}
     rt._refreshed = set()
