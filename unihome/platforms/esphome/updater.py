@@ -237,6 +237,26 @@ def _pip_upgrade_cmd(py_exe: str, *pkgs: str) -> list[str]:
     return cmd
 
 
+def _ota_checks(path: Path, cli_path: str | None) -> tuple[bool, str | None]:
+    """Whether the YAML file exists and the CLI to run it with (the CLI is only looked up when it does)."""
+    if not path.is_file():
+        return False, None
+    return True, cli_path or find_esphome_cli()
+
+
+def _find_brew() -> str | None:
+    return shutil.which("brew") or (
+        "/opt/homebrew/bin/brew" if os.path.isfile("/opt/homebrew/bin/brew") else None
+    )
+
+
+def _same_python(target_py: str) -> bool:
+    try:
+        return Path(target_py).resolve() == Path(sys.executable).resolve()
+    except OSError:
+        return target_py == sys.executable
+
+
 async def ota_update_node(
     yaml_path: str,
     *,
@@ -251,10 +271,10 @@ async def ota_update_node(
     p = Path(path_str)
     if p.suffix.lower() not in (".yaml", ".yml"):
         return {"ok": False, "error": f"Invalid YAML extension: {p.name}"}
-    if not p.is_file():
+    # stat calls and the PATH search run off the event loop
+    found, exe = await asyncio.to_thread(_ota_checks, p, cli_path)
+    if not found:
         return {"ok": False, "error": f"YAML file not found: {path_str}"}
-
-    exe = cli_path or find_esphome_cli()
     if not exe:
         return {"ok": False, "error": "esphome CLI not found"}
 
@@ -289,10 +309,8 @@ async def upgrade_esphome_core(
 ) -> dict[str, Any]:
     """Upgrade the local ESPHome CLI and/or `aioesphomeapi` library."""
     before = await get_esphome_versions(force=True)
-    exe = cli_path or before.get("cli_path") or find_esphome_cli()
-    brew = shutil.which("brew") or (
-        "/opt/homebrew/bin/brew" if os.path.isfile("/opt/homebrew/bin/brew") else None
-    )
+    exe = cli_path or before.get("cli_path") or await asyncio.to_thread(find_esphome_cli)
+    brew = await asyncio.to_thread(_find_brew)
 
     outputs: list[str] = []
 
@@ -316,42 +334,38 @@ async def upgrade_esphome_core(
         }
 
     cli_py = await asyncio.to_thread(_cli_python, exe)
-    use_brew = _is_homebrew_cli(exe) and bool(brew)
+    use_brew = await asyncio.to_thread(_is_homebrew_cli, exe) and bool(brew)
     if use_brew:
         assert brew is not None
         cmd = [brew, "upgrade", "esphome"]
         rc, _out, err = await _run_upgrade(cmd)
         if rc != 0 and "not installed" in err.lower():
-            pip_cmd = _pip_upgrade_cmd(cli_py or sys.executable, "esphome")
+            pip_cmd = await asyncio.to_thread(_pip_upgrade_cmd, cli_py or sys.executable, "esphome")
             rc, _out, err = await _run_upgrade(pip_cmd)
             cmd = pip_cmd
         if rc != 0:
             return _fail_result(rc, cmd, err, await get_esphome_versions(force=True))
-        rc_pip, _o2, e2 = await _run_upgrade(_pip_upgrade_cmd(sys.executable, "aioesphomeapi"))
+        rc_pip, _o2, e2 = await _run_upgrade(await asyncio.to_thread(_pip_upgrade_cmd, sys.executable, "aioesphomeapi"))
         if rc_pip != 0:
             _LOG.warning("pip upgrade of aioesphomeapi exited with %s: %s", rc_pip, e2)
     elif exe:
         target_py = cli_py or sys.executable
-        same_py = False
-        try:
-            same_py = Path(target_py).resolve() == Path(sys.executable).resolve()
-        except OSError:
-            same_py = target_py == sys.executable
+        same_py = await asyncio.to_thread(_same_python, target_py)
         if same_py:
-            cmd = _pip_upgrade_cmd(sys.executable, "esphome", "aioesphomeapi")
+            cmd = await asyncio.to_thread(_pip_upgrade_cmd, sys.executable, "esphome", "aioesphomeapi")
             rc, _out, err = await _run_upgrade(cmd)
             if rc != 0:
                 return _fail_result(rc, cmd, err, await get_esphome_versions(force=True))
         else:
-            cmd = _pip_upgrade_cmd(target_py, "esphome")
+            cmd = await asyncio.to_thread(_pip_upgrade_cmd, target_py, "esphome")
             rc, _out, err = await _run_upgrade(cmd)
             if rc != 0:
                 return _fail_result(rc, cmd, err, await get_esphome_versions(force=True))
-            rc_pip, _o2, e2 = await _run_upgrade(_pip_upgrade_cmd(sys.executable, "aioesphomeapi"))
+            rc_pip, _o2, e2 = await _run_upgrade(await asyncio.to_thread(_pip_upgrade_cmd, sys.executable, "aioesphomeapi"))
             if rc_pip != 0:
                 _LOG.warning("pip upgrade of aioesphomeapi exited with %s: %s", rc_pip, e2)
     else:
-        cmd = _pip_upgrade_cmd(sys.executable, "aioesphomeapi")
+        cmd = await asyncio.to_thread(_pip_upgrade_cmd, sys.executable, "aioesphomeapi")
         rc, _out, err = await _run_upgrade(cmd)
         if rc != 0:
             return _fail_result(rc, cmd, err, await get_esphome_versions(force=True))
