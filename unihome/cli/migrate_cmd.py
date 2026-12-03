@@ -23,6 +23,7 @@ from .migrate_backup import (
     load_backup_file, save_backup_file, validate_backup_id, verify_backup_payload,
 )
 from .migrate_model import (
+    SnapshotBuckets,
     _ATTR_CANON, _canon_attr, _MAC_STRIP_RE, _NON_ALNUM_RE, _normalize_text, ConfigEntrySnapshot,
     DeviceSnapshot, EntitySnapshot, normalize_mac, SUPPORTED_SOURCES, TARGET_DOMAIN,
 )
@@ -52,6 +53,7 @@ from .migrate_offline import (
 
 # The engine lives in the migrate_* modules; this module keeps every old name.
 __all__ = [
+    "SnapshotBuckets",
     "atomic_write_json", "format_table", "read_json_file",
     "_add_did_token", "assemble_migration_plan", "assert_plan_entries_current", "_ATTR_CANON",
     "backup_dir_for", "BACKUP_SCHEMA_VERSION", "BACKUP_SUBDIR", "_BLE_MAC_PREFIX_RE",

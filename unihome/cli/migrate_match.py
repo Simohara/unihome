@@ -346,21 +346,17 @@ def _score_entity_pair(
                 return (90.0, "service_siid_match")
             return (54.0, "cross_domain_service_siid")
 
-    # 2. Exact (siid, aiid) match
-    if sk == "action" and src_parsed["siid"] is not None and src_parsed["aiid"] is not None:
-        ref = (src_parsed["siid"], src_parsed["aiid"])
-        if tk == "action" and tgt_parsed["siid"] == ref[0] and tgt_parsed["aiid"] == ref[1]:
-            return (100.0 if same_domain else 60.0, "exact_siid_aiid")
-        if ref in tgt.claimed_actions:
-            return (94.0 if same_domain else 56.0, "claimed_action")
-
-    # 3. Exact (siid, eiid) match
-    if sk == "event" and src_parsed["siid"] is not None and src_parsed["eiid"] is not None:
-        ref = (src_parsed["siid"], src_parsed["eiid"])
-        if tk == "event" and tgt_parsed["siid"] == ref[0] and tgt_parsed["eiid"] == ref[1]:
-            return (100.0 if same_domain else 60.0, "exact_siid_eiid")
-        if ref in tgt.claimed_events:
-            return (94.0 if same_domain else 56.0, "claimed_event")
+    # 2. / 3. Exact (siid, aiid) or (siid, eiid) match
+    for kind, iid, claimed in (
+        ("action", "aiid", tgt.claimed_actions),
+        ("event", "eiid", tgt.claimed_events),
+    ):
+        if sk == kind and src_parsed["siid"] is not None and src_parsed[iid] is not None:
+            ref = (src_parsed["siid"], src_parsed[iid])
+            if tk == kind and tgt_parsed["siid"] == ref[0] and tgt_parsed[iid] == ref[1]:
+                return (100.0 if same_domain else 60.0, f"exact_siid_{iid}")
+            if ref in claimed:
+                return (94.0 if same_domain else 56.0, f"claimed_{kind}")
 
     # 4. Service-level match (e.g. xiaomi_home _s_2 or xiaomi_miot <did>-2)
     if sk == "service" and src_parsed["siid"] is not None:

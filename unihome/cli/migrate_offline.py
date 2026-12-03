@@ -16,7 +16,7 @@ from .migrate_backup import (
     save_backup_file,
 )
 from .migrate_model import (
-    ConfigEntrySnapshot,
+    SnapshotBuckets,     ConfigEntrySnapshot,
     DeviceSnapshot,
     EntitySnapshot,
     SUPPORTED_SOURCES,
@@ -81,10 +81,8 @@ def _load_offline_snapshots(
     label_doc = _read_storage_optional(storage_dir, "core.label_registry")
     floor_doc = _read_storage_optional(storage_dir, "core.floor_registry")
 
+    buckets = SnapshotBuckets(frozenset(active_sources))
     entries_raw = (cfg_doc.get("data") or {}).get("entries") or []
-    entries_by_id: dict[str, ConfigEntrySnapshot] = {}
-    source_entries: list[ConfigEntrySnapshot] = []
-    target_entries: list[ConfigEntrySnapshot] = []
     for raw in entries_raw:
         if not isinstance(raw, dict):
             continue
@@ -94,16 +92,9 @@ def _load_offline_snapshots(
             title=str(raw.get("title") or ""),
             disabled_by=raw.get("disabled_by"),
         )
-        entries_by_id[snap.entry_id] = snap
-        if snap.domain in active_sources:
-            source_entries.append(snap)
-        elif snap.domain == TARGET_DOMAIN:
-            target_entries.append(snap)
+        buckets.add_entry(snap)
 
     devs_raw = (dev_doc.get("data") or {}).get("devices") or []
-    devices_by_id: dict[str, DeviceSnapshot] = {}
-    source_devices: list[DeviceSnapshot] = []
-    target_devices: list[DeviceSnapshot] = []
     for raw in devs_raw:
         if not isinstance(raw, dict):
             continue
@@ -131,19 +122,9 @@ def _load_offline_snapshots(
             labels=[str(x) for x in (raw.get("labels") or [])],
             disabled_by=raw.get("disabled_by"),
         )
-        devices_by_id[snap.id] = snap
-        ident_domains = {dom for dom, _ in idents}
-        cfg_domains = {entries_by_id[cid].domain for cid in cfg_ids if cid in entries_by_id}
-        all_domains = ident_domains | cfg_domains
-        if all_domains & set(active_sources):
-            source_devices.append(snap)
-        if TARGET_DOMAIN in all_domains:
-            target_devices.append(snap)
+        buckets.add_device(snap)
 
     ents_raw = (ent_doc.get("data") or {}).get("entities") or []
-    source_entities: list[EntitySnapshot] = []
-    target_entities: list[EntitySnapshot] = []
-    all_entities_by_id: dict[str, EntitySnapshot] = {}
     for raw in ents_raw:
         if not isinstance(raw, dict):
             continue
@@ -168,11 +149,7 @@ def _load_offline_snapshots(
             original_device_class=raw.get("original_device_class"),
             entity_category=raw.get("entity_category"),
         )
-        all_entities_by_id[snap.entity_id] = snap
-        if snap.platform in active_sources:
-            source_entities.append(snap)
-        elif snap.platform == TARGET_DOMAIN:
-            target_entities.append(snap)
+        buckets.add_entity(snap)
 
     areas = {
         str(a.get("id")): str(a.get("name") or "")
@@ -196,15 +173,7 @@ def _load_offline_snapshots(
         "ent_doc": ent_doc,
         "dev_doc": dev_doc,
         "cfg_doc": cfg_doc,
-        "entries_by_id": entries_by_id,
-        "source_entries": source_entries,
-        "target_entries": target_entries,
-        "devices_by_id": devices_by_id,
-        "source_devices": source_devices,
-        "target_devices": target_devices,
-        "source_entities": source_entities,
-        "target_entities": target_entities,
-        "all_entities_by_id": all_entities_by_id,
+        **buckets.as_dict(),
         "areas": areas,
         "labels": labels,
         "floors": floors,

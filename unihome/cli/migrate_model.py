@@ -209,3 +209,58 @@ def _canon_attr(attr: str | None) -> str:
         return ""
     norm = _NON_ALNUM_RE.sub("_", attr.strip().lower()).strip("_")
     return _ATTR_CANON.get(norm, norm)
+
+
+@dataclass(slots=True)
+class SnapshotBuckets:
+    """Registry snapshots sorted into source / UniHome sides (live and offline scans share it)."""
+
+    active_sources: frozenset[str]
+    entries_by_id: dict[str, ConfigEntrySnapshot] = field(default_factory=dict)
+    source_entries: list[ConfigEntrySnapshot] = field(default_factory=list)
+    target_entries: list[ConfigEntrySnapshot] = field(default_factory=list)
+    devices_by_id: dict[str, DeviceSnapshot] = field(default_factory=dict)
+    source_devices: list[DeviceSnapshot] = field(default_factory=list)
+    target_devices: list[DeviceSnapshot] = field(default_factory=list)
+    all_entities_by_id: dict[str, EntitySnapshot] = field(default_factory=dict)
+    source_entities: list[EntitySnapshot] = field(default_factory=list)
+    target_entities: list[EntitySnapshot] = field(default_factory=list)
+
+    def add_entry(self, snap: ConfigEntrySnapshot) -> None:
+        self.entries_by_id[snap.entry_id] = snap
+        if snap.domain in self.active_sources:
+            self.source_entries.append(snap)
+        elif snap.domain == TARGET_DOMAIN:
+            self.target_entries.append(snap)
+
+    def add_device(self, snap: DeviceSnapshot) -> None:
+        """Add after every config entry: a device's side follows its identifiers and entries."""
+        self.devices_by_id[snap.id] = snap
+        domains = {dom for dom, _ in snap.identifiers}
+        domains |= {
+            self.entries_by_id[cid].domain for cid in snap.config_entries if cid in self.entries_by_id
+        }
+        if domains & self.active_sources:
+            self.source_devices.append(snap)
+        if TARGET_DOMAIN in domains:
+            self.target_devices.append(snap)
+
+    def add_entity(self, snap: EntitySnapshot) -> None:
+        self.all_entities_by_id[snap.entity_id] = snap
+        if snap.platform in self.active_sources:
+            self.source_entities.append(snap)
+        elif snap.platform == TARGET_DOMAIN:
+            self.target_entities.append(snap)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "entries_by_id": self.entries_by_id,
+            "source_entries": self.source_entries,
+            "target_entries": self.target_entries,
+            "devices_by_id": self.devices_by_id,
+            "source_devices": self.source_devices,
+            "target_devices": self.target_devices,
+            "all_entities_by_id": self.all_entities_by_id,
+            "source_entities": self.source_entities,
+            "target_entities": self.target_entities,
+        }

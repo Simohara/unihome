@@ -169,3 +169,65 @@ def test_locate_match_uses_accessors_and_maps_missing_to_none():
         found=lambda r: pytest.fail("no row"), occupant_ident=lambda r: pytest.fail("no row"),
     )
     assert none_occ == (None, None, None, None, None)
+
+
+def test_snapshot_buckets_sort_entries_devices_and_entities():
+    from unihome.cli.migrate_cmd import (
+        ConfigEntrySnapshot,
+        DeviceSnapshot,
+        EntitySnapshot,
+        SnapshotBuckets,
+    )
+
+    b = SnapshotBuckets(frozenset({"xiaomi_home"}))
+    for eid, dom in (("e_src", "xiaomi_home"), ("e_uh", "unihome"), ("e_other", "zha")):
+        b.add_entry(ConfigEntrySnapshot(entry_id=eid, domain=dom))
+    devs = {
+        # side from identifiers
+        "d_src": DeviceSnapshot(id="d_src", identifiers=[("xiaomi_home", "1")]),
+        # side from the config entry only
+        "d_uh": DeviceSnapshot(id="d_uh", config_entries=["e_uh"]),
+        # both sides at once
+        "d_both": DeviceSnapshot(id="d_both", identifiers=[("unihome", "2")], config_entries=["e_src"]),
+        "d_none": DeviceSnapshot(id="d_none", identifiers=[("zha", "3")], config_entries=["gone"]),
+    }
+    for d in devs.values():
+        b.add_device(d)
+    for eid, plat in (("sensor.a", "xiaomi_home"), ("sensor.b", "unihome"), ("sensor.c", "zha")):
+        b.add_entity(EntitySnapshot(entity_id=eid, unique_id=eid, platform=plat))
+    out = b.as_dict()
+    assert [e.entry_id for e in out["source_entries"]] == ["e_src"]
+    assert [e.entry_id for e in out["target_entries"]] == ["e_uh"]
+    assert set(out["entries_by_id"]) == {"e_src", "e_uh", "e_other"}
+    assert [d.id for d in out["source_devices"]] == ["d_src", "d_both"]
+    assert [d.id for d in out["target_devices"]] == ["d_uh", "d_both"]
+    assert set(out["devices_by_id"]) == set(devs)
+    assert [e.entity_id for e in out["source_entities"]] == ["sensor.a"]
+    assert [e.entity_id for e in out["target_entities"]] == ["sensor.b"]
+    assert set(out["all_entities_by_id"]) == {"sensor.a", "sensor.b", "sensor.c"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "iid", "same", "claimed", "want"),
+    [
+        ("action", "aiid", True, False, (100.0, "exact_siid_aiid")),
+        ("action", "aiid", False, False, (60.0, "exact_siid_aiid")),
+        ("action", "aiid", True, True, (94.0, "claimed_action")),
+        ("action", "aiid", False, True, (56.0, "claimed_action")),
+        ("event", "eiid", True, False, (100.0, "exact_siid_eiid")),
+        ("event", "eiid", False, False, (60.0, "exact_siid_eiid")),
+        ("event", "eiid", True, True, (94.0, "claimed_event")),
+        ("event", "eiid", False, True, (56.0, "claimed_event")),
+    ],
+)
+def test_score_entity_pair_action_and_event(kind, iid, same, claimed, want):
+    from unihome.cli.migrate_cmd import EntitySnapshot, _score_entity_pair
+
+    src = EntitySnapshot(entity_id="event.a", unique_id="u", platform="xiaomi_home")
+    tgt = EntitySnapshot(
+        entity_id="event.b" if same else "sensor.b", unique_id="t", platform="unihome",
+        claimed_actions=[(2, 3)] if claimed else [], claimed_events=[(2, 3)] if claimed else [],
+    )
+    sp = {"kind": kind, "siid": 2, iid: 3}
+    tp = {"kind": "prop" if claimed else kind, "siid": 2, iid: 3, "piid": None}
+    assert _score_entity_pair(src, sp, tgt, tp) == want

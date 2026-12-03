@@ -28,6 +28,7 @@ from unihome.cli.migrate_cmd import (  # noqa: E402
     MigrationError,
     MigrationIntegrityError,
     MigrationStalePlanError,
+    SnapshotBuckets,
     _collect_affected_snapshots,
     assemble_migration_plan,
     assert_plan_entries_current,
@@ -202,9 +203,7 @@ def _snapshot_hass_state(
     dev_reg = dr.async_get(hass)
     area_reg = ar.async_get(hass)
 
-    entries_by_id: dict[str, ConfigEntrySnapshot] = {}
-    source_entries: list[ConfigEntrySnapshot] = []
-    target_entries: list[ConfigEntrySnapshot] = []
+    buckets = SnapshotBuckets(frozenset(active_set))
     if getattr(hass, "config_entries", None) is not None:
         for entry in hass.config_entries.async_entries():
             snap = ConfigEntrySnapshot(
@@ -213,17 +212,9 @@ def _snapshot_hass_state(
                 title=str(getattr(entry, "title", "") or ""),
                 disabled_by=_enum_str(getattr(entry, "disabled_by", None)),
             )
-            entries_by_id[snap.entry_id] = snap
-            if snap.domain in active_set:
-                source_entries.append(snap)
-            elif snap.domain == TARGET_DOMAIN:
-                target_entries.append(snap)
+            buckets.add_entry(snap)
 
     rt_devs, rt_ents = _runtime_hints(hass)
-
-    devices_by_id: dict[str, DeviceSnapshot] = {}
-    source_devices: list[DeviceSnapshot] = []
-    target_devices: list[DeviceSnapshot] = []
 
     for dev in dev_reg.devices.values():
         idents = [(str(p[0]), str(p[1])) for p in (getattr(dev, "identifiers", None) or ()) if len(p) >= 2]
@@ -255,18 +246,7 @@ def _snapshot_hass_state(
             extra_dids=extra_dids,
             extra_macs=extra_macs,
         )
-        devices_by_id[snap.id] = snap
-        ident_doms = {dom for dom, _ in idents}
-        cfg_doms = {entries_by_id[cid].domain for cid in cfg_ids if cid in entries_by_id}
-        all_doms = ident_doms | cfg_doms
-        if all_doms & active_set:
-            source_devices.append(snap)
-        if TARGET_DOMAIN in all_doms:
-            target_devices.append(snap)
-
-    all_entities_by_id: dict[str, EntitySnapshot] = {}
-    source_entities: list[EntitySnapshot] = []
-    target_entities: list[EntitySnapshot] = []
+        buckets.add_device(snap)
 
     for ent in ent_reg.entities.values():
         claimed_props: list[tuple[int, int]] = []
@@ -314,11 +294,7 @@ def _snapshot_hass_state(
             claimed_events=claimed_events,
             siid=siid,
         )
-        all_entities_by_id[snap.entity_id] = snap
-        if snap.platform in active_set:
-            source_entities.append(snap)
-        elif snap.platform == TARGET_DOMAIN:
-            target_entities.append(snap)
+        buckets.add_entity(snap)
 
     areas = {
         str(a.id): str(a.name)
@@ -330,15 +306,7 @@ def _snapshot_hass_state(
     return {
         "config_dir": config_dir,
         "sources": active_sources,
-        "entries_by_id": entries_by_id,
-        "source_entries": source_entries,
-        "target_entries": target_entries,
-        "devices_by_id": devices_by_id,
-        "source_devices": source_devices,
-        "target_devices": target_devices,
-        "all_entities_by_id": all_entities_by_id,
-        "source_entities": source_entities,
-        "target_entities": target_entities,
+        **buckets.as_dict(),
         "areas": areas,
         "labels": labels,
         "floors": floors,
