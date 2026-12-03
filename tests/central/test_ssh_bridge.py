@@ -136,7 +136,8 @@ async def test_probe_central_ssh_password_uses_ephemeral_askpass_not_argv():
     assert seen["askpass_exists_during_run"] is True
     assert seen["askpass_mode"] == 0o700
     assert secret.encode() not in seen["askpass_body"]
-    assert seen["env"]["UNIHOME_SSH_PASS"] == secret
+    # R9 L1: the password is not in ssh's environment (see tests/low1/test_low1_ssh_askpass.py).
+    assert secret not in seen["env"].values()
     # Ephemeral askpass script must be removed immediately after probe finishes.
     assert not os.path.exists(seen["env"]["SSH_ASKPASS"])
 

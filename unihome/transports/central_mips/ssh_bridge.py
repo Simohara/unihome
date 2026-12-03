@@ -12,7 +12,7 @@ or ``127.0.0.1:18883``) without flash writes on the router:
 
 Security invariants:
 * Host, user, port, and key path are strictly validated (no option injection).
-* Passwords never appear in argv, logs, or repr (passed via ephemeral 0700 ``SSH_ASKPASS``).
+* Passwords never appear in argv, logs, or repr (read by an ephemeral 0700 ``SSH_ASKPASS`` script from a 0600 file that is deleted after auth).
 * Never auto-probes without explicit user-configured host.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import contextlib
 import logging
 import os
 import re
+import shlex
 import socket
 import stat
 import tempfile
@@ -245,21 +246,40 @@ def _pick_free_loopback_port() -> int:
 
 
 def _make_askpass(password: str) -> tuple[str, dict[str, str]]:
-    """Create a 0700 ephemeral SSH_ASKPASS script without placing the password in argv."""
+    """Create an ephemeral SSH_ASKPASS script that reads the password from a 0600 file.
+
+    The password is never in ``ssh``'s environment (readable through ``/proc/<pid>/environ``
+    by the same uid for the whole tunnel lifetime). It sits in ``<script>.pw`` (mode 0600), which
+    ``_remove_askpass`` deletes as soon as authentication is over."""
     fd, path = tempfile.mkstemp(prefix="uh-askpass-")
+    pw_path = path + ".pw"
     try:
-        os.fchmod(fd, stat.S_IRWXU)
-        # Write raw script reading password from a sibling env var so the file contains no secret.
-        script = b"#!/bin/sh\nprintf '%s\\n' \"$UNIHOME_SSH_PASS\"\n"
-        os.write(fd, script)
-    finally:
-        os.close(fd)
+        try:
+            pw_fd = os.open(pw_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(pw_fd, password.encode("utf-8") + b"\n")
+            finally:
+                os.close(pw_fd)
+            os.fchmod(fd, stat.S_IRWXU)
+            os.write(fd, f"#!/bin/sh\nexec cat -- {shlex.quote(pw_path)}\n".encode())
+        finally:
+            os.close(fd)
+    except BaseException:
+        _remove_askpass(path)
+        raise
     env = dict(os.environ)
+    env.pop("UNIHOME_SSH_PASS", None)
     env["SSH_ASKPASS"] = path
     env["SSH_ASKPASS_REQUIRE"] = "force"
     env["DISPLAY"] = env.get("DISPLAY") or "none"
-    env["UNIHOME_SSH_PASS"] = password
     return path, env
+
+
+def _remove_askpass(path: str) -> None:
+    """Delete the askpass script and its password file (both best effort)."""
+    for p in (path + ".pw", path):
+        with contextlib.suppress(OSError):
+            os.unlink(p)
 
 
 def _base_ssh_argv(cfg: CentralSshConfig) -> list[str]:
@@ -357,8 +377,7 @@ async def probe_central_ssh(
         return CentralSshProbe(reachable=False, host=cfg.host, error=f"SSH error: {type(exc).__name__}")
     finally:
         if askpass_path:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(os.unlink, askpass_path)
+            await asyncio.to_thread(_remove_askpass, askpass_path)
     if rc != 0:
         if lan_open:
             return CentralSshProbe(
@@ -500,8 +519,7 @@ class CentralSshBridge:
             raise
         finally:
             if self._askpass:
-                with contextlib.suppress(OSError):
-                    await asyncio.to_thread(os.unlink, self._askpass)
+                await asyncio.to_thread(_remove_askpass, self._askpass)
                 self._askpass = None
         self.endpoint = (target_host, target_port)
         _LOG.info(
@@ -514,7 +532,6 @@ class CentralSshBridge:
         proc, self._proc = self._proc, None
         self.endpoint = None
         if self._askpass:
-            with contextlib.suppress(OSError):
-                os.unlink(self._askpass)
+            _remove_askpass(self._askpass)
             self._askpass = None
         await kill_process(proc)
