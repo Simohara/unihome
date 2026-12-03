@@ -26,6 +26,8 @@ import re
 import struct
 from dataclasses import dataclass
 
+from unihome.core.values import accepts
+
 FE95_UUID16 = 0xFE95
 FE95_UUID128 = "0000fe95-0000-1000-8000-00805f9b34fb"
 
@@ -93,11 +95,7 @@ def normalize_mac(mac: str) -> str:
 
 
 def is_mac(value: str) -> bool:
-    try:
-        normalize_mac(value)
-    except ValueError:
-        return False
-    return True
+    return accepts(normalize_mac, value)
 
 
 def mac_to_bytes(mac: str) -> bytes:
