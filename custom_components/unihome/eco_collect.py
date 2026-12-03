@@ -12,6 +12,7 @@ from .eco_config import (
     PROTOCOL_IDS,
 )
 
+
 def _iter_pairs(items: Any) -> Iterable[tuple[Any, Any]]:
     """Yield (first, second) safely for 2- or 3-tuples in HA device registries."""
     for item in items or ():

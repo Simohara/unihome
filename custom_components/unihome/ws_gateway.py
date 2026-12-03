@@ -10,11 +10,8 @@ from homeassistant.core import HomeAssistant, callback
 
 from ._util import update_entry_options
 from .const import ROOT_CONFIRM_WORD
-from .ws_common import (
-    _fail, _need_rt, _resolve_masked_secret, _save_gateway_entry,
-)
+from .ws_common import _fail, _need_rt, _resolve_masked_secret, _save_gateway_entry
 
-# ------------------------------------------------------------------ rooted gateway wizard
 
 @websocket_api.websocket_command({
     vol.Required("type"): "unihome/root_detect",

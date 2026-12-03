@@ -8,11 +8,10 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from unihome.platforms.esphome import (
-    is_fake_ip,
-)
+from unihome.platforms.esphome import is_fake_ip
 
 from .redact import MASK
+
 
 ECOSYSTEM_DOMAINS: dict[str, tuple[str, str]] = {
     "esphome": ("esphome", "ESPHome"),

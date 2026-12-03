@@ -10,9 +10,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .migrate_model import (
-    EntitySnapshot,
-)
+from .migrate_model import EntitySnapshot
+
 
 _ENTITY_ID_RE = re.compile(r"\b([a-z_]+\.[a-z0-9_]+)\b")
 _HEX32_RE = re.compile(r"\b([0-9a-fA-F]{32})\b")

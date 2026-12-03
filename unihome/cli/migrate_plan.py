@@ -7,24 +7,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .migrate_backup import (
-    BACKUP_SCHEMA_VERSION,
-    MigrationStalePlanError,
-)
-from .migrate_model import (
-    ConfigEntrySnapshot,
-    DeviceSnapshot,
-    EntitySnapshot,
-    TARGET_DOMAIN,
-)
-from .migrate_match import (
-    match_devices,
-    _match_entities_for_devices,
-)
-from .migrate_refs import (
-    evaluate_references_for_options,
-    scan_references_report,
-)
+from .migrate_backup import BACKUP_SCHEMA_VERSION, MigrationStalePlanError
+from .migrate_model import ConfigEntrySnapshot, DeviceSnapshot, EntitySnapshot, TARGET_DOMAIN
+from .migrate_match import match_devices, _match_entities_for_devices
+from .migrate_refs import evaluate_references_for_options, scan_references_report
 
 
 def assemble_migration_plan(

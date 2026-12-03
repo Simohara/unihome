@@ -9,11 +9,8 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from .const import CLOUD_REGIONS
-from .ws_common import (
-    _activate_cloud_after_login, _LOG, _need_cloud_flow, _need_rt,
-)
+from .ws_common import _activate_cloud_after_login, _LOG, _need_cloud_flow, _need_rt
 
-# ------------------------------------------------------------------ cloud login
 
 @websocket_api.websocket_command({
     vol.Required("type"): "unihome/cloud_login_start",

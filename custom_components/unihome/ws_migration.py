@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import voluptuous as vol
@@ -9,9 +10,36 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from ._util import run_blocking as _run_blocking
-from .ws_common import (
-    _fail, _need_rt,
-)
+from .ws_common import _fail, _need_rt
+
+
+async def _answer(
+    connection: Any,
+    msg: dict,
+    work: Callable[[], Awaitable[Any]],
+    errors: tuple[tuple[type[BaseException], str | None], ...],
+    *,
+    catch_all: bool = True,
+) -> None:
+    """Send ``await work()`` as the result, or the first matching ``errors`` code.
+
+    ``errors`` is checked in order like ``except`` clauses; a ``None`` code means the
+    exception's own ``code``. Anything else goes to ``_fail`` (or is raised when
+    ``catch_all`` is off).
+    """
+    try:
+        res = await work()
+    except Exception as err:
+        for etype, code in errors:
+            if isinstance(err, etype):
+                connection.send_error(msg["id"], code or err.code, str(err))
+                return
+        if not catch_all:
+            raise
+        _fail(connection, msg, err)
+        return
+    connection.send_result(msg["id"], res)
+
 
 @websocket_api.websocket_command({
     vol.Required("type"): "unihome/migration_scan",
@@ -25,15 +53,10 @@ async def ws_migration_scan(hass: HomeAssistant, connection: Any, msg: dict) -> 
         return
     from .migration import MigrationError, async_scan_migration
 
-    try:
-        res = await async_scan_migration(hass, sources=msg.get("sources"))
-    except MigrationError as err:
-        connection.send_error(msg["id"], "invalid_args", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+    await _answer(
+        connection, msg, lambda: async_scan_migration(hass, sources=msg.get("sources")),
+        ((MigrationError, "invalid_args"),),
+    )
 
 
 @websocket_api.websocket_command({vol.Required("type"): "unihome/migration_backups"})
@@ -63,18 +86,13 @@ async def ws_migration_backup(hass: HomeAssistant, connection: Any, msg: dict) -
         return
     from .migration import MigrationError, async_create_backup, async_scan_migration
 
-    try:
+    async def _work() -> Any:
         plan = msg.get("plan")
         if not isinstance(plan, dict) or not plan:
             plan = await async_scan_migration(hass, sources=msg.get("sources"))
-        res = await async_create_backup(hass, plan, tag=msg.get("tag"))
-    except MigrationError as err:
-        connection.send_error(msg["id"], "invalid_args", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+        return await async_create_backup(hass, plan, tag=msg.get("tag"))
+
+    await _answer(connection, msg, _work, ((MigrationError, "invalid_args"),))
 
 
 @websocket_api.websocket_command({
@@ -97,11 +115,11 @@ async def ws_migration_apply(hass: HomeAssistant, connection: Any, msg: dict) ->
         return
     from .migration import MigrationError, MigrationStalePlanError, async_apply_migration, async_scan_migration
 
-    try:
+    async def _work() -> Any:
         plan = msg.get("plan")
         if not isinstance(plan, dict) or not plan:
             plan = await async_scan_migration(hass, sources=msg.get("sources"))
-        res = await async_apply_migration(
+        return await async_apply_migration(
             hass,
             plan,
             backup=bool(msg.get("backup", True)),
@@ -113,16 +131,11 @@ async def ws_migration_apply(hass: HomeAssistant, connection: Any, msg: dict) ->
             tag=msg.get("tag"),
             sources=msg.get("sources"),
         )
-    except MigrationStalePlanError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    except MigrationError as err:
-        connection.send_error(msg["id"], "migration_failed", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+
+    await _answer(
+        connection, msg, _work,
+        ((MigrationStalePlanError, None), (MigrationError, "migration_failed")),
+    )
 
 
 @websocket_api.websocket_command({
@@ -137,18 +150,10 @@ async def ws_migration_restore(hass: HomeAssistant, connection: Any, msg: dict) 
         return
     from .migration import MigrationError, async_restore_backup
 
-    try:
-        res = await async_restore_backup(hass, str(msg["backup_id"]))
-    except FileNotFoundError as err:
-        connection.send_error(msg["id"], "not_found", str(err))
-        return
-    except MigrationError as err:
-        connection.send_error(msg["id"], "restore_failed", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+    await _answer(
+        connection, msg, lambda: async_restore_backup(hass, str(msg["backup_id"])),
+        ((FileNotFoundError, "not_found"), (MigrationError, "restore_failed")),
+    )
 
 
 @websocket_api.websocket_command({
@@ -163,18 +168,10 @@ async def ws_migration_export(hass: HomeAssistant, connection: Any, msg: dict) -
         return
     from .migration import MigrationError, export_backup
 
-    try:
-        res = await _run_blocking(hass, export_backup, hass, str(msg["backup_id"]))
-    except FileNotFoundError as err:
-        connection.send_error(msg["id"], "not_found", str(err))
-        return
-    except MigrationError as err:
-        connection.send_error(msg["id"], "invalid_backup", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+    await _answer(
+        connection, msg, lambda: _run_blocking(hass, export_backup, hass, str(msg["backup_id"])),
+        ((FileNotFoundError, "not_found"), (MigrationError, "invalid_backup")),
+    )
 
 
 @websocket_api.websocket_command({
@@ -189,12 +186,11 @@ async def ws_migration_delete(hass: HomeAssistant, connection: Any, msg: dict) -
         return
     from .migration import MigrationError, delete_backup
 
-    try:
+    async def _work() -> dict[str, Any]:
         deleted = await _run_blocking(hass, delete_backup, hass, str(msg["backup_id"]))
-    except MigrationError as err:
-        connection.send_error(msg["id"], "invalid_args", str(err))
-        return
-    connection.send_result(msg["id"], {"deleted": deleted, "backup_id": str(msg["backup_id"])})
+        return {"deleted": deleted, "backup_id": str(msg["backup_id"])}
+
+    await _answer(connection, msg, _work, ((MigrationError, "invalid_args"),), catch_all=False)
 
 
 @websocket_api.websocket_command({
@@ -213,12 +209,7 @@ async def ws_migration_import(hass: HomeAssistant, connection: Any, msg: dict) -
     if isinstance(raw, str) and not raw.lstrip().startswith("{"):
         connection.send_error(msg["id"], "invalid_backup", "data must be a JSON object")
         return
-    try:
-        res = await _run_blocking(hass, import_backup, hass, raw)
-    except MigrationError as err:
-        connection.send_error(msg["id"], "invalid_backup", str(err))
-        return
-    except Exception as err:
-        _fail(connection, msg, err)
-        return
-    connection.send_result(msg["id"], res)
+    await _answer(
+        connection, msg, lambda: _run_blocking(hass, import_backup, hass, raw),
+        ((MigrationError, "invalid_backup"),),
+    )

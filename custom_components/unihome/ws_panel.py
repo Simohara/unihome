@@ -12,11 +12,8 @@ from ._util import run_blocking as _run_blocking
 from ._util import update_entry_options
 from .const import LOG_BUFFER
 from .settings import SettingsError, apply_flat, flat_options, schema
-from .ws_common import (
-    _fail, _need_rt, MAX_DID,
-)
+from .ws_common import _fail, _need_rt, MAX_DID
 
-# ------------------------------------------------------------------ read-only
 
 @websocket_api.websocket_command({vol.Required("type"): "unihome/devices"})
 @websocket_api.require_admin

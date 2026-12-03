@@ -9,12 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ._common import atomic_write_json, read_json_file
-from .migrate_backup import (
-    MigrationError,
-    build_backup_payload,
-    load_backup_file,
-    save_backup_file,
-)
+from .migrate_backup import MigrationError, build_backup_payload, load_backup_file, save_backup_file
 from .migrate_model import (
     SnapshotBuckets,     ConfigEntrySnapshot,
     DeviceSnapshot,
@@ -38,10 +33,6 @@ from .migrate_plan import (
     validate_plan_sources,
 )
 
-
-# ---------------------------------------------------------------------------
-# Offline Home Assistant .storage Backend
-# ---------------------------------------------------------------------------
 
 def _read_storage_doc(storage_dir: Path, name: str) -> dict[str, Any]:
     path = storage_dir / name

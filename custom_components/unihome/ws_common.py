@@ -12,6 +12,7 @@ from ._util import stack_options as _stack_options
 from ._util import update_entry_options
 from .const import CONF_MODE, DOMAIN, MODE_CLOUD
 
+
 # Same logger name as before the split, so log filters keep matching.
 _LOG = logging.getLogger(__name__.rpartition(".")[0] + ".websocket")
 MAX_DID = 64

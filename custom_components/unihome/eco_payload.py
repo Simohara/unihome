@@ -13,12 +13,9 @@ from unihome.platforms.esphome import (
 )
 
 from .aqara import hub_rows
-from .eco_config import (
-    _MAX_PROTO_DEVICES, normalize_ecosystems_config, PROTOCOL_IDS,
-)
-from .eco_collect import (
-    _collect_ha_ecosystem_data,
-)
+from .eco_config import _MAX_PROTO_DEVICES, normalize_ecosystems_config, PROTOCOL_IDS
+from .eco_collect import _collect_ha_ecosystem_data
+
 
 def sync_esphome_specs(
     hass: Any,

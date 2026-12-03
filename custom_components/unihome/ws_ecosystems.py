@@ -10,9 +10,8 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from ._util import update_entry_options
-from .ws_common import (
-    _fail, _need_rt, _resolve_masked_secret,
-)
+from .ws_common import _fail, _need_rt, _resolve_masked_secret
+
 
 @websocket_api.websocket_command({vol.Required("type"): "unihome/ecosystems"})
 @websocket_api.require_admin
