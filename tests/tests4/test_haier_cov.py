@@ -213,8 +213,8 @@ async def test_exchange_failure_modes() -> None:
             ("junk", TransportError, "bad magic"),
             ("not_json", TransportError, "invalid frame JSON"),
             ("flood", TransportError, "exceeded limit"),
-            ("silent", TimeoutError, ""),
-            ("partial", TimeoutError, ""),
+            ("silent", TimeoutError, None),
+            ("partial", TimeoutError, None),
         ]:
             state["mode"] = mode
             await client.connect()
