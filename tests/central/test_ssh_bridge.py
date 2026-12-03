@@ -213,7 +213,7 @@ async def test_bridge_ssh_tunnel_and_lan_direct_lifecycle():
     ep2 = await b2.start()
     assert ep2 == ("10.0.0.2", 18889)
     assert b2.use_tls is False and b2.active_mode == "lan_direct"
-    assert "exec socat TCP-LISTEN:18889,reuseaddr,fork,nodelay TCP:127.0.0.1:1883,nodelay" in spawned[-1][-1]
+    assert "exec socat TCP-LISTEN:18889,reuseaddr,fork,nodelay,range=$r TCP:127.0.0.1:1883,nodelay" in spawned[-1][-1]
     await b2.stop()
     assert procs[-1].terminated
 
