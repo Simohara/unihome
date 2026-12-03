@@ -18,7 +18,7 @@ from ..xhub.fakes import FakeBroker, FakeHub
 from .rig import FlakyBroker, cancel_sweep, free_port
 from .vclock import run
 
-PHASES = ("start", "stop")
+PHASES = ("start", "stop", "strict-start", "strict-stop")
 
 
 @pytest.mark.parametrize("phase", PHASES)
@@ -31,7 +31,7 @@ def test_shared_mqtt_client(phase, monkeypatch):
             c.add_subscription("a/#")
             return c
 
-        out = await cancel_sweep(loop, make, phase=phase)
+        out = await cancel_sweep(loop, make, phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
         await br.down()
         return out
 
@@ -46,7 +46,7 @@ def test_gateway_root(phase, monkeypatch):
     async def main(loop):
         br = await FlakyBroker().up()
         cfg = GatewayRootConfig(port=br.port, devices=[DeviceInfo(did="lumi.1", model="lumi.plug")])
-        out = await cancel_sweep(loop, lambda: GatewayRootTransport(EventBus(), cfg), phase=phase)
+        out = await cancel_sweep(loop, lambda: GatewayRootTransport(EventBus(), cfg), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
         await br.down()
         return out
 
@@ -64,7 +64,7 @@ def test_xiaomihub_mqtt(phase, monkeypatch):
         hub.availability(True)
         hub.add_mesh_switch("5001")
         cfg = XhubConfig(**{**dict(mqtt_ports=(broker.port,), http_ports=(free_port(),)), **XFAST})
-        out = await cancel_sweep(loop, lambda: XiaomiHubTransport(EventBus(), cfg), phase=phase)
+        out = await cancel_sweep(loop, lambda: XiaomiHubTransport(EventBus(), cfg), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
         await broker.stop()
         return out
 
@@ -86,7 +86,7 @@ def test_xiaomihub_link(phase, link_up, sockdir, monkeypatch):
         srv = await ref_server().start_unix(path) if link_up else None
         cfg = XhubConfig(**{**dict(mqtt_ports=(broker.port,), http_ports=(free_port(),)), **XFAST})
         lk = LinkConfig(**{**dict(socket_paths=(path,), tcp_port=0), **LFAST})
-        out = await cancel_sweep(loop, lambda: LinkedXiaomiHubTransport(EventBus(), cfg, lk), phase=phase)
+        out = await cancel_sweep(loop, lambda: LinkedXiaomiHubTransport(EventBus(), cfg, lk), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
         if srv is not None:
             await srv.stop()
         await broker.stop()
@@ -114,7 +114,7 @@ def test_central_mips(phase, monkeypatch):
         await hub.start()
         out = await cancel_sweep(loop, lambda: CentralMipsTransport(
             EventBus(), CFAST, cert_provider=StaticCertProvider(pki.client_bundle()),
-            browser=browser_for(hub)), phase=phase)
+            browser=browser_for(hub)), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
         await hub.stop()
         return out
 
@@ -132,7 +132,7 @@ def test_miio_lan(phase, monkeypatch):
 
     async def main(loop):
         dev = DeviceInfo(did="901", model="fake.plug.v1", ip="127.0.0.1", token=FAKE_TOKEN)
-        return await cancel_sweep(loop, lambda: MiioLanTransport(EventBus(), devices=[dev], bind_host="127.0.0.1", subscribe=True), phase=phase)
+        return await cancel_sweep(loop, lambda: MiioLanTransport(EventBus(), devices=[dev], bind_host="127.0.0.1", subscribe=True), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))
 
     out = run(main, monkeypatch=monkeypatch)
     for p in out:

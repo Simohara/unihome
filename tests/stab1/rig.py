@@ -106,17 +106,20 @@ def task_names(loop: VirtualLoop) -> list[str]:
 
 
 async def cancel_sweep(loop: VirtualLoop, make, *, phase: str = "start", max_k: int = 400,
-                       done_streak: int = 3) -> list[tuple[int, str]]:
+                       done_streak: int = 3, strict: bool = False) -> list[tuple[int, str]]:
     """Cancel ``start()`` (or ``stop()``) after ``k`` loop turns for k = 0, 1, 2, ... until it
     finishes on its own ``done_streak`` times in a row; then ``stop()`` and check that no task
-    and no file descriptor is left. Returns the problems found as ``(k, what)``."""
+    and no file descriptor is left. ``strict``: no second ``stop()`` after a cancelled one (or
+    after a cancelled start): the object must clean up after itself. Returns the problems found
+    as ``(k, what)``."""
     problems: list[tuple[int, str]] = []
     await settle()
     base = Snap.take(loop)
     base_names = task_names(loop)
     base_fds = open_fd_set()
     streak = 0
-    for k in range(max_k):
+    # strict stop: k = 0 cancels the task before stop() ran at all, which is not a stop
+    for k in range(1 if strict and phase == "stop" else 0, max_k):
         t = make()
         if phase == "stop":
             await t.start()
@@ -131,10 +134,11 @@ async def cancel_sweep(loop: VirtualLoop, make, *, phase: str = "start", max_k: 
         res = (await asyncio.gather(task, return_exceptions=True))[0]
         if isinstance(res, BaseException) and not isinstance(res, (asyncio.CancelledError, OSError)):
             problems.append((k, f"{phase} raised {type(res).__name__}: {res}"))
-        try:
-            await asyncio.wait_for(t.stop(), 30)
-        except Exception as exc:  # noqa: BLE001
-            problems.append((k, f"stop after cancel raised {type(exc).__name__}"))
+        if not strict or (finished and phase == "start"):
+            try:
+                await asyncio.wait_for(t.stop(), 30)
+            except Exception as exc:  # noqa: BLE001
+                problems.append((k, f"stop after cancel raised {type(exc).__name__}"))
         await settle(2.0)
         now = Snap.take(loop)
         if not now.within(base, timers=2):      # executor threads may hold a file a moment

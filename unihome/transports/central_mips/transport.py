@@ -211,6 +211,9 @@ class CentralMipsTransport(Transport):
         self._supervisor = asyncio.create_task(self._supervise(), name="central-mips-supervisor")
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         self._stopping = True
         bg = list(self._bg_tasks)
         self._bg_tasks.clear()

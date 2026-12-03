@@ -840,6 +840,9 @@ class MqttClient:
         self._run_task = asyncio.create_task(self._run(), name=f"{self.name}:{self.host}")
 
     async def stop(self) -> None:
+        await finish_cleanup(self._stop())
+
+    async def _stop(self) -> None:
         self._stopping = True
         s = self.session
         if s is not None:
