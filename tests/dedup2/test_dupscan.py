@@ -78,3 +78,21 @@ def test_tables_and_owner_and_markdown(tmp_path):
     assert dupscan.owner_of("unihome/ai/plan.py") == "-"
     md = dupscan.render_markdown([], [], tables=tables)
     assert "Copied literal tables: 1" in md and "`NAMES`" in md
+
+
+def test_iter_git_files_reads_blobs_without_checkout():
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if shutil.which("git") is None or not (ROOT / ".git").exists():
+        pytest.skip("needs the git checkout")
+    got = dupscan.iter_git_files("HEAD", ["scripts"], root=ROOT)
+    paths = [p for p, _ in got]
+    assert "scripts/dupscan.py" in paths and all(p.endswith(".py") for p in paths)
+    want = subprocess.run(
+        ["git", "-C", str(ROOT), "show", "HEAD:scripts/dupscan.py"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert dict(got)["scripts/dupscan.py"] == want
