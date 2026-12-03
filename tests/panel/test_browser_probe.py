@@ -37,9 +37,18 @@ def probe():
     return mod, exe
 
 
+def _run_or_skip(coro):
+    try:
+        return asyncio.run(coro)
+    except RuntimeError as e:
+        if "debugging port" in str(e) or "chrome" in str(e).lower():
+            pytest.skip(f"headless Chrome could not start on this host: {e}")
+        raise
+
+
 def test_scroll_focus_text_and_dialog_survive_100_pushes(probe):
     mod, exe = probe
-    res = asyncio.run(mod.run_survive(mod.FE, 120, 100, exe))
+    res = _run_or_skip(mod.run_survive(mod.FE, 120, 100, exe))
     assert res["ok"], res
     assert res["search_failures"] == [] and res["card_focus_failures"] == [] and res["dialog_failures"] == []
     assert res["dialog_open_before"] and res["dialog_open_after"]
@@ -51,5 +60,5 @@ def test_scroll_focus_text_and_dialog_survive_100_pushes(probe):
 
 def test_layout_changes_repaint_correctly(probe):
     mod, exe = probe
-    res = asyncio.run(mod.run_layout(mod.FE, 40, exe))
+    res = _run_or_skip(mod.run_layout(mod.FE, 40, exe))
     assert res["layout_failures"] == []
