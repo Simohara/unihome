@@ -5,6 +5,33 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.15] - 2026-12-04
+
+### Added
+
+* **Instant Panel First-Paint, Favorites & HA Scenes Strip** (`unihome-panel.js`, `device-view.js`):
+  - Cached device-snapshot bootstrap (`uh_devs_v1`) renders the last known device grid immediately while the live WebSocket fetch completes in the background.
+  - Pinned **Favorites** (`常用` / `Favorites`, `uh_favs_v1`) section at the top of the Devices view with a one-tap toggle in the device dialog header, horizontal Home Assistant `scene.*` quick-activate chips, optimistic `.pend` control feedback rings, and full Chinese path/unit localization (`PATH_ZH`, `直连`, `fmtUnit`).
+* **Router Warm-Start Latency Seeds & Heavy-Property Throttling** (`router.py`, `latency_store.py`, `runtime.py`):
+  - Persists healthy per-device/transport `p50` latency seeds in Home Assistant `.storage` (`unihome.latency_seeds`) so optimal local paths win immediately after an HA restart without cold-start re-probing.
+  - Throttles heavy router (`xiaomi.router.*` keys `(2, 20)` / `(2, 24)`) and cached `diagnostic` `text` refreshes (`HEAVY_PROP_TTL_S = 300s`) during periodic polling.
+* **BLE Object Properties (`piid >= 1000`), Standard Button Triggers & Voice Readiness Audit** (`services.py`, `device_trigger.py`, `voice_audit.py`, `diagnostics.py`):
+  - Widened `unihome.get_property` / `set_property` `piid` validation to `1..65535` with automatic passive-BLE (`blt.*` / `piid >= 1000`) cache fallback instead of timing out on sleeping sensors.
+  - Added canonical Home Assistant `button_short_press`, `button_double_press`, and `button_long_press` device automation triggers alongside MIoT spec event names.
+  - Added `audit_voice_readiness` diagnostics to flag duplicate room+name pairs, placeholder names, room-prefixed names, generic multi-gang names, and HomeKit 150-accessory bridge budgets.
+* **ZhongHong VRF AC Driver, Spoken Voice Replies & XiaoAI Bridge** (`platforms/zhonghong/`, `ai/voice.py`, `ai/xiaoai_bridge.py`):
+  - Clean-room local UDP (`:43708`) and TCP (`:9999`) ZhongHong VRF gateway driver exposing Home Assistant `climate` and fault `sensor` entities per indoor unit with gateway auto-detection and 100 ms write pacing.
+  - Spoken Assist pipeline answers on HomePod, Nest, and XiaoAI speakers with a non-LLM local fast path, plus an opt-in XiaoAI cloud-record bridge to UniHome AI.
+* **Official Token Live Probe CLI** (`scripts/live_probe.py`):
+  - Read-only diagnostic CLI (`summary`, `latency`, `cards`, `prop`) using official Home Assistant Long-Lived Access Tokens over REST/WebSocket.
+
+### Performance & Stability
+
+* **Push-First Hub State, Event-Driven Health & Cancellation Safety**:
+  - Push-first `central_mips` state tracking with adaptive polling, event-driven transport health callbacks (`supervisor` idle wake-ups `1.25 -> 0.25/s`), and clean resource teardown when startup or reload is cancelled mid-connect across all transports.
+  - Panel translation caching (`500`-device push `140 -> 3.4 ms`) and per-card DOM patching verified in headless Chrome with zero scroll drift across mid-page (`120` cards) and device-settings modal push storms.
+  - Modularized `migrate_cmd`, `websocket`, and `ecosystems` into focused submodules while keeping legacy import paths intact.
+
 ## [0.1.14] - 2026-12-03
 
 ### Added

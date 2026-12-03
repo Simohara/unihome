@@ -41,17 +41,17 @@ def test_gateway_root_down_at_boot_connects_when_the_broker_comes_up(monkeypatch
     tries, iters, waited, connected, base, end, cfg = run(main, monkeypatch=monkeypatch)
     assert connected, waited
     gaps = Dials.gaps(tries)
-    assert len(tries) >= 2 * 3600 / 300, len(tries)
-    assert max(gaps) <= 300 + 1, max(gaps)            # extended_delay never above 300 s
+    assert len(tries) >= 2 * 3600 / 310, len(tries)
+    assert max(gaps) <= 300 + 10 + 1, max(gaps)       # extended_delay (<=300 s) + connect_timeout (10 s)
     assert iters < len(tries) * 30, (iters, len(tries))
-    assert waited <= 301, waited
+    assert waited <= 300 + 10 + 1, waited
     assert end.within(base), (base, end)
 
 
 def _bounded(tries, *, lo: float, hi: float, span: float) -> None:
     gaps = Dials.gaps(tries)
-    assert len(tries) >= span / hi - 1, (len(tries), span, hi)
-    assert gaps and max(gaps) <= hi + 1, max(gaps)
+    assert len(tries) >= span / (hi + 10) - 1, (len(tries), span, hi)
+    assert gaps and max(gaps) <= hi + 10 + 1, max(gaps)
     assert min(gaps[3:] or gaps) >= lo, sorted(gaps)[:5]
 
 
@@ -92,7 +92,7 @@ def test_central_mips_hub_down_at_boot_then_up(monkeypatch):
     assert state == "connected", waited
     _bounded(tries, lo=6.0 * 0.8, hi=300.0, span=2 * 3600)
     assert iters < len(tries) * 30, (iters, len(tries))
-    assert waited <= 301, waited
+    assert waited <= 300 + 10 + 1, waited
     assert end.within(base, timers=1), (base, end)
 
 
