@@ -1,7 +1,7 @@
 """Shared networking primitives for UniHome transports and platforms."""
 from __future__ import annotations
 
-from .backoff import JITTER_STYLES, Backoff, capped_doubling, extended_delay
+from .backoff import JITTER_STYLES, Backoff, after_session, capped_doubling, extended_delay, stable_after
 from .engine import (
     ReconnectingRunner,
     cancel_task,
@@ -21,6 +21,7 @@ __all__ = [
     "Backoff",
     "JITTER_STYLES",
     "ReconnectingRunner",
+    "after_session",
     "cancel_task",
     "cancel_tasks",
     "capped_doubling",
@@ -33,5 +34,6 @@ __all__ = [
     "record_error",
     "record_rtt",
     "safe_close_writer",
+    "stable_after",
     "tcp_probe",
 ]
