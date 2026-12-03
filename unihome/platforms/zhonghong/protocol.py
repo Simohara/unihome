@@ -28,31 +28,52 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 DEFAULT_PORT = 9999
+DEFAULT_UDP_PORT = 43708
 DEFAULT_GATEWAY_ADDR = 1
+DEFAULT_UDP_GATEWAY_ADDR = 0
 
 FN_STATUS = 0x50
 FN_POWER = 0x31
 FN_TARGET = 0x32
 FN_MODE = 0x33
 FN_FAN = 0x34
-CONTROL_FUNCTIONS = frozenset({FN_POWER, FN_TARGET, FN_MODE, FN_FAN})
+FN_SWING = 0x35
+FN_GW_HELLO = 0xB0
+CONTROL_FUNCTIONS = frozenset({FN_POWER, FN_TARGET, FN_MODE, FN_FAN, FN_SWING})
 
 ST_ONE = 0x01
 ST_BUS = 0x02
 ST_SOME = 0x0F
 ST_ALL = 0xFF
+ONLINE_OK = 0x01
+ONLINE_OFF = 0x02
 _STATUS_RECORD = {ST_ONE: 10, ST_SOME: 10, ST_ALL: 10, ST_BUS: 3}
 _ADDR_RECORD = 2
 
-#: mode byte -> name, as the gateway reports it
-MODES: dict[int, str] = {0x01: "cool", 0x02: "dry", 0x04: "fan_only", 0x08: "heat"}
-#: fan byte -> name, slowest first
-FANS: dict[int, str] = {0x04: "low", 0x05: "medium_low", 0x02: "medium", 0x03: "medium_high",
-                        0x01: "high"}
+#: mode byte -> name, as the gateway reports it (V2.37 spec + B17 firmware)
+MODES: dict[int, str] = {
+    0x00: "auto",
+    0x01: "cool",
+    0x02: "dry",
+    0x04: "fan_only",
+    0x08: "heat",
+}
+#: fan byte -> name (0x00 auto, 0x06 breeze, then slowest to fastest)
+FANS: dict[int, str] = {
+    0x00: "auto",
+    0x06: "breeze",
+    0x04: "low",
+    0x05: "medium_low",
+    0x02: "medium",
+    0x03: "medium_high",
+    0x01: "high",
+}
 TEMP_MIN = 16
-TEMP_MAX = 30
+TEMP_MAX = 32
 
 HEADER_LEN = 4
+GW_UID_LEN = 16
+HEARTBEAT_BYTES = b"\x12\x34"
 #: largest frame we accept: 255 status records plus header and checksum
 MAX_FRAME = HEADER_LEN + 10 * 255 + 1
 
@@ -88,6 +109,11 @@ def query_bus(gateway: int) -> bytes:
     return build(gateway, FN_STATUS, ST_BUS, 0xFF, b"\xff\xff")
 
 
+def query_gateway_id() -> bytes:
+    """UDP gateway identity query (FF B0 00 00 00 00 AF -> 16-byte hardware UID)."""
+    return build(0xFF, FN_GW_HELLO, 0x00, 0x00, b"\x00\x00")
+
+
 def query_one(gateway: int, outdoor: int, indoor: int) -> bytes:
     return build(gateway, FN_STATUS, ST_ONE, 1, bytes((_byte(outdoor, "outdoor"),
                                                        _byte(indoor, "indoor"))))
@@ -113,6 +139,7 @@ class UnitStatus:
     fan: int
     room: int
     error: int
+    swing: int = 0
 
     @property
     def addr(self) -> tuple[int, int]:
@@ -147,7 +174,7 @@ class Frame:
             return []
         p = self.payload
         return [UnitStatus(p[i], p[i + 1], bool(p[i + 2] & 1), p[i + 3], p[i + 4], p[i + 5],
-                           p[i + 6], p[i + 7])
+                           p[i + 6], p[i + 7], p[i + 8])
                 for i in range(0, len(p) - 9, 10)]
 
     def presence(self) -> list[UnitPresence]:
@@ -205,7 +232,12 @@ class FrameReader:
 
     def _drain(self) -> Iterator[Frame]:
         buf = self._buf
-        while len(buf) >= HEADER_LEN + 1:
+        while True:
+            if len(buf) >= 2 and buf[0] == 0x12 and buf[1] == 0x34 and self.gateway != 0x12:
+                del buf[:2]               # 2-byte TCP keepalive frame (0x12 0x34)
+                continue
+            if len(buf) < HEADER_LEN + 1:
+                break
             gw, fn, ctl, n = buf[0], buf[1], buf[2], buf[3]
             if (fn == FN_STATUS and n == 0xFF and len(buf) >= 7 and buf[4] == buf[5] == 0xFF
                     and buf[6] == checksum(buf[:6])):
@@ -229,3 +261,18 @@ class FrameReader:
         if len(buf) > MAX_FRAME:          # cannot happen with the length rules; belt and braces
             self.dropped += len(buf)
             buf.clear()
+
+
+def decode_datagram(
+    data: bytes, gateway: int | None = None
+) -> tuple[list[Frame], str | None, int]:
+    """Decode one discrete UDP datagram into ``(frames, gateway_uid, dropped_bytes)``.
+
+    Valid status/bus/control frames have lengths ``5 + 10n``, ``5 + 3n`` or ``5 + 2n``, none
+    of which can ever equal 16; a 16-byte datagram is the hardware UID answer to ``0xB0``.
+    """
+    if len(data) == GW_UID_LEN:
+        return [], data.hex().upper(), 0
+    reader = FrameReader(gateway)
+    frames = reader.feed(data)
+    return frames, None, reader.dropped + reader.pending
