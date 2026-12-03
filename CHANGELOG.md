@@ -5,6 +5,18 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.10] - 2026-12-03
+
+### Added
+
+* **App-Style Device Detail & Advanced Settings Modal (`device-view.js`, `unihome-panel.js`, `entity.py`, `panel.py`)**:
+  - Clicking any device card on the **Devices** tab (or its dedicated settings icon button, or from **Advanced → Paths**) now opens a persistent top-layer modal `<dialog>` (`closedby="any"` + cross-browser backdrop/Escape light-dismiss) with four tabs:
+    - **Controls**: Interactive controls across Home Assistant domains, including light brightness, Kelvin color-temperature slider + presets (`2700K`/`4000K`/`5700K`), RGB color picker, light effects, climate HVAC/temp/fan/swing/preset controls, cover position/tilt, fan speed/oscillation, humidifier, vacuum commands & fan speed, lock/switch/select/number/button/text, and XiaoAI speaker TTS & command execution (`unihome.intelligent_speaker`), plus quick jump to native `hass-more-info`.
+    - **Advanced Settings**: Interactive controls for all `entity_category: config` entities (power-on state, indicator LED, child lock, delay-off, sensitivity, etc.), including direct MIoT `set_property`/`call_action` fallback for HA-disabled entities when `siid`/`piid`/`aiid` metadata is present, plus display/sensor tuning (`unihome/display_set`), per-device spec refresh (`unihome/spec_refresh`), model customizes shortcut, and raw MIoT property/action debugger.
+    - **Status & Diagnostics**: Live sensor, binary sensor, event, and diagnostic entity readouts with one-click HA history modal trigger.
+    - **Link & Info**: Per-path latency sparklines, manual path pinning (`unihome/path_set`), DID copy, model `home.miot-spec.com` link, URN, firmware, protocol, IP/MAC, and BLE bindkey status.
+  - Kept the rich modal implementation lazy-loaded in `device-view.js` (registered in `panel.py:_ASSET_FILES`) so core `PANEL_FILES` remains under 250 KiB (`255,408` bytes).
+
 ## [0.1.9] - 2026-12-03
 
 ### Fixed & Optimized

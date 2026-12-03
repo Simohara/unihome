@@ -17,6 +17,7 @@ BRAND = CC / "brand"
 HERE = Path(__file__).resolve().parent
 
 PANEL_FILES = ["unihome-panel.js", "i18n.js", "mdi-icons.js"]
+LAZY_FILES = ["device-view.js", "ecosystems-view.js", "energy-view.js", "customizes-view.js", "migration-view.js"]
 WS_COMMANDS = {
     "unihome/devices", "unihome/status", "unihome/cloud_login_start", "unihome/cloud_login_poll", "unihome/cloud_oauth_submit",
     "unihome/root_detect", "unihome/root_attach", "unihome/root_plan", "unihome/root_execute", "unihome/settings_get",
@@ -112,10 +113,11 @@ def test_node_smoke():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("name", PANEL_FILES)
+@pytest.mark.parametrize("name", PANEL_FILES + LAZY_FILES)
 def test_js_syntax(name):
     r = subprocess.run(["node", "--check", str(FE / name)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+    assert f'"{name}"' in (CC / "panel.py").read_text()
 
 
 def test_central_ssh_card_redesign():

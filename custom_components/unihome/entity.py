@@ -297,23 +297,105 @@ class EntityManager:
         return ents
 
     def entity_rows(self, did: str) -> list[dict[str, Any]]:
-        """Panel rows: the core description plus the HA ``entity_id`` once HA assigned one."""
+        """Panel rows: the core description plus HA ``entity_id`` and safe MIoT metadata."""
+        reg = None
+        domain = None
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            from .const import DOMAIN as _DOMAIN
+
+            hass = getattr(self.rt, "hass", None)
+            if hass is not None:
+                reg = er.async_get(hass)
+                domain = _DOMAIN
+        except Exception:
+            reg = None
+        spec = None
+        try:
+            spec = self.rt.hub.spec_for(did)
+        except Exception:
+            spec = None
+
         out = []
         for d in self.descs.get(did, ()):
             uid = f"{did}_{d.key}"
             ent = self.objects.get(uid)
-            platform = "sensor" if (d.options or {}).get("binary_text") else kind_str(d.platform)
-            row = {"key": d.key, "platform": platform, "name": d.name,
-                   "primary": bool(getattr(d, "primary", False)),
-                   "entity_id": getattr(ent, "entity_id", None) if ent is not None else None,
-                   "device_class": d.device_class, "unit": d.unit,
-                   "disabled": bool(getattr(d, "disabled", False))}
-            cat = (getattr(d, "options", None) or {}).get("entity_category")
+            opts = getattr(d, "options", None) or {}
+            platform = "sensor" if opts.get("binary_text") else kind_str(d.platform)
+            eid = getattr(ent, "entity_id", None) if ent is not None else None
+            disabled = bool(getattr(d, "disabled", False))
+            if reg is not None and domain is not None:
+                try:
+                    reg_eid = eid or reg.async_get_entity_id(platform, domain, uid)
+                    if reg_eid:
+                        eid = reg_eid
+                        reg_entry = reg.async_get(reg_eid)
+                        if reg_entry is not None and getattr(reg_entry, "disabled_by", None) is not None:
+                            disabled = True
+                except Exception:
+                    pass
+            row: dict[str, Any] = {
+                "key": d.key,
+                "platform": platform,
+                "name": d.name,
+                "primary": bool(getattr(d, "primary", False)),
+                "entity_id": eid,
+                "device_class": d.device_class,
+                "unit": d.unit,
+                "disabled": disabled,
+            }
+            cat = opts.get("entity_category")
             if cat:
                 row["entity_category"] = cat
             disp = self.rt.display_row(did, d)
             if disp is not None:
                 row["display"] = disp
+
+            props = getattr(d, "props", None) or {}
+            ref = props.get("value") or props.get("on") or next(iter(props.values()), None)
+            if ref is not None:
+                siid, piid = int(ref.siid), int(ref.piid)
+                row["siid"] = siid
+                row["piid"] = piid
+                if eid is None or disabled:
+                    try:
+                        val = self.rt.value(did, siid, piid)
+                    except Exception:
+                        val = None
+                    if isinstance(val, (bool, int, float)):
+                        row["cur_val"] = val
+                lst: list[tuple[Any, str]] = []
+                try:
+                    lst = list(self.rt.value_list(did, siid, piid) or ())
+                except Exception:
+                    lst = []
+                if not lst and isinstance(opts.get("values"), Mapping):
+                    lst = [(k, str(v)) for k, v in opts["values"].items()]
+                if lst:
+                    vlabels = opts.get("value_labels")
+                    choices = []
+                    for v, lbl in lst[:50]:
+                        if isinstance(v, (str, int, float, bool)):
+                            text = str(vlabels.get(v, lbl)) if isinstance(vlabels, Mapping) else str(lbl)
+                            choices.append({"v": v, "l": text})
+                    if choices:
+                        row["choices"] = choices
+                if platform == "number" and spec is not None:
+                    try:
+                        prop = spec.prop(siid, piid)
+                        vr = getattr(prop, "value_range", None) if prop is not None else None
+                        if vr is not None:
+                            row["vrange"] = [float(vr.min), float(vr.max), float(vr.step) if getattr(vr, "step", None) else 1.0]
+                    except Exception:
+                        pass
+
+            actions = getattr(d, "actions", None) or {}
+            aref = actions.get("press") or next(iter(actions.values()), None)
+            if aref is not None and ("siid" not in row or platform == "button"):
+                row["siid"] = int(aref.siid)
+                row["aiid"] = int(aref.aiid)
+
             out.append(row)
         return out
 

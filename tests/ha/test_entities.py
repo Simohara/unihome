@@ -134,3 +134,11 @@ async def test_poll_once_refreshes_devices_without_push(hass, harness):
 async def test_push_device_is_not_polled(hass, loaded):
     entry, ents, t = loaded
     assert await entry.runtime_data.async_poll_once() == 0
+
+
+async def test_entity_rows_exposes_spec_metadata_for_panel(hass, loaded):
+    entry, ents, t = loaded
+    rows = {r["key"]: r for r in entry.runtime_data.manager.entity_rows("1001")}
+    assert rows["light_2"]["siid"] == 2 and rows["light_2"]["piid"] == 1
+    assert rows["light_2"]["entity_id"] == ents["1001_light_2"].entity_id
+    assert rows["button_3_1"]["siid"] == 3 and rows["button_3_1"]["aiid"] == 1

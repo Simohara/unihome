@@ -77,7 +77,13 @@ function badge(path, more) {
   return { locality: loc, code, why: more.why || null, order };
 }
 const DEVICES = [
-  D("100001", "客厅吸顶灯", "yeelink.light.ceiling22", "客厅", "wifi", "xiaomihub", 5.8, [ent("light", "灯", "on", { brightness: 178 })], { why: "状态走推送，p50 5.8 毫秒，0 次失败", fallbacks: ["miio_lan", "cloud_http"], paths: paths(["xiaomihub", 5.8], ["miio_lan", 21.4], ["cloud_http", 176]), ip: "10.0.0.41" }),
+  D("100001", "客厅吸顶灯", "yeelink.light.ceiling22", "客厅", "wifi", "xiaomihub", 5.8, [
+    ent("light", "灯", "on", { brightness: 178, color_temp_kelvin: 4000, min_color_temp_kelvin: 2700, max_color_temp_kelvin: 6500, supported_color_modes: ["color_temp", "rgb"], rgb_color: [255, 214, 150], effect_list: ["日光", "夜灯", "阅读"], effect: "日光" }),
+    { ...ent("switch", "上电开关状态", "on", {}), entity_category: "config", siid: 3, piid: 1 },
+    { ...ent("select", "凌动开关模式", "自动", { options: ["关闭", "自动", "无线开关"] }), entity_category: "config", siid: 3, piid: 2 },
+    { ...ent("number", "延时关灯", "15", { min: 0, max: 60, step: 1, unit_of_measurement: "min" }), entity_category: "config", siid: 3, piid: 3 },
+    { ...ent("sensor", "工作时长", "128", { unit_of_measurement: "h" }), entity_category: "diagnostic", siid: 4, piid: 1 },
+  ], { why: "状态走推送，p50 5.8 毫秒，0 次失败", fallbacks: ["miio_lan", "cloud_http"], paths: paths(["xiaomihub", 5.8], ["miio_lan", 21.4], ["cloud_http", 176]), ip: "10.0.0.41" }),
   D("100002", "客厅空调", "xiaomi.aircondition.mt0", "客厅", "wifi", "central_mips", 17.9, [ent("climate", "空调", "cool", { current_temperature: 26.5, temperature: 24 }), ent("sensor", "室内湿度", "52", { unit_of_measurement: "%" }, { secondary: true })], { fallbacks: ["miio_lan", "cloud_http"], paths: paths(["central_mips", 17.9], ["miio_lan", 26.1], ["cloud_http", 190]) }),
   D("100003", "客厅窗帘", "lumi.curtain.hagl05", "客厅", "zigbee", "gateway_root:10.0.0.20", 10.7, [ent("cover", "窗帘", "open", { current_position: 80 })], { fallbacks: ["central_mips", "cloud_http"], paths: paths(["gateway_root:10.0.0.20", 10.7], ["central_mips", 19.0], ["cloud_http", 201]) }),
   D("100004", "温湿度计", "miaomiaoce.sensor_ht.t2", "卧室", "ble", "xiaomihub", 7.0, [ent("sensor", "温度", "23.4", { unit_of_measurement: "°C" }, { device_class: "temperature" }), ent("sensor", "湿度", "48", { unit_of_measurement: "%" }, { secondary: true, device_class: "humidity" })], { mac: "A4:C1:38:00:00:01", bindkey: "set", bindkey_source: "cloud" }),
@@ -289,9 +295,29 @@ if (qs.get("page")) panel.route = { path: "/" + qs.get("page") };
 
 function setHass() { panel.hass = { ...hass, states: { ...states } }; }
 async function callService(domain, service, data) {
+  if (domain === "unihome") {
+    return { response: { ok: true, service, ...data } };
+  }
   const st = states[data.entity_id]; if (!st) return;
   const map = { turn_on: "on", turn_off: "off", open_cover: "open", close_cover: "closed", stop_cover: st.state, start: "cleaning", pause: "paused", return_to_base: "returning", lock: "locked", unlock: "unlocked", press: st.state };
-  states[data.entity_id] = { ...st, state: domain === "climate" && service === "turn_on" ? "cool" : map[service] ?? st.state, attributes: { ...st.attributes, ...(data.brightness_pct ? { brightness: Math.round(data.brightness_pct * 2.55) } : {}), ...(service === "turn_on" && domain === "light" && !st.attributes.brightness ? { brightness: 128 } : {}) } };
+  let nextState = domain === "climate" && service === "turn_on" ? "cool" : (map[service] ?? st.state);
+  if (service === "select_option") nextState = String(data.option);
+  if (service === "set_value") nextState = String(data.value);
+  if (service === "set_hvac_mode") nextState = String(data.hvac_mode);
+  states[data.entity_id] = {
+    ...st, state: nextState,
+    attributes: {
+      ...st.attributes,
+      ...(data.brightness_pct != null ? { brightness: Math.round(data.brightness_pct * 2.55) } : {}),
+      ...(data.color_temp_kelvin != null ? { color_temp_kelvin: data.color_temp_kelvin } : {}),
+      ...(data.rgb_color ? { rgb_color: data.rgb_color } : {}),
+      ...(data.effect != null ? { effect: data.effect } : {}),
+      ...(data.temperature != null ? { temperature: data.temperature } : {}),
+      ...(data.position != null ? { current_position: data.position } : {}),
+      ...(data.percentage != null ? { percentage: data.percentage } : {}),
+      ...(service === "turn_on" && domain === "light" && !st.attributes.brightness ? { brightness: 128 } : {}),
+    },
+  };
   setHass();
 }
 

@@ -228,7 +228,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--uh-pri,#03a9f4);
 .meta-line{color:var(--uh-sec);font-size:12px;margin:-4px 0 10px;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .kv-rows{display:grid;margin:4px 0 6px}.kv-rows .kv{grid-template-columns:minmax(0,1fr) auto;padding:6px 0;border-top:1px solid color-mix(in oklab,var(--uh-div) 75%,transparent);align-items:center}.kv-rows .kv:first-child{border-top:0}.kv-rows .kv span:nth-child(even){font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
 .stat-foot{color:var(--uh-sec);font-size:11px;margin-top:10px;padding-top:8px;border-top:1px solid var(--uh-div);word-break:break-word}
-.dev{padding:11px 14px;min-height:66px;content-visibility:auto;contain-intrinsic-size:auto 68px;display:flex;flex-direction:column;justify-content:center;transition:border-color .16s ease,box-shadow .18s ease,background .16s ease,transform .18s ease}
+.dev{padding:11px 14px;min-height:66px;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 68px;display:flex;flex-direction:column;justify-content:center;transition:border-color .16s ease,box-shadow .18s ease,background .16s ease,transform .18s ease}
 @supports not (content-visibility:auto){.dev{contain:layout style paint}}
 .dev:hover{border-color:color-mix(in oklab,var(--uh-pri) 40%,var(--uh-div));box-shadow:var(--uh-elev)}.dev.lit{background:color-mix(in oklab,var(--state-active-color,var(--uh-pri)) 7%,var(--uh-card));border-color:color-mix(in oklab,var(--state-active-color,var(--uh-pri)) 30%,var(--uh-div))}.dev.off{opacity:.6;background:color-mix(in oklab,var(--uh-s2) 55%,var(--uh-card))}
 .dev .top{display:flex;align-items:center;gap:11px;min-inline-size:0}
@@ -247,15 +247,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--uh-pri,#03a9f4);
 .dev .st{font-size:15px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;flex:none;text-align:right}.dev .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dev .badge{font-size:11px;font-weight:500;padding:1px 6px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;align-self:center}
 .dev .badge.local{background:transparent;color:var(--uh-sec);padding:0 2px}.dev .badge.local::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--uh-ok);flex:none}
-.dev .speclnk{opacity:0;font-size:11px;border-bottom:0;transition:opacity .15s}.dev:hover .speclnk,.dev:focus-within .speclnk{opacity:.75}
+.dev .speclnk{opacity:0;font-size:11px;border-bottom:0;transition:opacity .15s}.dev:hover .speclnk,.dev:focus-within .speclnk{opacity:.75}.dev-more{opacity:.55}.dev:hover .dev-more,.dev:focus-within .dev-more{opacity:1}
 .dev .br{flex:1;min-width:52px;max-width:120px;min-height:0;height:14px;margin:0;padding:0;border:0;background:none;accent-color:var(--uh-hkl,var(--uh-pri));cursor:pointer}
 .icbs{display:inline-flex;gap:4px;flex:none;align-items:center}
 .icb{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid var(--uh-div);background:var(--uh-s2);color:var(--primary-text-color);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s,border-color .15s}
 .icb:hover:not([disabled]){background:var(--uh-soft);color:var(--uh-pri);border-color:color-mix(in oklab,var(--uh-pri) 40%,var(--uh-div))}.icb[disabled]{opacity:.4;cursor:not-allowed}
 .dev .x{border-top:1px solid var(--uh-div);padding-top:10px;font-size:13px;display:grid;gap:6px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13px}.kv span:nth-child(odd){color:var(--uh-sec)}
-details.egrp{border:1px solid var(--uh-div);border-radius:12px;padding:8px 12px;background:var(--uh-s2)}
-details.egrp summary{cursor:pointer;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px}
 .tog{position:relative;width:42px;height:23px;border-radius:999px;border:1px solid transparent;background:color-mix(in oklab,var(--uh-sec) 35%,transparent);cursor:pointer;flex:none;transition:background .15s}
 .tog::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
 .tog.on{background:var(--uh-pri)}.tog.on::after{transform:translateX(19px)}.tog[disabled]{opacity:.4;cursor:not-allowed}
@@ -317,7 +315,6 @@ section.room{margin-bottom:22px}section.room h2{font-size:15px;font-weight:600;m
 @media (forced-colors:active){.card,.mode-card,.sub-card{border-color:CanvasText}.mode-card:has(> input:checked){border-color:Highlight;outline:2px solid Highlight}.btn.pri{background:Highlight;color:HighlightText;border-color:Highlight}.pill,.badge,.cat-tag{border:1px solid CanvasText}nav button.on,.seg button.on{border:1px solid Highlight;color:Highlight}.tog,input.sw[type=checkbox]{border:1px solid ButtonText}.tog.on,input.sw[type=checkbox]:checked{background:Highlight;border-color:Highlight}.tog::after,input.sw[type=checkbox]::before{background:ButtonText}.tog.on::after,input.sw[type=checkbox]:checked::before{background:HighlightText}:is(button,input,select,textarea,a,summary):focus-visible{outline:2px solid Highlight;outline-offset:2px}}
 @container (max-width:580px){.mode-grid,.form-grid{grid-template-columns:1fr}.field.span2{grid-column:auto}}
 @container (max-width:640px){main{padding:12px}.card{padding:14px}.grid{gap:12px}.g2,.gd{grid-template-columns:1fr}.set{grid-template-columns:1fr auto}.set>:nth-child(2){grid-column:1/-1;grid-row:2}header .sub{display:none}}
-@media (max-width:600px){main{padding:12px}.card{padding:14px}.grid{gap:12px}.g2,.gd{grid-template-columns:1fr}.set{grid-template-columns:1fr auto}.set>:nth-child(2){grid-column:1/-1;grid-row:2}header .sub{display:none}}
 `;
 
 const PATH_COLORS = ["var(--uh-pri)", "#26a69a", "#7e57c2", "#ef6c00", "#8d6e63", "#5c6bc0", "#78909c"];
@@ -328,7 +325,7 @@ class UniHomePanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._s = {
       page: "devices", sub: "paths", status: null, devices: null, rooms: [], err: "",
-      q: "", room: "", online: "", loc: "", cat: "", expanded: new Set(),
+      q: "", room: "", online: "", loc: "", cat: "", expanded: new Set(), devDid: "", devTab: "",
       hist: {}, logs: [], logLevel: "INFO", logQ: "", follow: true,
       settings: null, schema: [], draft: {},
       wiz: null, cloud: null, keyDraft: {}, cssh: null, csshProbe: null, csshAdv: null, csshShowPwd: false, eco: null, espDraft: null, toast: "",
@@ -345,6 +342,7 @@ class UniHomePanel extends HTMLElement {
     this._initSeq = 0;
     this._initInFlight = false;
     this._mount = null;
+    this._dlg = null;
     this._eidStates = null;
     this._lastLang = "";
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
@@ -375,9 +373,9 @@ class UniHomePanel extends HTMLElement {
     this._hass = h;
     if (first || (oldConn && oldConn !== h.connection)) { this._lastLang = lang; this._init(); }
     else if (langChanged) { this._lastLang = lang; this._render(); }
-    else if (this._view === "devices" || this._view === "paths") {
+    else if (this._view === "devices" || this._view === "paths" || this._s.devDid) {
       const a = this.shadowRoot.activeElement;
-      if (a && (a.tagName === "SELECT" || a.type === "range")) return;
+      if (a && ((a.tagName === "SELECT" || a.type === "range" || a.type === "color") || (this._dlg && this._dlg.contains && this._dlg.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA")))) return;
       if (!this._hassDirty(h)) return;
       this._render();
     }
@@ -608,10 +606,17 @@ class UniHomePanel extends HTMLElement {
   _onClick(e) {
     const el = e.target.closest("[data-a]");
     if (!el || el.disabled) return;
+    const hit = e.target.closest("button,input,select,a,label");
+    if (hit && hit !== el && el.contains(hit)) return;
     this._act(el.dataset.a, el);
   }
   _onInput(e) {
     const el = e.target, k = el.dataset.bind;
+    if (el.dataset.preview) {
+      const out = el.parentElement && el.parentElement.querySelector("output");
+      if (out) out.textContent = el.value + (el.dataset.unit || "");
+      return;
+    }
     if (!k) return;
     if (k === "q" || k === "logQ" || k === "oauthCode") { this._s[k] = el.value; if (k !== "oauthCode") this._render(); }
     else if (k.startsWith("chost.")) { (this._s.chost = this._s.chost || { host: "", port: 18883 })[k.slice(6)] = el.value; }
@@ -628,6 +633,7 @@ class UniHomePanel extends HTMLElement {
   }
   _onChange(e) {
     const el = e.target, k = el.dataset.bind;
+    if (el.dataset.ch === "dev_ctl") { const m = this._mods && this._mods.device; return m && m.handleChange && m.handleChange({ el, ds: el.dataset, panel: this, WS }); }
     if (el.dataset.ch === "bright") return this._act("bright", el);
     if (el.dataset.ch === "pathset") return this._act("pathset", el);
     if (el.dataset.ch === "dispset") return this._act("dispset", el);
@@ -693,6 +699,13 @@ class UniHomePanel extends HTMLElement {
         case "loc": s.loc = s.loc === ds.v ? "" : ds.v; return this._render();
         case "cat": s.cat = s.cat === ds.v ? "" : ds.v; return this._render();
         case "expand": s.expanded.has(ds.did) ? s.expanded.delete(ds.did) : s.expanded.add(ds.did); return this._render();
+        case "dev_open": {
+          if (ds.did && ds.did !== s.devDid && s.lazyDraft) s.lazyDraft.device = {};
+          s.devDid = ds.did || ""; s.devTab = ds.tab || "";
+          await this._lazyMod("device");
+          return this._render();
+        }
+        case "dev_close": s.devDid = ""; s.devTab = ""; if (this._dlg && this._dlg.open) this._dlg.close(); return this._render();
         case "svc": {
           if (ds.confirm && !window.confirm(this.t[ds.confirm])) return;
           await this._hass.callService(ds.domain, ds.svc, { entity_id: ds.eid });
@@ -958,10 +971,13 @@ ${s.page === "advanced" ? `<nav class="subnav" aria-label="${esc(t.nav_advanced)
         const st = document.createElement("style");
         st.textContent = CSS;
         const m = document.createElement("div");
-        root.replaceChildren(st, m);
-        this._mount = m;
+        const dlg = document.createElement("dialog");
+        dlg.className = "dev-dlg"; dlg.setAttribute("closedby", "any"); dlg.setAttribute("aria-labelledby", "uh-dev-title");
+        root.replaceChildren(st, m, dlg);
+        this._mount = m; this._dlg = dlg;
       }
       this._mount.innerHTML = html;
+      this._paintDlg();
     } else {
       root.innerHTML = `<style>${CSS}</style>${html}`;
     }
@@ -969,9 +985,30 @@ ${s.page === "advanced" ? `<nav class="subnav" aria-label="${esc(t.nav_advanced)
     if (focus) {
       const el = root.querySelector(`[data-bind="${focus.k}"]`);
       if (el) { el.focus(); try { if (focus.a != null) el.setSelectionRange(focus.a, focus.b); } catch (e) {} }
+    } else if (act && act.id && this._dlg && this._dlg.open) {
+      const tEl = this._dlg.querySelector(`#${act.id}`);
+      if (tEl && tEl.focus) tEl.focus();
     }
     const nl = root.querySelector(".logs");
     if (nl) nl.scrollTop = s.follow ? nl.scrollHeight : logScroll;
+  }
+
+  _paintDlg() {
+    const dlg = this._dlg, s = this._s, mod = this._mods && this._mods.device;
+    if (!dlg) return;
+    const dev = s.devDid && this._devs.find((x) => x.did === s.devDid);
+    if (!dev || !mod) {
+      dlg.innerHTML = "";
+      if (dlg.open && typeof dlg.close === "function") dlg.close();
+      return;
+    }
+    if (mod.ensureDeviceStyle) mod.ensureDeviceStyle(this.shadowRoot);
+    if (mod.initDialog) mod.initDialog(dlg, this);
+    dlg.innerHTML = mod.renderDeviceDialog({
+      dev, panel: this, esc, icon, sparkline, localityOf, deviceType, deviceIcon, KIND_ICONS,
+      lang: this._effLang(), tab: s.devTab, draft: s.lazyDraft && s.lazyDraft.device, busy: this._busy,
+    });
+    if (!dlg.open && typeof dlg.showModal === "function") dlg.showModal();
   }
 
   _stateLabel(st) { return this.t["state_" + st] || st || this.t.unknown; }
@@ -1148,10 +1185,10 @@ ${dirty ? `<span class="dirty">● ${t.changed}</span><button class="btn" data-a
     const subBody = br != null
       ? `${this._badge(d)}<input class="br" type="range" min="1" max="100" value="${br}" data-ch="bright" data-eid="${esc(p.entity_id || "")}" aria-label="${esc(t.brightness)}" title="${esc(t.brightness)} ${br}%"><span class="num">${br}%</span>${specHoverLink}`
       : `<span>${d.online ? esc(subLabel) : `<span class="err">${esc(t.offline)}</span>`}</span>${this._badge(d)}${specHoverLink}`;
-    return `<article class="card dev ${tone} ${d.online ? (active ? "lit" : "") : "off"}">
+    return `<article class="card dev ${tone} ${d.online ? (active ? "lit" : "") : "off"}" data-a="dev_open" data-did="${esc(d.did)}">
 <div class="top"><div class="di ${tone} ${active && d.online ? "act" : ""}">${icon(deviceIcon(d, active && d.online), 20)}</div>
 <div class="t"><b title="${esc(d.name)}">${esc(d.name || d.did)}</b><div class="sub">${subBody}</div></div>
-${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}</div>
+${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}<button type="button" class="icb dev-more" data-a="dev_open" data-did="${esc(d.did)}" data-tab="settings" title="${esc(t.nav_settings)}" aria-label="${esc(t.nav_settings)}">${icon("tune", 14)}</button></div>
 </article>`;
   }
 
@@ -1174,7 +1211,7 @@ ${stateTxt ? `<span class="st">${stateTxt}</span>` : ""}${rightCtl}</div>
     return `<div class="row prow"><button class="ib" data-a="expand" data-did="${esc(d.did)}" aria-expanded="${open}" aria-label="${esc(open ? t.less : t.more)}" title="${open ? t.less : t.more}">${icon(open ? "chevron-up" : "chevron-down", 18)}</button>
 ${icon(deviceIcon(d), 20, "muted")}<div class="name"><b>${esc(d.name || d.did)}</b><small>${esc(d.room || t.no_room)} · ${specLink(d)}</small></div>
 ${d.path ? `<span class="pill ${d.circuit === "open" ? "err" : d.pinned ? "pri" : ""}">${icon(KIND_ICONS[d.kind] || "lan-connect", 14)}${esc(this._pathLabel(d.path))} · <span class="num">${fmtMs(d.p50_ms)} ${t.ms}</span>${d.pinned ? ` · ${t.path_pinned}` : ""}</span>` : `<span class="pill err">${t.no_path}</span>`}
-${this._badge(d)}</div>${open ? `<div class="pdet">${this._devDetail(d)}</div>` : ""}`;
+${this._badge(d)}<button type="button" class="ib" data-a="dev_open" data-did="${esc(d.did)}" title="${esc(t.nav_settings)}" aria-label="${esc(t.nav_settings)}">${icon("tune", 17)}</button></div>${open ? `<div class="pdet">${this._devDetail(d)}</div>` : ""}`;
   }
 
   _stateText(e, st, online = true) {
@@ -1203,51 +1240,15 @@ ${this._badge(d)}</div>${open ? `<div class="pdet">${this._devDetail(d)}</div>` 
     }
   }
 
-  _dispControls(d) {
-    const t = this.t, ents = (d.entities || []).filter((e) => e.display);
-    if (!ents.length) return "";
-    const attrs = (e, opt) => `data-ch="dispset" data-did="${esc(d.did)}" data-key="${esc(e.key)}" data-opt="${opt}"`;
-    return `<div class="kv">${ents.map((e) => {
-      const v = e.display;
-      const ctl = e.platform === "binary_sensor"
-        ? `<select ${attrs(e, "binary")}>${["bool", "text", "both"].map((m) => `<option value="${m}" ${v.binary === m ? "selected" : ""}>${t["disp_" + m]}</option>`).join("")}</select>`
-        : `<label>${t.disp_dead_zone} <input type="number" min="0" max="5" value="${esc(v.dead_zone)}" ${attrs(e, "dead_zone")} style="width:56px">%</label>
-<label><input type="checkbox" ${v.reverse ? "checked" : ""} ${attrs(e, "reverse")}> ${t.disp_reverse}</label>`;
-      return `<span>${esc(e.name)}</span><span>${ctl}</span>`;
-    }).join("")}</div>`;
-  }
-
   _devDetail(d) {
     const t = this.t, paths = d.paths || [];
     const opts = [`<option value="">${t.path_auto}</option>`].concat(paths.map((p) => `<option value="${esc(p.name)}" ${d.pinned === p.name ? "selected" : ""} ${p.available === false ? "disabled" : ""}>${esc(this._pathLabel(p.name))} · ${fmtMs(p.p50_ms)} ${t.ms}</option>`));
     return `<div class="x"><div class="kv"><span>DID</span><span><code>${esc(d.did)}</code></span><span>${t.model}</span><span>${specLink(d)}</span>
-${d.urn ? `<span>URN</span><span><code>${esc(d.urn)}</code></span>` : ""}${d.fw_version ? `<span>FW</span><span><code>${esc(d.fw_version)}</code></span>` : ""}
-<span>${t.protocol}</span><span>${esc(d.protocol || "–")}</span>${d.ip ? `<span>IP</span><span><code>${esc(d.ip)}</code></span>` : ""}
-<span>${t.latency}</span><span class="num">p50 ${fmtMs(d.p50_ms)} · p95 ${fmtMs(d.p95_ms)} ${t.ms}${d.circuit === "open" ? ` · <span class="err">${t.circuit_open}</span>` : ""}</span>
-${(d.fallbacks || []).length ? `<span>${t.fallbacks}</span><span>${d.fallbacks.map((f) => esc(this._pathLabel(f))).join(" → ")}</span>` : ""}</div>
-${paths.length ? `<div>${paths.map((p) => `<div class="row" style="padding:6px 0">${icon(KIND_ICONS[p.kind] || "lan-connect", 16, "muted")}<div class="name">${esc(this._pathLabel(p.name))}</div><span class="muted">${sparkline(p.history, 70, 20)}</span><span class="num">${fmtMs(p.p50_ms)} ${t.ms}</span>${p.name === d.path ? `<span class="pill ok">${icon("radiobox-marked", 12)}</span>` : ""}</div>`).join("")}</div>` : ""}
+<span>${t.protocol}</span><span>${esc(d.protocol || "–")}${d.ip ? ` · <code>${esc(d.ip)}</code>` : ""}</span>
+<span>${t.latency}</span><span class="num">p50 ${fmtMs(d.p50_ms)} · p95 ${fmtMs(d.p95_ms)} ${t.ms}${d.circuit === "open" ? ` · <span class="err">${t.circuit_open}</span>` : ""}</span></div>
 <label class="muted" style="display:grid;gap:4px">${t.switch_path}<select data-ch="pathset" data-did="${esc(d.did)}">${opts.join("")}</select></label>
-${this._dispControls(d)}
-<div><button class="btn sm" data-a="spec_refresh" data-did="${esc(d.did)}" ${this._busy.has("spec:" + d.did) ? "disabled" : ""}>${icon("refresh", 16, this._busy.has("spec:" + d.did) ? "spin" : "")}${t.spec_refresh}</button></div>
-${this._entityGroups(d)}
+<div class="acts"><button class="btn sm" data-a="spec_refresh" data-did="${esc(d.did)}" ${this._busy.has("spec:" + d.did) ? "disabled" : ""}>${icon("refresh", 16, this._busy.has("spec:" + d.did) ? "spin" : "")}${t.spec_refresh}</button><button class="btn sm" data-a="dev_open" data-did="${esc(d.did)}">${icon("tune", 16)}${t.nav_settings}</button></div>
 </div>`;
-  }
-
-  _entityGroups(d) {
-    const rest = (d.entities || []).filter((e) => !e.primary);
-    if (!rest.length) return "";
-    const buckets = { control: [], sensor: [], config: [], diagnostic: [] };
-    for (const e of rest) {
-      const ec = e.entity_category;
-      const g = (ec === "config" || ec === "diagnostic") ? ec : (e.platform === "sensor" || e.platform === "binary_sensor" ? "sensor" : "control");
-      buckets[g].push(e);
-    }
-    return Object.entries(buckets).filter(([, es]) => es.length).map(([g, es]) =>
-      `<details class="egrp" ${g === "control" || g === "sensor" ? "open" : ""}><summary>${esc(g)} <span class="pill">${es.length}</span></summary><div class="kv" style="margin-top:6px">${es.map((e) => {
-        const s2 = this._entState(e);
-        return `<span>${esc(e.name)}</span><span>${esc(s2.state)}${s2.attributes && s2.attributes.unit_of_measurement ? " " + esc(s2.attributes.unit_of_measurement) : e.unit ? " " + esc(e.unit) : ""}</span>`;
-      }).join("")}</div></details>`
-    ).join("");
   }
 
   _chLabel(ch) {

@@ -37,8 +37,10 @@ assert.equal(pickLang("zh", "en"), "zh");
 
 // every icon referenced exists
 const src = readFileSync(`${dir}/unihome-panel.js`, "utf8");
-const used = new Set([...src.matchAll(/icon\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]));
+const devSrc = readFileSync(`${dir}/device-view.js`, "utf8");
+const used = new Set([...`${src}\n${devSrc}`.matchAll(/icon\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]));
 for (const m of src.matchAll(/\["[a-z]+", "([a-z0-9-]+)"\]/g)) used.add(m[1]);
+for (const m of devSrc.matchAll(/^\s*\["(?:control|settings|sensors|link|start|pause|stop|locate|return_to_base)", "([a-z0-9-]+)",/gm)) used.add(m[1]);
 for (const map of [P.TYPE_ICONS, P.CLASS_ICONS, P.KIND_ICONS]) for (const v of Object.values(map)) used.add(v);
 for (const n of used) assert.ok(MDI[n], `missing mdi icon ${n}`);
 // every t.key used exists
@@ -234,6 +236,59 @@ assert.match(devHtml, /class="icb"/);
 assert.doesNotMatch(devHtml, /undefined|NaN/);
 // migration-view module + _p_migrate route
 assert.equal(P.viewFromPath("/migrate"), "migrate");
+// device-view module: full App-style device detail + advanced settings dialog
+const Dev = await import(pathToFileURL(`${dir}/device-view.js`));
+const svcCalls = [];
+const moreInfoEvs = [];
+const richDev = {
+  did: "101", name: "<b>x</b>", model: "yeelink.light.ceiling22", room: "R", protocol: "wifi", online: true,
+  path: "xiaomihub", kind: "xiaomihub", p50_ms: 4.5, p95_ms: 9.2, spec_url: "https://home.miot-spec.com/spec/yeelink.light.ceiling22",
+  paths: [{ name: "xiaomihub", kind: "xiaomihub", p50_ms: 4.5, history: [4, 5] }], fallbacks: ["cloud_http"],
+  entities: [
+    { key: "light_2", platform: "light", name: "L", primary: true, entity_id: "light.rich" },
+    { key: "switch_3_1", platform: "switch", name: "Power Memory", entity_category: "config", entity_id: "switch.rich_mem", siid: 3, piid: 1 },
+    { key: "select_3_2", platform: "select", name: "Flex Mode", entity_category: "config", disabled: true, siid: 3, piid: 2, cur_val: 1, choices: [{ v: 0, l: "Off" }, { v: 1, l: "Auto" }] },
+    { key: "sensor_4_1", platform: "sensor", name: "Runtime", entity_category: "diagnostic", entity_id: "sensor.rich_rt", unit: "h", siid: 4, piid: 1 },
+  ],
+};
+hass.states["light.rich"] = { state: "on", attributes: { brightness: 180, color_temp_kelvin: 4000, min_color_temp_kelvin: 2700, max_color_temp_kelvin: 6500, supported_color_modes: ["color_temp", "rgb"], rgb_color: [255, 200, 120], effect_list: ["Day", "Night"], effect: "Day" } };
+hass.states["switch.rich_mem"] = { state: "on", attributes: {} };
+hass.states["sensor.rich_rt"] = { state: "42", attributes: {} };
+el._s.devices.push(richDev);
+for (const lang of ["zh", "en"]) {
+  for (const tab of ["control", "settings", "sensors", "link"]) {
+    const dlgHtml = Dev.renderDeviceDialog({
+      dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline,
+      localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS,
+      lang, tab, draft: {}, busy: new Set(),
+    });
+    assert.doesNotMatch(dlgHtml, /<b>x<\/b>/);
+    assert.doesNotMatch(dlgHtml, /undefined|NaN|\[object /);
+  }
+}
+const ctlDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+assert.match(ctlDlg, /data-mode="light_kt"/);
+assert.match(ctlDlg, /data-mode="light_rgb"/);
+assert.match(ctlDlg, /data-mode="light_fx"/);
+const setDlg = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "settings", draft: {}, busy: new Set() });
+assert.match(setDlg, /switch\.rich_mem/);
+assert.match(setDlg, /data-mode="miot_prop"/);
+assert.match(setDlg, /data-fn="go_customizes"/);
+assert.match(el._devCard(richDev), /data-a="dev_open"/);
+assert.match(el._devCard(richDev), /data-tab="settings"/);
+const oldCallService = el._hass.callService;
+const oldDispatch = el.dispatchEvent;
+el._hass.callService = async (d, s, p) => { svcCalls.push([d, s, p]); return { response: { ok: true } }; };
+el.dispatchEvent = (ev) => { moreInfoEvs.push(ev); };
+await Dev.handleChange({ el: { value: "4500" }, ds: { mode: "light_kt", eid: "light.rich" }, panel: el });
+await Dev.handleChange({ el: { value: "0" }, ds: { mode: "miot_prop", did: "101", siid: "3", piid: "2", vtype: "number" }, panel: el });
+await Dev.handleAction({ fn: "more_info", ds: { eid: "light.rich" }, panel: el });
+assert.deepEqual(svcCalls[0], ["light", "turn_on", { entity_id: "light.rich", color_temp_kelvin: 4500 }]);
+assert.deepEqual(svcCalls[1], ["unihome", "set_property", { did: "101", siid: 3, piid: 2, value: 0 }]);
+assert.equal(moreInfoEvs[0].type, "hass-more-info");
+assert.equal(moreInfoEvs[0].detail.entityId, "light.rich");
+el._hass.callService = oldCallService;
+el.dispatchEvent = oldDispatch;
 const Mig = await import(pathToFileURL(`${dir}/migration-view.js`));
 const migHtml = Mig.render({
   data: {
