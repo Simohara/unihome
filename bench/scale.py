@@ -15,7 +15,7 @@ fake xiaomihub transport that never opens a socket), half lights and half plugs,
 * ``poll_60s_idle``: the same with the default 60 s safety poll on
 
 ``--profile TOP`` adds the TOP functions by own time during setup (cProfile) per size.
-Used by ``python -m bench scale`` and by the gate (size 50 only).
+Used by ``python -m bench scale`` and by the gate (sizes 50 and 500).
 """
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ def run_sizes(sizes: list[int], idle: float, profile_top: int = 0, mem_top: int 
 
 
 async def bench_scale(quick: bool) -> dict[str, Any]:
-    sizes, idle = ([50], 1.5) if quick else ([50, 500, 2000], 5.0)
+    sizes, idle = ([50, 500], 1.5) if quick else ([50, 500, 2000], 5.0)
     return await asyncio.to_thread(run_sizes, sizes, idle)
 
 

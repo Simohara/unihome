@@ -1,6 +1,6 @@
 {
  "best_of": 3,
- "created": "2026-12-01 18:57:19",
+ "created": "2026-12-03 23:17:21",
  "env": {
   "cpus": "10",
   "loadavg_at_start": "86.3, 87.3, 95.0",
@@ -10,22 +10,22 @@
  },
  "metrics": {
   "central_mips.get_1": {
-   "min": 0.5852,
-   "p50": 0.8734
+   "min": 0.4812,
+   "p50": 0.6781
   },
   "central_mips.idle_wakeups_per_s": 10.0,
   "central_mips.set_1": {
-   "min": 0.5567,
-   "p50": 0.9903
+   "min": 0.3963,
+   "p50": 0.5218
   },
   "cloud_http.get_1": {
    "min": 0.2888,
-   "p50": 0.5034
+   "p50": 0.3651
   },
   "cloud_http.idle_wakeups_per_s": 0.0,
   "cloud_mqtt.idle_wakeups_per_s": 0.0,
   "cloud_mqtt.push_to_bus": {
-   "min": 0.0922,
+   "min": 0.0842,
    "p50": 0.146
   },
   "fanout.cpu_us_per_prop": 17.35,
@@ -33,26 +33,29 @@
   "fanout.lost": 0.0,
   "gateway_root.get_cold": {
    "min": 0.2155,
-   "p50": 0.3375
+   "p50": 0.298
   },
   "gateway_root.idle_wakeups_per_s": 0.0,
   "gateway_root.set_echoed": {
    "min": 0.174,
-   "p50": 0.4347
+   "p50": 0.2871
   },
   "miio_lan.get_16_one_packet": {
-   "min": 0.3543,
-   "p50": 0.7605
+   "min": 0.3507,
+   "p50": 0.4049
   },
   "miio_lan.get_40_three_packets": {
    "min": 0.8348,
-   "p50": 2.099
+   "p50": 1.0741
   },
   "miio_lan.idle_wakeups_per_s": 2.0,
   "miio_lan.udp_requests_sent": 126.0,
+  "panel.first_render_ms": 20.34,
+  "panel.hass_change_ms": 5.26,
+  "panel.push_ms": 5.67,
   "router.3paths_get_1_routed": {
-   "min": 0.8004,
-   "p50": 1.3856
+   "min": 0.2371,
+   "p50": 0.6413
   },
   "router.action_routed": {
    "min": 0.0055,
@@ -61,35 +64,39 @@
   "router.candidates_us_6": 17.62,
   "router.concurrent_get_per_s": 4752.0,
   "router.get_16_routed": {
-   "min": 0.3912,
-   "p50": 1.0526
+   "min": 0.1993,
+   "p50": 0.3218
   },
   "router.get_1_routed": {
    "min": 0.1215,
-   "p50": 0.9542
+   "p50": 0.2019
   },
   "router.set_1_routed": {
-   "min": 0.1538,
-   "p50": 0.3413
+   "min": 0.0776,
+   "p50": 0.1301
   },
   "scale.50.entities": 250.0,
   "scale.50.push_only_wakeups_per_s": 2.0,
-  "scale.50.ready_ms": 1836.4,
+  "scale.50.ready_ms": 779.8,
   "scale.50.rss_idle_mb": 59.7,
-  "scale.50.start_cpu_ms": 388.1,
-  "startup.daemon_ready_ms": 108.0,
+  "scale.50.start_cpu_ms": 319.5,
+  "scale.500.entities": 2500.0,
+  "scale.500.rss_idle_mb": 76.2,
+  "scale.500.start_cpu_ms": 512.2,
+  "startup.daemon_ready_ms": 60.4,
   "startup.idle_rss_cap_mb": 41.4,
   "startup.idle_rss_mb": 41.4,
   "startup.idle_wakeups_per_s": 1.3,
-  "startup.imports_ms": 433.6,
+  "startup.imports_ms": 191.2,
   "xiaomihub.idle_wakeups_per_s": 2.0,
   "xiaomihub.push_to_bus": {
-   "min": 0.1013,
-   "p50": 0.162
+   "min": 0.0871,
+   "p50": 0.1081
   },
   "xiaomihub.set_confirmed": {
-   "min": 0.2984,
-   "p50": 0.5861
+   "min": 0.2317,
+   "p50": 0.3048
   }
- }
+ },
+ "note": "R10 perf5: tightened to the worst of 5 gate runs on a loaded machine (load 15), never loosened; new scale.500 and panel metrics added"
 }

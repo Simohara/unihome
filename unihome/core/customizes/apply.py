@@ -455,11 +455,16 @@ _DESC_FIELDS = tuple(f.name for f in fields(EntityDesc))
 
 
 def _clone_desc(d: EntityDesc) -> EntityDesc:
-    """An own copy of ``d``: containers are copied, refs and scalars are shared (they are immutable)."""
-    kw = {n: getattr(d, n) for n in _DESC_FIELDS}
-    for n, v in kw.items():
-        if isinstance(v, (dict, list)):
-            kw[n] = _clone(v)
+    """An own copy of ``d``: containers are copied (nested ones too), refs and scalars are shared
+    (they are immutable)."""
+    kw = {}
+    for n in _DESC_FIELDS:
+        v = getattr(d, n)
+        if isinstance(v, dict):
+            v = {k: _clone(x) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+        elif isinstance(v, list):
+            v = _clone(v)
+        kw[n] = v
     return EntityDesc(**kw)
 
 
