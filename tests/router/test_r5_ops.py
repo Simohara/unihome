@@ -379,3 +379,13 @@ async def test_exploration_skips_pinned_and_measured(bus, clock):
     for _ in range(4):
         await r.get_props([KEY])
     assert len(miio.calls) == 2
+
+
+def test_slow_push_does_not_beat_faster_usable_local(bus, clock):
+    from unihome.core.bus import PROP
+    r, hub, central = _mk_push(bus, clock, RouterConfig(min_samples=2, faster_ratio=2.0))
+    _feed(r, hub, "d1", "read", 2.0, n=3)
+    _feed(r, central, "d1", "read", 100.0, n=3)
+    bus.publish(PROP, PropValue(KEY, 1, source=K.CENTRAL_MIPS))
+    # Measured central_mips (100 ms) is >2x slower than xiaomihub (2 ms), so xiaomihub stays first.
+    assert r.candidates("d1", "read") == [hub, central]

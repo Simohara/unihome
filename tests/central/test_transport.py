@@ -184,6 +184,28 @@ async def test_partial_timeout(tr, hub, monkeypatch):
     assert orig
 
 
+async def test_all_hub_timeout_raises_and_pop_op_rtt_records_per_rpc(tr, hub, monkeypatch):
+    # Multi-property get_props measures per-RPC wire RTT via pop_op_rtt_ms.
+    await tr.get_props([PropKey("1001", 2, 1), PropKey("1001", 2, 2)])
+    rtt = tr.pop_op_rtt_ms("1001")
+    assert rtt is not None and rtt < 500
+    assert tr.pop_op_rtt_ms("1001") is None
+
+    # All-timeout reply (e.g. sleeping BLE beacon reporting -10006) raises TransportError
+    # instead of counting timeout latency as a healthy read.
+    async def all_hub_timeout(w, topic, raw):
+        import json as _json
+        from unihome.transports.central_mips import protocol as P
+        fr = P.unpack_frame(raw)
+        rep = _json.dumps({"error": {"code": P.CODE_HUB_TIMEOUT, "message": "timeout"}})
+        await w.send_publish(fr.ret_topic, P.pack_frame(fr.mid, rep, sender=None), qos=P.QOS)
+
+    monkeypatch.setattr(hub, "_handle", all_hub_timeout)
+    with pytest.raises(TransportError):
+        await tr.get_props([PropKey("1001", 2, 1)])
+    assert tr.pop_op_rtt_ms("1001") is None
+
+
 async def test_push_property_and_event(tr, hub):
     props, events = [], []
     tr.bus.subscribe(B.PROP, props.append)

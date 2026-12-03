@@ -31,10 +31,23 @@ def _name(item: Any) -> str | None:
     return None
 
 
-def normalize_explain(raw: Any) -> dict[str, Any] | None:
+def _reason_text(why: Any, lang: str = "en") -> str | None:
+    if isinstance(why, dict):
+        is_zh = str(lang or "").lower().startswith("zh")
+        text = (why.get("text_zh") or why.get("text_en")) if is_zh else (why.get("text_en") or why.get("text_zh"))
+        if text is None:
+            text = why.get("code")
+        return str(text)[:300] if text else None
+    if isinstance(why, (list, tuple)):
+        joined = "; ".join(str(x) for x in why if x)
+        return joined[:300] if joined else None
+    return str(why)[:300] if why else None
+
+
+def normalize_explain(raw: Any, *, lang: str = "en") -> dict[str, Any] | None:
     """Accept the shapes ``Router.explain(did)`` may return.
 
-    * ``{"order": [name | {"path"/"name", ...}], "why"/"reason": str, ...}``
+    * ``{"order": [name | {"path"/"name", ...}], "why"/"reason": str | dict, ...}``
       (optionally ``"ops": {op: {...same...}}``; ``read`` is used for the badge)
     * ``[{"path": name, "why": str}, ...]`` (chosen first)
     * ``str`` (only a reason)
@@ -50,7 +63,7 @@ def normalize_explain(raw: Any) -> dict[str, Any] | None:
         why = None
         if raw and isinstance(raw[0], dict):
             why = raw[0].get("why") or raw[0].get("reason")
-        return {"order": order, "why": str(why)[:300] if why else None}
+        return {"order": order, "why": _reason_text(why, lang)}
     if isinstance(raw, dict):
         body = raw
         ops = raw.get("ops")
@@ -60,13 +73,11 @@ def normalize_explain(raw: Any) -> dict[str, Any] | None:
                 body = {}
         order = [n for n in (_name(x) for x in (body.get("order") or [])) if n]
         why = body.get("why") or body.get("reason") or raw.get("why") or raw.get("reason")
-        if isinstance(why, (list, tuple)):
-            why = "; ".join(str(x) for x in why if x)
-        return {"order": order, "why": str(why)[:300] if why else None}
+        return {"order": order, "why": _reason_text(why, lang)}
     return None
 
 
-def route_badge(row: dict[str, Any], explain: Any = None) -> dict[str, Any]:
+def route_badge(row: dict[str, Any], explain: Any = None, *, lang: str = "en") -> dict[str, Any]:
     """Badge for one ``unihome/devices`` row.
 
     ``{"locality": "local"|"cloud"|"none", "code": REASONS item,
@@ -74,7 +85,7 @@ def route_badge(row: dict[str, Any], explain: Any = None) -> dict[str, Any]:
     """
     kinds = {p.get("name"): p.get("kind") for p in row.get("paths") or [] if isinstance(p, dict)}
     path, kind = row.get("path"), row.get("kind")
-    ex = normalize_explain(explain)
+    ex = normalize_explain(explain, lang=lang)
     order = list(ex["order"]) if ex and ex["order"] else (
         [path] + [f for f in row.get("fallbacks") or [] if f != path] if path else [])
     if ex and ex["order"] and ex["order"][0] != path and ex["order"][0] in kinds:

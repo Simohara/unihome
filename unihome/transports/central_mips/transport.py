@@ -6,6 +6,7 @@ import contextlib
 import inspect
 import logging
 import random
+import statistics
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields, replace
@@ -131,7 +132,9 @@ class CentralMipsTransport(Transport):
         self._did_locks: dict[str, asyncio.Lock] = {}
         self._pending: dict[int, asyncio.Future] = {}
         self._inflight = asyncio.Semaphore(16)
-        self._read_inflight = asyncio.Semaphore(6)
+        self._read_inflight = asyncio.Semaphore(3)
+        self._last_op_rtt_ms: dict[str, float] = {}
+        self._deferred_devices: tuple[dict[str, DeviceInfo], dict[str, DeviceInfo]] | None = None
         self._devices: dict[str, DeviceInfo] = {}
         self._subscribed: set[str] = set()
         self._excluded: set[str] = set()
@@ -174,6 +177,10 @@ class CentralMipsTransport(Transport):
     def connected(self) -> bool:
         # True only after session setup (subscriptions + device list) finished.
         return self.state == "connected" and self._mqtt is not None and self._mqtt.connected
+
+    def pop_op_rtt_ms(self, did: str) -> float | None:
+        """Return and clear the latest per-RPC wire RTT (ms) measured for ``did``."""
+        return self._last_op_rtt_ms.pop(did, None)
 
     def _on_connect_success(self) -> None:
         if self._consec_fails >= 3:
@@ -472,9 +479,10 @@ class CentralMipsTransport(Transport):
         )
         self._mqtt = client
         rmax = getattr(client, "receive_maximum", 65535)
-        self._inflight = asyncio.Semaphore(min(8, max(1, int(rmax) - 2)))
+        self._inflight = asyncio.Semaphore(min(16, max(1, int(rmax) - 2)))
         self._lost = asyncio.Event()
         self._subscribed.clear()
+        self._deferred_devices = None
         self.endpoint = (host, port)
         self.health.instance_id = f"{host}:{port}"
         try:
@@ -495,10 +503,12 @@ class CentralMipsTransport(Transport):
             with contextlib.suppress(Exception):
                 await client.ping(timeout=2.0)
         except asyncio.CancelledError:
+            self._deferred_devices = None
             await self._drop("cancelled", publish=False)
             self.state = "idle"
             raise
         except (MqttError, TransportError) as exc:
+            self._deferred_devices = None
             await self._drop(str(exc), publish=False)
             self.state = "idle"
             raise TransportError(f"session setup failed: {exc}") from exc
@@ -506,6 +516,9 @@ class CentralMipsTransport(Transport):
         record_connected(self.health, state="connected")
         self._ever_connected = True
         self.idle_hub = False
+        deferred, self._deferred_devices = self._deferred_devices, None
+        if deferred is not None:
+            self._publish_devices(*deferred)
         _LOG.info(
             "central_mips connected to %s:%d via %s (%d devices)",
             host, port, channel or "mtls", len(self._devices),
@@ -531,6 +544,8 @@ class CentralMipsTransport(Transport):
                 fut.set_exception(AmbiguousTransportError(f"central_mips: {reason}"))
         self._pending.clear()
         self._subscribed.clear()
+        self._deferred_devices = None
+        self._last_op_rtt_ms.clear()
         if client is not None:
             await client.disconnect()
         if bridge is not None:
@@ -557,16 +572,17 @@ class CentralMipsTransport(Transport):
 
     # ------------------------------------------------------------------ requests
     async def _request(self, method: str, payload: dict[str, Any],
-                       timeout: float | None = None, *, count_error: bool = True) -> Any:
+                       timeout: float | None = None, *, count_error: bool = True,
+                       rtt_out: list[float] | None = None) -> Any:
         client = self._mqtt
         if client is None or not client.connected:
             raise TransportError("central_mips not connected")
         rid = self._req_id
         self._req_id = (self._req_id + 1) % P.U32_MAX
-        t0 = time.monotonic()
         sent = False
         try:
             async with self._inflight:
+                t_wire = time.monotonic()
                 fut = asyncio.get_running_loop().create_future()
                 self._pending[rid] = fut
                 try:
@@ -577,6 +593,9 @@ class CentralMipsTransport(Transport):
                     )
                     sent = True
                     result = await asyncio.wait_for(fut, timeout or self.request_timeout)
+                    wire_ms = (time.monotonic() - t_wire) * 1000.0
+                    if rtt_out is not None:
+                        rtt_out.append(wire_ms)
                 finally:
                     self._pending.pop(rid, None)
         except TimeoutError as exc:
@@ -592,7 +611,7 @@ class CentralMipsTransport(Transport):
                 raise AmbiguousTransportError(str(exc)) from exc
             raise TransportError(str(exc)) from exc
         # Only seed RTT when ping hasn't populated it yet; ongoing link RTT comes from MQTT PING.
-        self._record_rtt((time.monotonic() - t0) * 1000.0, alpha=1.0, preserve_existing=True)
+        self._record_rtt(wire_ms, alpha=1.0, preserve_existing=True)
         return result
 
     def _check(self, did: str) -> None:
@@ -638,8 +657,14 @@ class CentralMipsTransport(Transport):
         self._devlist_timeouts = 0
         self.idle_hub = False
         devs = _parse_devlist(result)
-        self._apply_devices({d.did: d for d in devs})
+        old = self._devices
+        new_map = {d.did: d for d in devs}
+        self._apply_devices(new_map, publish=False)
         await self._sync_subscriptions()
+        if self._initial_setup:
+            self._deferred_devices = (old, new_map)
+        else:
+            self._publish_devices(old, new_map)
         return list(self._devices.values())
 
     async def _refresh_changed(self, dids: list[str]) -> None:
@@ -648,25 +673,33 @@ class CentralMipsTransport(Transport):
         if not isinstance(result, dict) or "devList" not in result:
             raise TransportError("getDevList: reply has no devList")
         fresh = {d.did: d for d in _parse_devlist(result)}
-        merged = {did: d for did, d in self._devices.items() if did not in dids}
+        old = self._devices
+        merged = {did: d for did, d in old.items() if did not in dids}
         merged.update(fresh)  # a named did missing from the answer has left the hub
-        self._apply_devices(merged)
+        self._apply_devices(merged, publish=False)
         await self._sync_subscriptions()
+        self._publish_devices(old, merged)
 
-    def _apply_devices(self, new: dict[str, DeviceInfo]) -> None:
-        devs = list(new.values())
+    def _apply_devices(self, new: dict[str, DeviceInfo], *, publish: bool = True) -> None:
         old = self._devices
         self._devices = new
         self._devlist_known = True
+        for did in old.keys() - self._devices.keys():
+            self._last_op_rtt_ms.pop(did, None)
+            lock = self._did_locks.get(did)
+            if lock is not None and not lock.locked():
+                self._did_locks.pop(did, None)
+        if publish:
+            self._publish_devices(old, new)
+
+    def _publish_devices(self, old: dict[str, DeviceInfo], new: dict[str, DeviceInfo]) -> None:
+        devs = list(new.values())
         for d in devs:
             prev = old.get(d.did)
             if d.online is not None and (prev is None or prev.online != d.online):
                 self.bus.publish(B.AVAILABILITY, B.AvailEvent(d.did, d.online, self.kind, origin=self))
-        for did in old.keys() - self._devices.keys():
+        for did in old.keys() - new.keys():
             self.bus.publish(B.AVAILABILITY, B.AvailEvent(did, False, self.kind, origin=self))
-            lock = self._did_locks.get(did)
-            if lock is not None and not lock.locked():
-                self._did_locks.pop(did, None)
         self.bus.publish(B.DEVICES, B.DevicesEvent(self.kind, list(devs), origin=self))
 
     async def set_excluded(self, excluded: Iterable[str]) -> None:
@@ -722,27 +755,41 @@ class CentralMipsTransport(Transport):
         for k in keys:
             self._check(k.did)
 
+        rtt_by_did: dict[str, list[float]] = {}
+
         async def one(k: PropKey) -> PropValue | BaseException:
             # Hub protocol fact (docs/central-protocol.md): reads are serialised per device
             lock = self._did_locks.setdefault(k.did, asyncio.Lock())
+            is_ble_passive = k.did.startswith("blt.") or k.piid >= 1000
+            to = min(self.request_timeout, 1.2) if is_ble_passive else None
+            rtt_box: list[float] = []
             try:
                 async with self._read_inflight, lock:
                     res = await self._request(
                         P.M_GET, P.get_payload(k.did, k.siid, k.piid, local_bus=self._local_bus),
+                        timeout=to, count_error=not is_ble_passive, rtt_out=rtt_box,
                     )
             except TransportError as exc:
                 return exc
             code = P.result_code(res)
+            if code == 0 and rtt_box:
+                rtt_by_did.setdefault(k.did, []).append(rtt_box[0])
             value = res.get("value") if isinstance(res, dict) else None
             return PropValue(key=k, value=value, code=code, source=self.kind)
 
         results = await asyncio.gather(*(one(k) for k in keys))
+        for did, samples in rtt_by_did.items():
+            self._last_op_rtt_ms[did] = statistics.median(samples)
         if keys and all(isinstance(r, BaseException) for r in results):
             raise TransportError(f"get_props failed: {results[0]}")
         out = []
         for k, r in zip(keys, results):
             out.append(r if isinstance(r, PropValue)
                        else PropValue(key=k, value=None, code=CODE_TIMEOUT, source=self.kind))
+        if out and all(o.code in (-4003, -4004) for o in out):
+            raise NotSupported("central_mips: property not supported on hub")
+        if out and all(o.code in (CODE_TIMEOUT, P.CODE_HUB_TIMEOUT, -704042011, -704083036) for o in out):
+            raise TransportError("get_props failed: hub could not reach device")
         return out
 
     async def set_props(self, values: Iterable[PropValue]) -> list[PropValue]:
@@ -752,19 +799,28 @@ class CentralMipsTransport(Transport):
         for v in values:
             self._check(v.key.did)
 
+        rtt_by_did: dict[str, list[float]] = {}
+
         async def one(v: PropValue) -> PropValue:
             k = v.key
+            rtt_box: list[float] = []
             try:
                 res = await self._request(
                     P.M_SET,
                     P.set_payload(k.did, k.siid, k.piid, v.value, self._next_rpc_id(),
                                   local_bus=self._local_bus),
+                    rtt_out=rtt_box,
                 )
             except TransportError:
                 return PropValue(key=k, value=v.value, code=CODE_TIMEOUT, source=self.kind)
-            return PropValue(key=k, value=v.value, code=_set_code(res, k.did), source=self.kind)
+            code = _set_code(res, k.did)
+            if code == 0 and rtt_box:
+                rtt_by_did.setdefault(k.did, []).append(rtt_box[0])
+            return PropValue(key=k, value=v.value, code=code, source=self.kind)
 
         out = list(await asyncio.gather(*(one(v) for v in values)))
+        for did, samples in rtt_by_did.items():
+            self._last_op_rtt_ms[did] = statistics.median(samples)
         if out and all(o.code in (-4003, -4004) for o in out):
             raise NotSupported("central_mips: device not bound to hub")
         if out and all(o.code in (CODE_TIMEOUT, P.CODE_HUB_TIMEOUT, -704042011, -704083036) for o in out):

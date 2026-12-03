@@ -573,9 +573,22 @@ class TransportRouter:
                 if why is not None:
                     why[id(t)].append("demoted_failures")
             elif op == "read" and st is BreakerState.CLOSED and self._push_fresh(t, did):
-                (cloud_pushy if cloud else local_pushy).append(t)
-                if why is not None:
-                    why[id(t)].append("push_fresh")
+                lt = self._latency(t, did, "p50", op) if not cloud else None
+                faster_usable = (
+                    not cloud
+                    and lt is not None
+                    and any(
+                        (lu := self._latency(u, did, "p50", op)) is not None
+                        and lu * self.config.faster_ratio < lt
+                        for u in local_usable
+                    )
+                )
+                if faster_usable:
+                    local_usable.append(t)
+                else:
+                    (cloud_pushy if cloud else local_pushy).append(t)
+                    if why is not None:
+                        why[id(t)].append("push_fresh")
             else:
                 (cloud_usable if cloud else local_usable).append(t)
 
@@ -861,6 +874,11 @@ class TransportRouter:
                         del self._inflight[name]
         now = self._clock()
         ms = (now - t0) * 1000.0
+        pop_rtt = getattr(t, "pop_op_rtt_ms", None)
+        if callable(pop_rtt):
+            wire_ms = pop_rtt(did)
+            if wire_ms is not None:
+                ms = wire_ms
         recovered = br.state is not BreakerState.CLOSED
         br.record_success()
         if recovered:

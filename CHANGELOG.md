@@ -5,6 +5,18 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.13] - 2026-12-03
+
+### Fixed
+
+* **Accurate `central_mips` Per-RPC Latency, Sleepy-BLE Timeout Guard & Push-Path Ranking (`central_mips/transport.py`, `router.py`, `runtime.py`)**:
+  - Raised `TransportError` when `get_props` receives hub timeout codes across all requested keys (`-10006` / `-704042011` / `-704083036`) instead of recording 6s+ timeouts on sleeping BLE remotes as healthy latency, and tightened passive BLE (`blt.*` / `piid >= 1000`) read timeout to `1.2s`.
+  - Measured per-RPC MQTT wire RTT inside `_request()` and exposed `pop_op_rtt_ms(did)` so `Router._attempt` records real single-call device RTT (~4–12 ms for Mesh switches/sensors, ~60–130 ms for routers) instead of summing serialized multi-property read batches + semaphore queue time.
+  - Tuned `CentralMipsTransport` concurrency (`_inflight = Semaphore(16)` preserved in `_connect_once`, `_read_inflight = Semaphore(3)`, `runtime._init_sem = Semaphore(4)`) and deferred initial `B.DEVICES` announcements until `self.state = "connected"` and `_sync_subscriptions()` finish.
+  - Prevented a slower `local_pushy` path (`central_mips`) from overtaking a `> 2x` faster healthy `local_usable` path (`xiaomihub`).
+* **Localized Router Badge Explanations (`badge.py`, `runtime.py`)**:
+  - Extracted localized `text_zh` / `text_en` from `Router.explain()` `reason` dicts in `normalize_explain()` / `route_badge()` instead of stringifying raw Python dicts.
+
 ## [0.1.12] - 2026-12-03
 
 ### Fixed & Improved

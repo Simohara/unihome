@@ -54,6 +54,11 @@ def test_explain_order_wins_and_text_is_kept():
     b = route_badge(row(paths=two), {"order": ["xiaomihub", "cloud_mqtt"], "why": "push, p50 4 ms"})
     assert b["code"] == "router" and b["locality"] == "local"
 
+    reason_obj = {"code": "local_first", "text_en": "Local path xiaomihub, 2.5 ms.", "text_zh": "本地路径本地中枢,通常 2.5 毫秒。"}
+    assert normalize_explain({"order": ["xiaomihub"], "reason": reason_obj}, lang="zh-Hans")["why"] == "本地路径本地中枢,通常 2.5 毫秒。"
+    assert normalize_explain({"order": ["xiaomihub"], "reason": reason_obj}, lang="en")["why"] == "Local path xiaomihub, 2.5 ms."
+    assert route_badge(row(paths=two), {"ops": {"read": {"order": ["xiaomihub"], "reason": reason_obj}}}, lang="zh")["why"] == "本地路径本地中枢,通常 2.5 毫秒。"
+
 
 @pytest.fixture
 async def loaded(hass, harness):

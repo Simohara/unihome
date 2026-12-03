@@ -111,7 +111,7 @@ class UniHomeRuntime:
         self._dirty: set[str] = set()
         self._flush_handle: asyncio.TimerHandle | None = None
         self._tasks: set[asyncio.Task] = set()
-        self._init_sem = asyncio.Semaphore(6)
+        self._init_sem = asyncio.Semaphore(4)
         self.applied_options: dict[str, Any] = dict(entry.options)
         self.pins: dict[str, str] = {}
         self.pending_pins: dict[str, str] = {}   # stored pins whose path cannot reach yet
@@ -1450,7 +1450,7 @@ class UniHomeRuntime:
         surl = spec_page_url(info.model, info.urn)
         if surl:
             row["spec_url"] = surl
-        row["badge"] = bdg.route_badge(row, self.explain(did))
+        row["badge"] = bdg.route_badge(row, self.explain(did), lang=self.language)
         bk = self._bindkey(info, _manual_keys=_manual_keys)
         if bk is not None:
             row["bindkey"] = bk[0]
