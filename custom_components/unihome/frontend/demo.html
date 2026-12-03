@@ -108,7 +108,10 @@ for (let i = 0, extra = Math.max(0, (+qs.get("devices") || 0) - DEVICES.length),
   DEVICES.push(c);
 }
 
-const states = {};
+const states = {
+  "scene.demo_home": { entity_id: "scene.demo_home", state: "scening", attributes: { friendly_name: "回家模式" } },
+  "scene.demo_sleep": { entity_id: "scene.demo_sleep", state: "scening", attributes: { friendly_name: "睡眠关灯" } },
+};
 for (const d of DEVICES) for (const e of d.entities) { states[e.entity_id] = { entity_id: e.entity_id, state: e._state, attributes: e._attr }; delete e._state; delete e._attr; }
 
 let options = {
@@ -356,6 +359,11 @@ function setHass() { panel.hass = { ...hass, states: { ...states } }; }
 async function callService(domain, service, data) {
   if (domain === "unihome") {
     return { response: { ok: true, service, ...data } };
+  }
+  if (domain === "scene" && service === "turn_on") {
+    for (const k of Object.keys(states)) if (k.startsWith("light.")) states[k] = { ...states[k], state: data.entity_id === "scene.demo_sleep" ? "off" : "on" };
+    setHass();
+    return;
   }
   const st = states[data.entity_id]; if (!st) return;
   const map = { turn_on: "on", turn_off: "off", open_cover: "open", close_cover: "closed", stop_cover: st.state, start: "cleaning", pause: "paused", return_to_base: "returning", lock: "locked", unlock: "unlocked", press: st.state };
