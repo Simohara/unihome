@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from unihome.net.engine import cancel_tasks, configure_tcp_socket, safe_close_writer
+from unihome.net.engine import cancel_tasks, configure_tcp_socket, finish_cleanup, safe_close_writer
 
 from . import codec as C
 
@@ -105,7 +105,7 @@ class LinkClient:
             await self._abort(exc)
             raise LinkError(f"connect failed: {type(exc).__name__}") from exc
         except BaseException as exc:
-            await self._abort(exc)
+            await finish_cleanup(self._abort(exc))
             raise
         self._last_rx = time.monotonic()
         self._tasks = [asyncio.create_task(self._read_loop(), name=f"link-rx {self.endpoint.label}")]
@@ -183,7 +183,7 @@ class LinkClient:
                 self._writer.write(C.encode_frame(C.BYE, 0))
             except (OSError, RuntimeError):
                 pass
-        await self._abort(None)
+        await finish_cleanup(self._abort(None))
 
     async def _abort(self, reason: BaseException | None) -> None:
         if self.closed.is_set():

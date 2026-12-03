@@ -38,6 +38,23 @@ def extended_delay(
     return wait
 
 
+def stable_after(max_s: float) -> float:
+    """How long a session must last to count as stable: ``max_s``, kept within 0.2 .. 15 s."""
+    return min(15.0, max(0.2, max_s))
+
+
+def after_session(backoff: Backoff, lasted: float, *, stable_s: float, settle_s: float) -> float:
+    """Delay before reconnecting once a session ended after ``lasted`` seconds.
+
+    A stable session (``lasted >= stable_s``) resets ``backoff`` and returns ``settle_s``; a
+    short one counts as one more failure (a hub that accepts and drops at once is backed off
+    like one that refuses)."""
+    if lasted >= stable_s:
+        backoff.reset()
+        return settle_s
+    return backoff.next()
+
+
 class Backoff:
     def __init__(self, min_s: float, max_s: float, *, factor: float = 2.0, jitter: str = "none",
                  spread: float = 0.2, rng: Callable[[], float] = random.random) -> None:
