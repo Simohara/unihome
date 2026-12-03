@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from unihome.core.bus import AVAILABILITY, DEVICES, EVENT, PROP, EventBus
+from unihome.core.codes import ACTION_AMBIGUOUS_CODES, ACTION_UNSUPPORTED_CODES
 from unihome.core.types import (
     ActionCall,
     DeviceInfo,
@@ -1093,8 +1094,8 @@ class MiioLanTransport(Transport):
         return _normalize_action_result(call.did, result)
 
 
-_ACTION_UNSUPPORTED_CODES = frozenset({-4003, -4004, -32601, -4001, -704042011, -704083036})
-_ACTION_AMBIGUOUS_CODES = frozenset({-10006, -4020, -704220043, -704030013, -704040002, -705201013})
+_ACTION_UNSUPPORTED_CODES = ACTION_UNSUPPORTED_CODES
+_ACTION_AMBIGUOUS_CODES = ACTION_AMBIGUOUS_CODES
 
 
 def _raise_mapped_action_error(did: str, exc: MiioError) -> None:

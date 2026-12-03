@@ -17,6 +17,7 @@ import struct
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from unihome.core.codes import LOCK_ACTIONS
 from unihome.core.entities import EntityDesc, EventRef, Platform, PropRef
 
 from .catalog import Conv, MiRef, Profile, parse_mi
@@ -32,9 +33,6 @@ KETTLE_STATES = {0: "idle", 1: "heat", 2: "cool_down", 3: "warm_up"}
 FINGER_RESULTS = ("match_successful", "match_failed", "timeout", "low_quality",
                   "insufficient_area", "skin_too_dry", "skin_too_wet")
 DOOR_ACTIONS = ("open", "close", "timeout", "knock", "pry", "stuck")
-LOCK_ACTIONS = {0: "unlock_outside", 1: "lock", 2: "anti_lock_on", 3: "anti_lock_off",
-                4: "unlock_inside", 5: "lock_inside", 6: "child_lock_on", 7: "child_lock_off",
-                8: "lock_outside", 15: "abnormal"}
 LOCK_ACTIONS2 = {1: "lock", 2: "unlock", 3: "lock_outside", 8: "enable_away", 9: "disable_away",
                  10: "add_object", 11: "delete_object", 12: "add_object", 13: "delete_object"}
 
