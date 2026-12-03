@@ -277,3 +277,11 @@ async def test_miio_write_plans_codes_order_and_laziness():
     assert [r.value for r in res] == list(range(8)) and all(r.source == t.kind for r in res)
     assert seen == [0, 1, 2, 3, 4, 5, 5, 6]                # each plan is read after the previous call
     assert sent == ["a", "b", "c", "d", "e", "f", "e"]
+
+
+# ------------------------------------------------------------ SGCC statistics series
+def test_sgcc_statistics_match_golden():
+    from tests.dedup3 import sgcc_cases
+
+    want = json.loads((HERE / "golden_sgcc.json").read_text(encoding="utf-8"))
+    assert json.loads(json.dumps(sgcc_cases.build(), ensure_ascii=False)) == want
