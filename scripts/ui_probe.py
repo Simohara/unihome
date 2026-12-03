@@ -3,6 +3,7 @@
 Usage:
     python scripts/ui_probe.py bench   [--devices 500] [--rounds 20] [--frontend DIR]
     python scripts/ui_probe.py survive [--devices 80]   [--pushes 100] [--frontend DIR]
+    python scripts/ui_probe.py layout  [--devices 40]   [--frontend DIR]
 
 Serves the frontend folder (and tests/panel/browser_probe.js) on 127.0.0.1 only, starts one
 headless Chrome with a throw-away profile, talks to it over the DevTools websocket on loopback
@@ -148,7 +149,7 @@ async def _open(b: Browser, port: int, query: str) -> None:
         await asyncio.sleep(0.1)
     else:
         raise RuntimeError("the devices page never painted")
-    await b.eval(f"import('/browser_probe.js').then((m) => (window.__probe = m, true))")
+    await b.eval("import('/browser_probe.js').then((m) => (window.__probe = m, true))")
 
 
 async def run_bench(frontend: Path, devices: int, rounds: int, exe: str) -> dict:
@@ -158,6 +159,18 @@ async def run_bench(frontend: Path, devices: int, rounds: int, exe: str) -> dict
         await b.start()
         await _open(b, port, f"page=devices&lang=en&devices={devices}")
         return await b.eval(f"window.__probe.bench({rounds})")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def run_layout(frontend: Path, devices: int, exe: str) -> dict:
+    srv, port = serve(frontend)
+    b = Browser(exe, "1280,900")
+    try:
+        await b.start()
+        await _open(b, port, f"page=devices&lang=en&devices={devices}")
+        return await b.eval("window.__probe.layoutChanges()")
     finally:
         await b.close()
         srv.shutdown()
@@ -186,7 +199,7 @@ def bench_median(frontend: Path, devices: int, rounds: int, runs: int, exe: str)
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["bench", "survive"])
+    ap.add_argument("mode", choices=["bench", "survive", "layout"])
     ap.add_argument("--devices", type=int, default=0)
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--pushes", type=int, default=100)
@@ -198,6 +211,8 @@ def main() -> None:
     t0 = time.time()
     if a.mode == "bench":
         res = bench_median(Path(a.frontend), a.devices or 500, a.rounds, a.runs, exe)
+    elif a.mode == "layout":
+        res = asyncio.run(run_layout(Path(a.frontend), a.devices or 40, exe))
     else:
         res = asyncio.run(run_survive(Path(a.frontend), a.devices or 80, a.pushes, exe))
     res["seconds"] = round(time.time() - t0, 1)

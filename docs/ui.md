@@ -282,3 +282,18 @@ websocket command set matches this doc and the demo mock, theme-only colours,
 no private LAN or token-like strings, brand PNG sizes, icon map, JS syntax, and a
 Node smoke test that renders every page in both languages, checks escaping, and
 checks that `root_execute` is never sent without the exact confirm word.
+
+## Device pushes patch single cards (R11 ui5)
+
+The devices page is built as a tree (toolbar, chips, one section per room, one keyed grid of cards;
+`_devTree()` in `unihome-panel.js`). When a push or an HA state change arrives, `_paint()` builds the new
+tree, compares it with the last one and edits only the DOM nodes that differ: a changed card is replaced
+in place (matched by device id), a card that is new, gone or moved is inserted, removed or moved, and the
+chips and counters are replaced one by one. The search box is never replaced while its text is already in
+it. Scroll position, focus (the focused control of a replaced card is focused again by position), typed
+text and the open device dialog (a separate `<dialog>`) stay where they are. When the page around the
+cards changes (a room appears or disappears, the banner or chips come and go, language, theme, toast) or a
+patch does not line up, the whole `main` is replaced as before. Other pages are unchanged.
+
+`demo.html?devices=500` adds copies of the sample devices for load tests. `python scripts/ui_probe.py bench|survive|layout`
+drives the demo in a real headless Chrome on 127.0.0.1 (`tests/panel/test_browser_probe.py` runs the last two).

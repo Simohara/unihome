@@ -9,13 +9,13 @@ const frames = (n = 2) => new Promise((r) => { const f = () => (--n <= 0 ? r() :
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 const r2 = (x) => Math.round(x * 100) / 100;
 
-function layout() { const m = root().querySelector("main"); return m ? m.getBoundingClientRect().height : 0; }
+function mainHeight() { const m = root().querySelector("main"); return m ? m.getBoundingClientRect().height : 0; }
 // run the pending paint now (the same _paint the animation frame would run) and force style + layout
 function flush() {
   const p = panel();
   if (p._raf) { cancelAnimationFrame(p._raf); p._raf = 0; }
   p._paint();
-  return layout();
+  return mainHeight();
 }
 const cards = () => [...root().querySelectorAll("article.dev")];
 const tag = () => { for (const a of cards()) a.__keep = 1; };
@@ -54,6 +54,40 @@ function makePushes() {
     },
   };
   return PUSHES;
+}
+
+// the patched page must equal a from-scratch repaint (the typed search text lives in the input, not in the attribute)
+const norm = (h) => h.replace(/(<input type="search"[^>]*?) value="[^"]*"/g, "$1").replace(/>\s+</g, "><").trim();
+async function sameAsFull(label) {
+  const p = panel();
+  await frames(2);
+  const patched = norm(root().querySelector("main").innerHTML);
+  p._lastHtml = ""; p._dtree = null;
+  flush();
+  const full = norm(root().querySelector("main").innerHTML);
+  return patched === full ? "" : `${label}: patched page differs from a full repaint`;
+}
+
+// layout changes (a new room, a removed device, a room change, a whole new list) fall back to a full repaint
+export async function layoutChanges() {
+  const p = panel();
+  const fails = [];
+  const first = p._s.devices[0];
+  const step = async (label, fn) => { fn(); const bad = await sameAsFull(label); if (bad) fails.push(bad); };
+  await step("new device in a new room", () => p._onPush({ event: "device", data: { ...first, did: "999001", name: "新设备", room: "新房间", entities: [] } }));
+  await step("new device in an old room", () => p._onPush({ event: "device", data: { ...first, did: "999002", name: "另一个", entities: [] } }));
+  await step("device changes room", () => p._onPush({ event: "device", data: { did: "999002", room: "新房间" } }));
+  await step("device removed", () => p._onPush({ event: "device", data: { did: "999001", removed: true } }));
+  await step("last device of a room removed", () => p._onPush({ event: "device", data: { did: "999002", removed: true } }));
+  await step("device renamed (card order)", () => p._onPush({ event: "device", data: { did: first.did, name: "Zzz 最后" } }));
+  await step("whole list replaced, reversed", () => p._onPush({ event: "devices", data: { devices: [...p._s.devices].reverse(), rooms: [] } }));
+  const q = root().querySelector('input[data-bind="q"]');
+  await step("search text", () => { q.value = "灯"; q.dispatchEvent(new Event("input", { bubbles: true })); });
+  await step("search text cleared", () => { q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); });
+  await step("room chip", () => { const c = root().querySelector('.chips.rooms button[data-a="room"][data-v]:not([data-v=""])'); if (c) c.click(); });
+  await step("room chip off", () => { const c = root().querySelector('.chips.rooms button.on'); if (c) c.click(); });
+  await step("online flips", () => { for (let i = 0; i < 5; i++) makePushes().online(); });
+  return { layout_failures: fails, layout_steps: 12 };
 }
 
 export async function bench(rounds = 20) {
@@ -171,6 +205,8 @@ export async function survive(pushes = 100) {
   });
   res.dialog_failures = B.fails;
   res.dialog_open_after = dlg.open;
-  res.ok = !A1.fails.length && !A2.fails.length && !B.fails.length && dlg.open;
+  const eq = await sameAsFull("after the pushes");
+  res.same_as_full_repaint = !eq;
+  res.ok = !A1.fails.length && !A2.fails.length && !B.fails.length && dlg.open && !eq;
   return res;
 }
