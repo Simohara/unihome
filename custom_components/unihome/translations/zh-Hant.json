@@ -308,20 +308,20 @@
       }
     },
     "ai_command": {
-      "name": "AI command",
-      "description": "Admins only: give UniHome AI a command in plain words. It acts only on devices you allowed for AI; locks, doors, valves, heaters, cooking appliances, alarm panels and cameras wait for a confirm in the UniHome panel. Returns the plan.",
+      "name": "AI 指令",
+      "description": "僅限管理員：用一句話讓 UniHome AI 執行操作。只作用於允許 AI 控制的裝置；門鎖、門窗、閥門、暖氣與烹飪裝置、警報器和攝影機需要在 UniHome 頁面確認。回傳執行計畫。",
       "fields": {
         "text": {
-          "name": "Text",
-          "description": "What to do, in plain words"
+          "name": "內容",
+          "description": "要做什麼，用一句話說明"
         },
         "dry_run": {
-          "name": "Dry run",
-          "description": "Only plan; run nothing"
+          "name": "僅預覽",
+          "description": "只產生計畫，不執行"
         },
         "language": {
-          "name": "Language",
-          "description": "Answer language, e.g. zh-Hans or en; empty = Home Assistant's language"
+          "name": "語言",
+          "description": "回答語言，例如 zh-Hans 或 en；留空 = Home Assistant 的語言"
         }
       }
     }
