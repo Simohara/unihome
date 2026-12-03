@@ -21,13 +21,24 @@ async def _setup(harness):
 async def test_empty_boot_batch_spawns_no_task(hass, harness):
     rt = await _setup(harness)
     reads = rt.supervisor.reads
+    # setup's own path connects may still have a batch queued; under load it fired inside
+    # this test and was taken for the boot batch. Start from an empty queue.
+    if reads._handle is not None:
+        reads._handle.cancel()
+        reads._handle = None
+    reads._pending.clear()
+    reads._pending_boot.clear()
     spawned = []
     real = rt._spawn
     rt._spawn = lambda coro: (spawned.append(coro), real(coro))
     for did in ("1001", "1002"):
         reads.mark_read(did)                      # the initial read just happened
     reads.request(["1001", "1002"], delay=0, boot=True)
-    await asyncio.sleep(0.02)
+    for _ in range(100):                          # the delay-0 timer fires on a coming loop turn
+        if reads._handle is None:
+            break
+        await asyncio.sleep(0)
+    await hass.async_block_till_done()
     assert spawned == []
     assert not reads._pending and not reads._pending_boot and reads._handle is None
     assert reads.reads == 0
