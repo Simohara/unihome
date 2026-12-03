@@ -60,8 +60,8 @@ _SECTIONS = {
 ZH_PORT, ZH_GW = 0, 0             # 0 = protocol default (UDP 43708 / TCP 9999), gw 0 on B17
 ZH_TRANSPORTS = ("udp", "tcp")
 _ZH_TRANSPORT_OPTS = [
-    {"value": "udp", "label": _l("UDP 直连 (43708, 推荐)", "UDP direct (43708, recommended)")},
-    {"value": "tcp", "label": _l("TCP 长连接 (9999)", "TCP persistent (9999)")},
+    {"value": "udp", "label": _all(_l("UDP 直连 (43708, 推荐)", "UDP direct (43708, recommended)"), "opt.udp")},
+    {"value": "tcp", "label": _all(_l("TCP 长连接 (9999)", "TCP persistent (9999)"), "opt.tcp")},
 ]
 
 _TRI_OPTS = [{"value": "auto", "label": _all(_l("自动", "Auto"), "opt.auto")},
