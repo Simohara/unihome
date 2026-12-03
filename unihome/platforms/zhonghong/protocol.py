@@ -1,0 +1,231 @@
+"""ZhongHong (中宏/中弘) VRF gateway wire format, written from protocol facts only.
+
+Facts come from reading the Apache-2.0 driver ``zhong-hong-hvac`` 1.0.21 (crhan /
+azureology ``ZhongHongHVAC``) and Home Assistant's ``zhong_hong`` platform. No code is
+copied; see ``docs/zhonghong.md`` for the fact list and the licence note.
+
+Every frame on the TCP socket (default port 9999) is::
+
+    gateway | function | control | count | payload ... | checksum
+
+``checksum`` is the sum of every byte before it, modulo 256. ``function`` picks the
+payload layout:
+
+* ``0x50`` status. ``control`` 0x01 one unit, 0x0F several, 0xFF all: ``count`` records
+  of 10 bytes ``outdoor, indoor, power, target, mode, fan, room, error, -, -``.
+  ``control`` 0x02 (bus list): ``count`` records of 3 bytes ``outdoor, indoor, online``.
+* ``0x31`` power, ``0x32`` target temperature, ``0x33`` mode, ``0x34`` fan speed: the new
+  value sits in ``control``; the payload is ``count`` 2-byte unit addresses. The gateway
+  echoes a write back byte for byte, then pushes a status frame once the unit changed.
+
+Requests the client sends use the same header; a query for "every unit" puts 0xFF in
+``count`` and one 2-byte address ``FF FF`` as payload. Requests are never received, so
+the reader below only has to understand what the gateway sends.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+DEFAULT_PORT = 9999
+DEFAULT_GATEWAY_ADDR = 1
+
+FN_STATUS = 0x50
+FN_POWER = 0x31
+FN_TARGET = 0x32
+FN_MODE = 0x33
+FN_FAN = 0x34
+CONTROL_FUNCTIONS = frozenset({FN_POWER, FN_TARGET, FN_MODE, FN_FAN})
+
+ST_ONE = 0x01
+ST_BUS = 0x02
+ST_SOME = 0x0F
+ST_ALL = 0xFF
+_STATUS_RECORD = {ST_ONE: 10, ST_SOME: 10, ST_ALL: 10, ST_BUS: 3}
+_ADDR_RECORD = 2
+
+#: mode byte -> name, as the gateway reports it
+MODES: dict[int, str] = {0x01: "cool", 0x02: "dry", 0x04: "fan_only", 0x08: "heat"}
+#: fan byte -> name, slowest first
+FANS: dict[int, str] = {0x04: "low", 0x05: "medium_low", 0x02: "medium", 0x03: "medium_high",
+                        0x01: "high"}
+TEMP_MIN = 16
+TEMP_MAX = 30
+
+HEADER_LEN = 4
+#: largest frame we accept: 255 status records plus header and checksum
+MAX_FRAME = HEADER_LEN + 10 * 255 + 1
+
+
+class ZhongHongProtocolError(ValueError):
+    """A frame could not be built or understood."""
+
+
+def checksum(data: bytes | bytearray) -> int:
+    return sum(data) & 0xFF
+
+
+def _byte(v: int, what: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 0xFF:
+        raise ZhongHongProtocolError(f"{what} must be a byte, got {v!r}")
+    return v
+
+
+def build(gateway: int, function: int, control: int, count: int, payload: bytes = b"") -> bytes:
+    head = bytes((_byte(gateway, "gateway"), _byte(function, "function"),
+                  _byte(control, "control"), _byte(count, "count")))
+    body = head + bytes(payload)
+    return body + bytes((checksum(body),))
+
+
+def query_all(gateway: int) -> bytes:
+    """Status of every unit; also the idle health probe."""
+    return build(gateway, FN_STATUS, ST_ALL, 0xFF, b"\xff\xff")
+
+
+def query_bus(gateway: int) -> bytes:
+    """Which indoor units are on the gateway's bus."""
+    return build(gateway, FN_STATUS, ST_BUS, 0xFF, b"\xff\xff")
+
+
+def query_one(gateway: int, outdoor: int, indoor: int) -> bytes:
+    return build(gateway, FN_STATUS, ST_ONE, 1, bytes((_byte(outdoor, "outdoor"),
+                                                       _byte(indoor, "indoor"))))
+
+
+def command(gateway: int, function: int, value: int, outdoor: int, indoor: int) -> bytes:
+    """One write to one unit; ``value`` is the raw power/target/mode/fan byte."""
+    if function not in CONTROL_FUNCTIONS:
+        raise ZhongHongProtocolError(f"not a control function: 0x{function:02x}")
+    return build(gateway, function, value, 1, bytes((_byte(outdoor, "outdoor"),
+                                                     _byte(indoor, "indoor"))))
+
+
+# ------------------------------------------------------------------ decoded frames
+
+@dataclass(frozen=True, slots=True)
+class UnitStatus:
+    outdoor: int
+    indoor: int
+    on: bool
+    target: int
+    mode: int
+    fan: int
+    room: int
+    error: int
+
+    @property
+    def addr(self) -> tuple[int, int]:
+        return (self.outdoor, self.indoor)
+
+
+@dataclass(frozen=True, slots=True)
+class UnitPresence:
+    outdoor: int
+    indoor: int
+    online: int
+
+    @property
+    def addr(self) -> tuple[int, int]:
+        return (self.outdoor, self.indoor)
+
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    gateway: int
+    function: int
+    control: int
+    count: int
+    payload: bytes
+
+    @property
+    def raw(self) -> bytes:
+        return build(self.gateway, self.function, self.control, self.count, self.payload)
+
+    def statuses(self) -> list[UnitStatus]:
+        if self.function != FN_STATUS or self.control == ST_BUS:
+            return []
+        p = self.payload
+        return [UnitStatus(p[i], p[i + 1], bool(p[i + 2] & 1), p[i + 3], p[i + 4], p[i + 5],
+                           p[i + 6], p[i + 7])
+                for i in range(0, len(p) - 9, 10)]
+
+    def presence(self) -> list[UnitPresence]:
+        if self.function != FN_STATUS or self.control != ST_BUS:
+            return []
+        p = self.payload
+        return [UnitPresence(p[i], p[i + 1], p[i + 2]) for i in range(0, len(p) - 2, 3)]
+
+    def addresses(self) -> list[tuple[int, int]]:
+        if self.function not in CONTROL_FUNCTIONS:
+            return []
+        p = self.payload
+        return [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)]
+
+
+def payload_len(function: int, control: int, count: int) -> int | None:
+    """Payload size the gateway sends for this header, None when the header is unknown."""
+    if function == FN_STATUS:
+        rec = _STATUS_RECORD.get(control)
+        return None if rec is None else rec * count
+    if function in CONTROL_FUNCTIONS:
+        return _ADDR_RECORD * count
+    return None
+
+
+class FrameReader:
+    """Stream decoder. Feed raw socket bytes, get whole checked frames back.
+
+    Garbage, unknown headers and bad checksums cost one byte each (the reader slides
+    forward to resynchronise). The buffer never holds more than one maximum frame.
+    """
+
+    __slots__ = ("_buf", "dropped", "gateway")
+
+    def __init__(self, gateway: int | None = None) -> None:
+        self._buf = bytearray()
+        self.gateway = gateway
+        self.dropped = 0          # bytes skipped while resynchronising
+
+    @property
+    def pending(self) -> int:
+        return len(self._buf)
+
+    def resync(self) -> list[Frame]:
+        """Give up on a head frame that never completed (a corrupt length byte): skip one
+        byte and decode what follows. The client calls this when bytes sit idle too long."""
+        if self._buf:
+            del self._buf[:1]
+            self.dropped += 1
+        return list(self._drain())
+
+    def feed(self, data: bytes) -> list[Frame]:
+        self._buf += data
+        return list(self._drain())
+
+    def _drain(self) -> Iterator[Frame]:
+        buf = self._buf
+        while len(buf) >= HEADER_LEN + 1:
+            gw, fn, ctl, n = buf[0], buf[1], buf[2], buf[3]
+            if (fn == FN_STATUS and n == 0xFF and len(buf) >= 7 and buf[4] == buf[5] == 0xFF
+                    and buf[6] == checksum(buf[:6])):
+                del buf[:7]               # one of our "every unit" queries reflected back
+                continue
+            plen = payload_len(fn, ctl, n)
+            if plen is None or n == 0 or (self.gateway is not None and gw != self.gateway):
+                del buf[:1]
+                self.dropped += 1
+                continue
+            total = HEADER_LEN + plen + 1
+            if len(buf) < total:
+                break
+            if checksum(buf[:total - 1]) != buf[total - 1]:
+                del buf[:1]
+                self.dropped += 1
+                continue
+            frame = Frame(gw, fn, ctl, n, bytes(buf[HEADER_LEN:total - 1]))
+            del buf[:total]
+            yield frame
+        if len(buf) > MAX_FRAME:          # cannot happen with the length rules; belt and braces
+            self.dropped += len(buf)
+            buf.clear()

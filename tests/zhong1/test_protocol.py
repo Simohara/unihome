@@ -1,0 +1,167 @@
+"""ZhongHong frame layout, stream decoding and the climate converter (pure, no sockets)."""
+from __future__ import annotations
+
+import pytest
+
+from unihome.core.entities import Platform as EP
+from unihome.core.entities import build_entities
+from unihome.core.spec import parse_spec
+from unihome.core.types import PropKey, PropValue
+from unihome.platforms.zhonghong import SPEC_DOC, ZhongHongConverter
+from unihome.platforms.zhonghong import converter as C
+from unihome.platforms.zhonghong import protocol as P
+
+from .fake_gateway import FakeUnit, bus_frame, status_frame
+
+
+def test_requests_are_header_payload_and_sum_checksum() -> None:
+    assert P.query_all(1) == bytes([0x01, 0x50, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D])
+    assert P.query_bus(1) == bytes([0x01, 0x50, 0x02, 0xFF, 0xFF, 0xFF, 0x50])
+    assert P.query_one(1, 1, 2) == bytes([0x01, 0x50, 0x01, 0x01, 0x01, 0x02, 0x56])
+    # power on for unit 1-3 on gateway 1
+    assert P.command(1, P.FN_POWER, 1, 1, 3) == bytes([0x01, 0x31, 0x01, 0x01, 0x01, 0x03, 0x38])
+    assert P.command(2, P.FN_TARGET, 26, 1, 1)[-1] == (2 + 0x32 + 26 + 1 + 1 + 1) & 0xFF
+
+
+@pytest.mark.parametrize("bad", [
+    lambda: P.command(1, 0x99, 1, 1, 1),
+    lambda: P.command(1, P.FN_POWER, 256, 1, 1),
+    lambda: P.command(1, P.FN_POWER, 1, -1, 1),
+    lambda: P.build(1, P.FN_STATUS, True, 1),
+])
+def test_builders_reject_non_bytes(bad) -> None:
+    with pytest.raises(P.ZhongHongProtocolError):
+        bad()
+
+
+def test_status_frame_split_byte_by_byte_decodes_once() -> None:
+    units = [FakeUnit(1, 1, on=1, target=22, mode=0x08, fan=0x02, room=19),
+             FakeUnit(1, 2, on=0, target=26, mode=0x01, fan=0x01, room=28, error=5)]
+    data = status_frame(1, P.ST_ALL, units)
+    r = P.FrameReader(1)
+    got = []
+    for b in data:
+        got += r.feed(bytes([b]))
+    assert len(got) == 1 and r.pending == 0
+    st = got[0].statuses()
+    assert [s.addr for s in st] == [(1, 1), (1, 2)]
+    assert st[0].on is True and st[0].target == 22 and st[0].mode == 0x08 and st[0].room == 19
+    assert st[1].on is False and st[1].error == 5
+    assert got[0].presence() == [] and got[0].addresses() == []
+
+
+def test_power_byte_is_read_modulo_two() -> None:
+    f = P.FrameReader().feed(status_frame(1, P.ST_ONE, [FakeUnit(1, 1, on=3)]))[0]
+    assert f.statuses()[0].on is True
+
+
+def test_bus_list_and_control_echo() -> None:
+    r = P.FrameReader(1)
+    frames = r.feed(bus_frame(1, [FakeUnit(1, 1), FakeUnit(2, 7)]) + P.command(1, P.FN_MODE, 4, 2, 7))
+    assert [p.addr for p in frames[0].presence()] == [(1, 1), (2, 7)]
+    assert frames[0].statuses() == []
+    assert frames[1].function == P.FN_MODE and frames[1].control == 4
+    assert frames[1].addresses() == [(2, 7)]
+
+
+def test_garbage_bad_checksum_and_other_gateway_are_skipped() -> None:
+    good = status_frame(1, P.ST_ONE, [FakeUnit(1, 1, on=1)])
+    bad = bytearray(good)
+    bad[-1] ^= 0xFF
+    other = status_frame(9, P.ST_ONE, [FakeUnit(1, 1)])
+    r = P.FrameReader(1)
+    out = r.feed(b"\x00\x13\x37" + bytes(bad) + other + good)
+    assert len(out) == 1 and out[0].statuses()[0].on is True
+    assert r.dropped > 0 and r.pending == 0
+
+
+def test_own_query_reflected_back_is_ignored() -> None:
+    good = status_frame(1, P.ST_ONE, [FakeUnit(1, 1)])
+    r = P.FrameReader(1)
+    assert len(r.feed(P.query_all(1) + good)) == 1
+    assert r.pending == 0
+
+
+def test_stalled_half_frame_resyncs() -> None:
+    r = P.FrameReader(1)
+    # header claims 200 status records that never come; then a good frame
+    junk = bytes([1, P.FN_STATUS, P.ST_ALL, 200, 0, 0])
+    good = status_frame(1, P.ST_ONE, [FakeUnit(3, 4)])
+    assert r.feed(junk + good) == []
+    out: list[P.Frame] = []
+    for _ in range(len(junk)):
+        out += r.resync()
+        if out:
+            break
+    assert [s.addr for s in out[0].statuses()] == [(3, 4)]
+
+
+def test_zero_count_and_unknown_control_are_noise() -> None:
+    r = P.FrameReader()
+    assert r.feed(P.build(1, P.FN_STATUS, 0x07, 1, b"\x00" * 10)) == []
+    assert r.feed(P.build(1, P.FN_STATUS, P.ST_ONE, 0)) == []
+
+
+# ------------------------------------------------------------------ converter
+
+def test_status_values_and_unknown_bytes() -> None:
+    st = P.UnitStatus(1, 2, True, 23, 0x04, 0x05, 25, 0)
+    v = C.status_values(st)
+    assert v == {C.ON: True, C.MODE: 4, C.TARGET: 23, C.FAULT: 0, C.FAN: 5, C.ROOM: 25.0}
+    odd = C.status_values(P.UnitStatus(1, 2, False, 0, 0x10, 0x00, 25, 0))
+    assert odd[C.MODE] is None and odd[C.FAN] is None and odd[C.TARGET] is None
+
+
+def test_encode_value_rules() -> None:
+    assert C.encode_value(C.ON, True) == (P.FN_POWER, 1)
+    assert C.encode_value(C.ON, "off") == (P.FN_POWER, 0)
+    assert C.encode_value(C.TARGET, 22.6) == (P.FN_TARGET, 23)
+    assert C.encode_value(C.TARGET, 40) == (P.FN_TARGET, 30)
+    assert C.encode_value(C.TARGET, 3) == (P.FN_TARGET, 16)
+    assert C.encode_value(C.MODE, 8) == (P.FN_MODE, 8)
+    assert C.encode_value(C.FAN, 3) == (P.FN_FAN, 3)
+    for prop, v in ((C.MODE, 3), (C.FAN, 9), (C.MODE, 1.5), (C.TARGET, "x"), (C.ROOM, 1),
+                    (C.FAULT, 0), (C.MODE, True)):
+        with pytest.raises(ValueError):
+            C.encode_value(prop, v)
+
+
+def test_did_round_trip() -> None:
+    for key in ("10.0.0.9_1", "fe80::1_2", "my-gw"):
+        did = C.make_did(key, 3, 17)
+        assert C.parse_did(did) == (key, 3, 17)
+    for bad in ("haier:x", "zhonghong:k:1", "zhonghong:k:a-b", "zhonghong:k:1-999", 5, "zhonghong:1-1"):
+        assert C.parse_did(bad) is None
+
+
+def test_spec_builds_one_climate_with_modes_fans_and_range() -> None:
+    ents = build_entities(parse_spec(SPEC_DOC), C.MODEL)
+    clim = [e for e in ents if e.platform == EP.CLIMATE]
+    assert len(clim) == 1
+    e = clim[0]
+    assert set(e.props) == {"on", "mode", "target_temperature", "current_temperature", "fan_level"}
+    assert e.options["temp_range"] == (16.0, 30.0, 1.0)
+    assert e.options["hvac_modes"] == ["Cool", "Dry", "Fan", "Heat"]
+    assert e.options["fan_modes"] == ["Low", "Medium Low", "Medium", "Medium High", "High"]
+    assert not e.disabled
+
+
+def test_converter_decode_and_encode() -> None:
+    conv = ZhongHongConverter()
+    info = C.device_info("gw", 1, 2)
+    pvs, evs = conv.decode(P.UnitStatus(1, 2, True, 20, 1, 1, 21, 0), device=info)
+    assert evs == [] and {(p.key.siid, p.key.piid) for p in pvs} == set(C.ALL_PROPS)
+    assert all(p.key.did == info.did for p in pvs)
+    assert conv.decode("nonsense") == ([], [])
+    frame = P.FrameReader().feed(status_frame(1, P.ST_ALL, [FakeUnit(1, 2), FakeUnit(1, 3)]))[0]
+    assert len(conv.decode(frame, device=info)[0]) == 12
+    cmds = conv.encode_set(info.did, [PropValue(PropKey(info.did, 2, 1), True),
+                                      PropValue(PropKey(info.did, 3, 1), 2)])
+    assert cmds == [(P.FN_POWER, 1, 1, 2), (P.FN_FAN, 2, 1, 2)]
+    assert conv.encode_get(info.did, []) == (1, 2)
+    with pytest.raises(ValueError):
+        conv.encode_set("x", [])
+    with pytest.raises(ValueError):
+        conv.encode_get("x", [])
+    with pytest.raises(ValueError):
+        conv.encode_action(None)  # type: ignore[arg-type]
