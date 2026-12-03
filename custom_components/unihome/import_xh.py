@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 
 from unihome.account_providers import mijia_root_from
 from unihome.transports.cloud.regions import REGIONS
@@ -43,6 +44,7 @@ DEFAULT_HA_OAUTH_REDIRECT = "http://homeassistant.local:8123"
 _MAX_CONFIG_BYTES = 256 * 1024
 _MAX_CERT_BYTES = 64 * 1024
 _DICT_NAME_RE = re.compile(r"^([0-9]{4,20})_([a-z0-9]{2,8})\.dict$")
+_UID_RE = re.compile(r"^[0-9]{4,20}$")
 
 
 @dataclass(slots=True)
@@ -163,6 +165,17 @@ def _extract_cn(cert_pem: bytes) -> str:
         return ""
 
 
+def _cert_key_pair(cert_pem: bytes, key_pem: bytes) -> bool:
+    """True when the PEM private key belongs to the PEM certificate."""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_pem)
+        key = serialization.load_pem_private_key(key_pem, password=None)
+        fmt = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        return cert.public_key().public_bytes(*fmt) == key.public_key().public_bytes(*fmt)
+    except Exception:
+        return False
+
+
 def discover_xiaomi_home_storage(
     config_dir: str | Path,
     *,
@@ -182,7 +195,8 @@ def discover_xiaomi_home_storage(
     candidates: list[tuple[str, str, Path]] = []
     hint_uid = str(meta.get("uid") or "").strip()
     hint_region = str(meta.get("cloud_server") or "").strip().lower()
-    if hint_uid and hint_region in REGIONS:
+    # The uid becomes part of file names: apply the same check as the glob path below.
+    if _UID_RE.fullmatch(hint_uid) and hint_region in REGIONS:
         p = cfg_dir / f"{hint_uid}_{hint_region}.dict"
         if p.is_file():
             candidates.append((hint_uid, hint_region, p))
@@ -223,6 +237,9 @@ def discover_xiaomi_home_storage(
         central_cn = ""
         central_client_id = virtual_did
 
+        if cert_raw and key_raw and not _cert_key_pair(cert_raw, key_raw):
+            _LOG.debug("ignoring xiaomi_home central cert: the key does not belong to the certificate")
+            cert_raw = key_raw = None
         if cert_raw and key_raw:
             cn = _extract_cn(cert_raw)
             if cn:
