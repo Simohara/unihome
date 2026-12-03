@@ -104,6 +104,7 @@ class CentralMipsTransport(Transport):
         self._browser: mdns.Browser = browser if browser is not None else OneShotBrowser()
         self._ssh_bridge_factory = ssh_bridge_factory
         self._ssh_bridge: CentralSshBridge | None = None
+        self._starting_bridge: CentralSshBridge | None = None
         self.channel: str | None = None
         self._host, self._port = cfg.host, cfg.port
         self._home_mid = bytes.fromhex(cfg.home_mid_hex) if cfg.home_mid_hex else None
@@ -328,6 +329,21 @@ class CentralMipsTransport(Transport):
         return hub.address, self._port or hub.port
 
     async def _connect_once(self) -> None:
+        """One connection attempt. An SSH fast-link started by it is stopped if the attempt does
+        not finish (cancelled by stop()/reload, or any error before the link is handed over);
+        otherwise its ssh/socat child would outlive the transport (R9 R1)."""
+        self._starting_bridge = None
+        try:
+            await self._connect_attempt()
+        except BaseException:
+            bridge, self._starting_bridge = self._starting_bridge, None
+            if bridge is not None and bridge is not self._ssh_bridge:
+                with contextlib.suppress(Exception):
+                    await bridge.stop()
+            raise
+        self._starting_bridge = None
+
+    async def _connect_attempt(self) -> None:
         self._cert_gen = getattr(self.cert_provider, "generation", None)
         ssh_cfg = CentralSshConfig.from_dict(self.config.ssh) if self.config.ssh else None
         use_ssh = bool(ssh_cfg and ssh_cfg.enabled and ssh_cfg.host)
@@ -346,6 +362,7 @@ class CentralMipsTransport(Transport):
                     if self._ssh_bridge_factory is not None
                     else CentralSshBridge(ssh_cfg)
                 )
+                self._starting_bridge = bridge
                 host, port = await bridge.start()
                 use_tls = bridge.use_tls
                 channel = bridge.active_mode or "ssh_tunnel"

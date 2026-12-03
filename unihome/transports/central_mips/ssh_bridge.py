@@ -91,6 +91,10 @@ class CentralSshConfig:
     lan_port: int = 18889            # used only when mode == "lan_direct"
     plaintext: bool = True
     connect_timeout: float = 8.0
+    # Host-key store owned by UniHome (HA: <config>/.storage/...). Empty = ssh's default
+    # ~/.ssh/known_hosts, which is often missing or not writable inside the HA container; then
+    # ``accept-new`` cannot record the key and every connection trusts whatever key it is shown.
+    known_hosts: str = ""
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> CentralSshConfig:
@@ -116,6 +120,9 @@ class CentralSshConfig:
         kp = str(self.key_path or "").strip()
         if kp.startswith("-"):
             raise ValueError("invalid key_path")
+        kh = str(self.known_hosts or "").strip()
+        if kh and (not os.path.isabs(kh) or any(c in kh for c in '\r\n"')):
+            raise ValueError("invalid known_hosts path")
         return CentralSshConfig(
             enabled=bool(self.enabled),
             host=host,
@@ -128,6 +135,7 @@ class CentralSshConfig:
             lan_port=lport,
             plaintext=bool(self.plaintext),
             connect_timeout=max(2.0, min(float(self.connect_timeout), 30.0)),
+            known_hosts=kh,
         )
 
 
@@ -261,6 +269,11 @@ def _base_ssh_argv(cfg: CentralSshConfig) -> list[str]:
         "-p", str(cfg.port),
         "-o", f"ConnectTimeout={int(cfg.connect_timeout)}",
         "-o", "StrictHostKeyChecking=accept-new",
+    ]
+    if cfg.known_hosts:
+        # quoted for paths with spaces; "%" would otherwise be read as an ssh token
+        argv += ["-o", 'UserKnownHostsFile="{}"'.format(cfg.known_hosts.replace("%", "%%"))]
+    argv += [
         "-o", "HostKeyAlgorithms=+ssh-rsa",
         "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
         "-o", "ServerAliveInterval=15",
