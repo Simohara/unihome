@@ -54,6 +54,8 @@ class LegacyAuth(_SessionOwner):
     """Session state for the legacy cloud. Password is held only in memory and
     only if the caller passes it; the store keeps ``ssecurity`` + ``serviceToken``."""
 
+    _TOKEN_KIND = "legacy"
+
     def __init__(
         self,
         endpoints: CloudEndpoints,
@@ -77,13 +79,6 @@ class LegacyAuth(_SessionOwner):
         self.user_agent = (
             f"Android-7.1.1-1.0.0-ONEPLUS A3010-136-{self.client_id} APP/xiaomi.smarthome APPV/62830"
         )
-
-    async def _load(self) -> None:
-        if not self._loaded:
-            data = await self.store.load()
-            if data and data.get("kind") == "legacy":
-                self._token = data
-            self._loaded = True
 
     async def session_token(self, *, relogin: bool = False, failed_token: str | None = None) -> dict[str, Any]:
         async with self._lock:
