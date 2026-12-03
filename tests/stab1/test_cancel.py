@@ -130,6 +130,11 @@ def test_miio_lan(phase, monkeypatch):
 
     from ..ha.conftest import FAKE_TOKEN
 
+    async def no_broadcast(self, *a, **kw):        # never broadcast HELLO onto a real LAN
+        return 0
+
+    monkeypatch.setattr(MiioLanTransport, "rediscover_stale", no_broadcast)
+
     async def main(loop):
         dev = DeviceInfo(did="901", model="fake.plug.v1", ip="127.0.0.1", token=FAKE_TOKEN)
         return await cancel_sweep(loop, lambda: MiioLanTransport(EventBus(), devices=[dev], bind_host="127.0.0.1", subscribe=True), phase=phase.removeprefix("strict-"), strict=phase.startswith("strict"))

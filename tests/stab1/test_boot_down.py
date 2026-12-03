@@ -144,3 +144,62 @@ def test_xiaomihub_link_and_broker_down_at_boot_then_up(sockdir, monkeypatch):
     assert iters < 3600 / 0.2, iters               # link loop: socket missing -> backoff, not a spin
     assert mqtt_wait <= 120 * 1.2 + 10 and link_wait <= 30 * 1.2 + 2, (mqtt_wait, link_wait)
     assert end.within(base), (base, end)
+
+
+def test_miio_lan_device_silent_at_boot_then_answers(monkeypatch):
+    from unihome.core.bus import AVAILABILITY
+    from unihome.transports.miio_lan import push as PU
+    from unihome.transports.miio_lan.transport import MiioLanTransport
+
+    from ..miio.fake_device import FakeDevice
+    from ..miio.test_transport import info
+
+    class Dev(FakeDevice):
+        def datagram_received(self, data, addr):
+            self.seen.append(asyncio.get_running_loop().time())
+            if self.silent:
+                return
+            if PU.is_probe(data):
+                self.udp.sendto(PU.build_probe_reply(self.hdr_did, self.stamp), addr)
+                return
+            super().datagram_received(data, addr)
+
+    async def no_broadcast(self, *a, **kw):        # never broadcast HELLO onto a real LAN
+        return 0
+
+    monkeypatch.setattr(MiioLanTransport, "rediscover_stale", no_broadcast)
+
+    async def main(loop):
+        dev = await Dev.create()
+        dev.seen = []
+        dev.silent = True
+        bus = EventBus()
+        avail = []
+        bus.subscribe(AVAILABILITY, avail.append)
+        base = Snap.take(loop)
+        t = MiioLanTransport(bus, [info(dev, "901")], bind_host="127.0.0.1", subscribe=True)
+        await t.start()
+        it0 = loop.iterations
+        await asyncio.sleep(2 * 3600)
+        iters = loop.iterations - it0
+        probes = list(dev.seen)
+        dev.silent = False
+        t_up = loop.time()
+        while not (avail and avail[-1][1]) and loop.time() - t_up < 900:
+            await asyncio.sleep(1)
+        waited = loop.time() - t_up
+        await t.stop()
+        dev.close()
+        await settle()
+        return probes, iters, waited, avail[-1] if avail else None, base, Snap.take(loop)
+
+    probes, iters, waited, last, base, end = run(main, monkeypatch=monkeypatch)
+    assert last is not None and last[1] is True, (waited, last)
+    # bursts of 4 probes 5 s apart, bursts at most 300 s apart
+    bursts = [b for a, b in zip(probes, probes[1:]) if b - a > 6]
+    assert len(probes) <= 2 * 3600 / 300 * 4 + 40, len(probes)
+    assert len(bursts) >= 2 * 3600 / 300 - 2, len(bursts)
+    assert max(b - a for a, b in zip(probes, probes[1:])) <= 300 + 5 + 1      # sleep + probe wait
+    assert iters < len(probes) * 40, (iters, len(probes))
+    assert waited <= 300 + 25, waited
+    assert end.within(base), (base, end)
