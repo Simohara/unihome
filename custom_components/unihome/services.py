@@ -96,7 +96,7 @@ def get_runtime(hass: HomeAssistant) -> Any:
     raise HomeAssistantError("UniHome is not loaded")
 
 
-def _int(data: dict, key: str) -> int:
+def _int(data: dict, key: str, *, upper: int = 1000) -> int:
     v = data.get(key)
     if isinstance(v, bool):
         raise HomeAssistantError(f"{key} must be an integer")
@@ -104,7 +104,7 @@ def _int(data: dict, key: str) -> int:
         n = int(v)
     except (TypeError, ValueError):
         raise HomeAssistantError(f"{key} must be an integer") from None
-    if not 0 < n < 1000:
+    if not 0 < n < upper:
         raise HomeAssistantError(f"{key} out of range")
     return n
 
@@ -129,7 +129,7 @@ def _jsonable(v: Any) -> Any:
 async def _set_property(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     rt = get_runtime(hass)
     did = _device(rt, call.data)
-    siid, piid = _int(call.data, "siid"), _int(call.data, "piid")
+    siid, piid = _int(call.data, "siid"), _int(call.data, "piid", upper=65536)
     await _authorize_device_call(hass, rt, call, did, mode="control", siid=siid, piid=piid)
     await rt.async_set(did, {(siid, piid): call.data.get("value")})
     return {"did": did, "siid": siid, "piid": piid, "code": 0}
@@ -138,12 +138,35 @@ async def _set_property(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
 async def _get_property(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     rt = get_runtime(hass)
     did = _device(rt, call.data)
-    siid, piid = _int(call.data, "siid"), _int(call.data, "piid")
+    siid, piid = _int(call.data, "siid"), _int(call.data, "piid", upper=65536)
     await _authorize_device_call(hass, rt, call, did, mode="read", siid=siid, piid=piid)
+    key = sa.prop_key(did, siid, piid)
+    is_ble_prop = did.startswith("blt.") or piid >= 1000
+    err: Exception | None = None
+    pv = None
     try:
-        pv = (await rt.hub.get_props([sa.prop_key(did, siid, piid)]))[0]
+        pv = (await rt.hub.get_props([key]))[0]
     except Exception as e:
-        raise HomeAssistantError(f"UniHome: read failed on {did}: {type(e).__name__}") from e
+        if not is_ble_prop:
+            raise HomeAssistantError(f"UniHome: read failed on {did}: {type(e).__name__}") from e
+        err = e
+    if is_ble_prop and (err is not None or pv is None or pv.code != 0):
+        cached_fn = getattr(rt.hub, "cached", None)
+        cached = cached_fn(key) if callable(cached_fn) else None
+        if cached is not None and getattr(cached, "code", 0) == 0 and cached.value is not None:
+            return {
+                "did": did,
+                "siid": siid,
+                "piid": piid,
+                "value": _jsonable(cached.value),
+                "code": 0,
+                "source": sa.kind_str(cached.source) if cached.source else "cache",
+                "cached": True,
+            }
+        code = pv.code if pv is not None else getattr(err, "code", type(err).__name__ if err is not None else -1)
+        raise HomeAssistantError(
+            f"passive BLE property {siid}.{piid} on {did} has no cached broadcast value yet (code {code})"
+        ) from err
     return {"did": did, "siid": siid, "piid": piid, "value": _jsonable(pv.value), "code": pv.code,
             "source": sa.kind_str(pv.source) if pv.source is not None else None}
 

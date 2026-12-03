@@ -194,3 +194,108 @@ async def test_services_fail_cleanly_when_not_loaded(hass, harness):
     await hass.config_entries.async_unload(entry.entry_id)
     with pytest.raises(HomeAssistantError, match="not loaded"):
         await hass.services.async_call(DOMAIN, "get_property", {"did": "1", "siid": 1, "piid": 1})
+
+
+async def test_ble_object_piid_live_read_and_cached_fallback(hass, harness, spec_loader):
+    from unihome.core import bus as topics
+    from unihome.core.types import DeviceInfo, PropKey, PropValue
+
+    ble_urn = "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-es2:1"
+    spec_loader.add({
+        "type": ble_urn,
+        "description": "Occupancy Sensor",
+        "services": [
+            {
+                "iid": 2,
+                "type": "urn:miot-spec-v2:service:occupancy-sensor:000078C0:linp-es2:1",
+                "properties": [
+                    {
+                        "iid": 1003,
+                        "type": "urn:miot-spec-v2:property:battery-level:00000014:linp-es2:1",
+                        "format": "uint8",
+                        "access": ["read", "notify"],
+                    },
+                    {
+                        "iid": 1078,
+                        "type": "urn:miot-spec-v2:property:occupancy-status:00000166:linp-es2:1",
+                        "format": "bool",
+                        "access": ["notify"],  # notify-only passive BLE broadcast object
+                    },
+                    {
+                        "iid": 1020,
+                        "type": "urn:miot-spec-v2:property:mode:00000008:linp-es2:1",
+                        "format": "uint8",
+                        "access": ["read", "write", "notify"],
+                    },
+                ],
+            }
+        ],
+    }, model="linp.sensor_occupy.es2")
+
+    harness.add(
+        TransportKind.XIAOMIHUB,
+        [
+            plug_info(),
+            DeviceInfo(did="blt.3.es2", model="linp.sensor_occupy.es2", name="ES2 Sensor", urn=ble_urn, protocol="ble"),
+            DeviceInfo(did="2099", model="linp.sensor_occupy.es2", name="Mesh Sensor", urn=ble_urn, protocol="mesh"),
+        ],
+        state={("2099", 2, 1003): 91},
+    )
+    harness.probe_open.add(("127.0.0.1", 1883))
+    entry = await harness.setup()
+    rt = entry.runtime_data
+    t = harness.transports[TransportKind.XIAOMIHUB]
+
+    # 1. Live read with piid >= 1000 succeeds when transport returns code == 0.
+    live = await hass.services.async_call(DOMAIN, "get_property", {"did": "2099", "siid": 2, "piid": 1003})
+    assert live == {"did": "2099", "siid": 2, "piid": 1003, "value": 91, "code": 0, "source": "xiaomihub"}
+
+    # 2. Writable high-piid (1020) works via set_property too.
+    wres = await hass.services.async_call(
+        DOMAIN, "set_property", {"did": "2099", "siid": 2, "piid": 1020, "value": 2}, return_response=True
+    )
+    assert wres == {"did": "2099", "siid": 2, "piid": 1020, "code": 0}
+    assert t.state[("2099", 2, 1020)] == 2
+
+    # 3. Passive BLE property with no live value and no cache raises a clear error.
+    with pytest.raises(HomeAssistantError, match=r"passive BLE property 2\.1003 on blt\.3\.es2 has no cached broadcast value yet"):
+        await hass.services.async_call(DOMAIN, "get_property", {"did": "blt.3.es2", "siid": 2, "piid": 1003})
+
+    # 4. Cached broadcast fallback when live get_props returns non-zero (-4004) or raises (notify-only 2.1078).
+    t.bus.publish(topics.PROP, PropValue(PropKey("blt.3.es2", 2, 1003), 84, source=TransportKind.BLE))
+    t.bus.publish(topics.PROP, PropValue(PropKey("blt.3.es2", 2, 1078), False, source=None))
+    await hass.async_block_till_done()
+
+    cached_bat = await hass.services.async_call(DOMAIN, "get_property", {"did": "blt.3.es2", "siid": 2, "piid": 1003})
+    assert cached_bat == {
+        "did": "blt.3.es2",
+        "siid": 2,
+        "piid": 1003,
+        "value": 84,
+        "code": 0,
+        "source": "ble",
+        "cached": True,
+    }
+
+    # Notify-only property raises SpecValueError inside hub.get_props, then falls back to cached False!
+    cached_occ = await hass.services.async_call(DOMAIN, "get_property", {"did": "blt.3.es2", "siid": 2, "piid": 1078})
+    assert cached_occ == {
+        "did": "blt.3.es2",
+        "siid": 2,
+        "piid": 1078,
+        "value": False,
+        "code": 0,
+        "source": "cache",
+        "cached": True,
+    }
+    assert rt.hub.cached(PropKey("blt.3.es2", 2, 1003)) is not None
+
+    # 5. Range bounds: piid > 65535 (e.g. 70000) is rejected, and siid/aiid >= 1000 remain rejected.
+    with pytest.raises(HomeAssistantError, match="piid out of range"):
+        await hass.services.async_call(DOMAIN, "get_property", {"did": "blt.3.es2", "siid": 2, "piid": 70000})
+    with pytest.raises(HomeAssistantError, match="piid out of range"):
+        await hass.services.async_call(DOMAIN, "set_property", {"did": "2099", "siid": 2, "piid": 65536, "value": 1})
+    with pytest.raises(HomeAssistantError, match="siid out of range"):
+        await hass.services.async_call(DOMAIN, "get_property", {"did": "2099", "siid": 1000, "piid": 1003})
+    with pytest.raises(HomeAssistantError, match="aiid out of range"):
+        await hass.services.async_call(DOMAIN, "call_action", {"did": "1002", "siid": 2, "aiid": 1000})
