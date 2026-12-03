@@ -35,11 +35,13 @@ SECRET_KEYS = frozenset({
     "ca", "ca_pem", "cert_pem", "key_pem", "psk", "mac", "user_id", "userid", "session", "api",
     "stok", "oauth", "oauth_state", "key_path", "ssh_key", "passphrase", "client_secret",
     "authorization", "lan_password", "pincode", "passcode", "api_key", "apikey", "ai_api_key",
+    "noise_psk", "encryption_key",
 })
 TO_REDACT: frozenset[str] = SECRET_KEYS
 
 _SECRET_RE = re.compile(
-    r"(?i)(token|secret|passw|passphrase|bindkey|beaconkey|cookie|ssecurity|_pem$|private|(?:^|_)certs?\b)"
+    r"(?i)(token|secret|passw|passphrase|bindkey|beaconkey|cookie|ssecurity|_pem$|private|(?:^|_)certs?\b"
+    r"|psk|encryption[_-]?key|api[_-]?key)"
 )
 _IP_KEYS = frozenset({"ip", "host", "localip", "local_ip"})
 _IP_LIST_KEYS = frozenset({"hosts", "ips"})
