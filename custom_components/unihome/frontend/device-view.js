@@ -7,6 +7,7 @@ const L = {
     tab_sensors: "状态与日志",
     tab_link: "通用与网络",
     close: "关闭",
+    fav: "设为常用",
     online: "在线",
     offline: "离线",
     room_none: "未分配房间",
@@ -138,6 +139,7 @@ const L = {
     tab_sensors: "Status & Logs",
     tab_link: "General & Net",
     close: "Close",
+    fav: "Favorite",
     online: "Online",
     offline: "Offline",
     room_none: "Unassigned",
@@ -404,6 +406,12 @@ function fmtState(val, isZh) {
   return s;
 }
 function fmtOpt(val, isZh) { return fmtState(val, isZh); }
+const UNIT_ZH = { min: "分钟", mins: "分钟", minute: "分钟", minutes: "分钟", s: "秒", sec: "秒", secs: "秒", second: "秒", seconds: "秒", h: "小时", hr: "小时", hrs: "小时", hour: "小时", hours: "小时", d: "天", day: "天", days: "天" };
+export function fmtUnit(u, isZh) {
+  const s = String(u ?? "").trim();
+  if (!isZh || !s) return String(u ?? "");
+  return UNIT_ZH[s.toLowerCase()] || s;
+}
 const LIGHT_SCENES = [
   ["day", "sc_day", 100, 5700, "brightness-6"],
   ["warm", "sc_warm", 75, 3000, "lightbulb"],
@@ -435,8 +443,9 @@ dialog.dev-dlg::backdrop{background:rgba(15,23,42,.44);backdrop-filter:blur(8px)
 .dlg-hd-txt{flex:1;min-inline-size:0}
 .dlg-hd-txt h1{font-size:17px;font-weight:650;margin:0;line-height:1.22;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dlg-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:11.5px;color:var(--uh-sec)}
-.dlg-close{width:32px;height:32px;border-radius:50%;border:0;background:color-mix(in oklab,var(--uh-sec) 11%,transparent);color:var(--uh-sec);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s}
-.dlg-close:hover{background:color-mix(in oklab,var(--uh-sec) 20%,transparent);color:var(--primary-text-color)}
+.dlg-close,.dlg-fav{width:32px;height:32px;border-radius:50%;border:0;background:color-mix(in oklab,var(--uh-sec) 11%,transparent);color:var(--uh-sec);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s}
+.dlg-close:hover,.dlg-fav:hover{background:color-mix(in oklab,var(--uh-sec) 20%,transparent);color:var(--primary-text-color)}
+.dlg-fav.on{background:color-mix(in oklab,var(--dlg-acc) 18%,transparent);color:var(--dlg-acc)}
 .dev-tabs{display:flex;gap:2px;padding:0 12px;background:var(--uh-s1);border-bottom:1px solid var(--uh-div);overflow-x:auto;flex:none;scrollbar-width:thin}
 .dev-tabs [role="tab"]{position:relative;flex:none;display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:var(--uh-sec);font:inherit;font-size:13px;font-weight:500;padding:10px 11px;cursor:pointer;white-space:nowrap}
 .dev-tabs [role="tab"]:hover{color:var(--primary-text-color)}
@@ -664,7 +673,7 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
         const [mn, mx, step] = e.vrange || [0, 100, 1];
         const cur = e.cur_val != null ? Number(e.cur_val) : mn;
         const pct = Math.max(0, Math.min(100, ((cur - mn) / ((mx - mn) || 1)) * 100));
-        const unit = e.unit ? ` ${esc(e.unit)}` : "";
+        const u = fmtUnit(e.unit, isZh), unit = u ? ` ${esc(u)}` : "";
         return wrap(`<span class="dev-val num">${esc(cur)}${unit}</span>`, `<div class="dev-srow"><input class="uh-slider" type="range" min="${mn}" max="${mx}" step="${step}" value="${esc(cur)}" style="--pct:${pct.toFixed(1)}%" data-preview="1" data-unit="${unit}" data-ch="dev_ctl" data-mode="miot_prop" data-did="${esc(did)}" data-siid="${e.siid}" data-piid="${e.piid}" data-vtype="number"><output>${esc(cur)}${unit}</output></div>`);
       }
       if (e.platform === "switch" || e.platform === "light" || typeof e.cur_val === "boolean") {
@@ -694,7 +703,7 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
       const mn = a.min ?? (e.vrange ? e.vrange[0] : 0), mx = a.max ?? (e.vrange ? e.vrange[1] : 100), step = a.step ?? (e.vrange ? e.vrange[2] : 1);
       const val = isNaN(Number(st.state)) ? mn : Number(st.state);
       const pct = Math.max(0, Math.min(100, ((val - mn) / ((mx - mn) || 1)) * 100));
-      const uTxt = (a.unit_of_measurement || e.unit) ? ` ${esc(a.unit_of_measurement || e.unit)}` : "";
+      const u = fmtUnit(a.unit_of_measurement || e.unit, isZh), uTxt = u ? ` ${esc(u)}` : "";
       return wrap(`<span class="dev-val num">${esc(st.state)}${uTxt}</span>`, `<div class="dev-srow"><input class="uh-slider" type="range" min="${mn}" max="${mx}" step="${step}" value="${val}" style="--pct:${pct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="${uTxt}" data-ch="dev_ctl" data-mode="num_val" data-eid="${esc(eid)}"><output>${esc(val)}${uTxt}</output></div>`);
     }
     case "button":
@@ -715,8 +724,9 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const ss = entState(panel, se), sa = ss.attributes || {};
     const val = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : se.cur_val;
     if (val == null || val === "unknown" || val === "unavailable") return "";
-    const unit = sa.unit_of_measurement || se.unit || "";
-    return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(cleanEntName(se, isZh))}</span><b>${esc(fmtState(val, isZh))}${esc(unit)}</b></span>`;
+    const unit = fmtUnit(sa.unit_of_measurement || se.unit || "", isZh);
+    const sep = unit && /^[\u4e00-\u9fffA-Za-z]/.test(unit) ? " " : "";
+    return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(cleanEntName(se, isZh))}</span><b>${esc(fmtState(val, isZh))}${sep}${esc(unit)}</b></span>`;
   }).filter(Boolean).join("");
   const stripHtml = metricPills ? `<div class="mi-metric-strip">${metricPills}</div>` : "";
 
@@ -1009,7 +1019,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
     const ss = entState(panel, e), sa = ss.attributes || {};
     const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
     const val = fmtState(rawVal, isZh);
-    const unit = sa.unit_of_measurement || e.unit || "";
+    const unit = fmtUnit(sa.unit_of_measurement || e.unit || "", isZh);
     const lbl = cleanEntName(e, isZh);
     return `<div class="bento-tile">
       <div class="bento-top"><div class="ios-ic" style="width:28px;height:28px;border-radius:8px">${icon(entIcon(e), 15)}</div><span class="bento-lbl" title="${esc(e.name)}">${esc(lbl)}</span>${haInfoBtn(e, esc, icon, s)}</div>
@@ -1017,7 +1027,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
     </div>`;
   };
   const diagRow = (e) => {
-    const ss = entState(panel, e), sa = ss.attributes || {}, unit = sa.unit_of_measurement || e.unit || "";
+    const ss = entState(panel, e), sa = ss.attributes || {}, unit = fmtUnit(sa.unit_of_measurement || e.unit || "", isZh);
     const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
     return `<div class="ios-row"><div class="ios-row-top"><div class="ios-ic">${icon(entIcon(e), 16)}</div><div class="ios-info"><b title="${esc(e.name)}">${esc(cleanEntName(e, isZh))}</b></div><span class="dev-val num">${esc(fmtState(rawVal, isZh))}${unit ? ` ${esc(unit)}` : ""}</span>${haInfoBtn(e, esc, icon, s)}</div></div>`;
   };
@@ -1063,6 +1073,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
     </div></div></div>`;
 
   const panels = { control: ctlBody, settings: setBody, sensors: sensBody, link: `${genGroup}${netGroup}${infoGroup}` };
+  const isFav = !!(panel && panel._favs && panel._favs.has(dev.did));
 
   return `<div class="dlg-shell ${active ? "lit" : ""}" style="--dlg-acc:${accVar}">
     <div class="dlg-grab" aria-hidden="true"></div>
@@ -1076,6 +1087,7 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
           ${dev.path ? `<span class="badge ${locCode}" title="${esc(whyText)}">${esc(pathLabel(dev.path))} · ${fmtMs(dev.p50_ms)} ${esc(s.ms)}</span>` : ""}
         </div>
       </div>
+      <button type="button" id="uh-dev-fav" class="dlg-fav ${isFav ? "on" : ""}" data-a="fav" data-did="${esc(dev.did)}" aria-pressed="${isFav}" title="${esc(s.fav)}" aria-label="${esc(s.fav)}">${isFav ? icon("check", 17) : icon("plus", 17)}</button>
       <button type="button" class="dlg-close" data-a="dev_close" title="${esc(s.close)}" aria-label="${esc(s.close)}">${icon("close", 18)}</button>
     </div>
     <div class="dev-tabs" role="tablist" aria-label="${esc(dev.name || dev.did)}">

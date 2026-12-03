@@ -517,4 +517,149 @@ try {
   if (origWin === undefined) delete globalThis.window; else globalThis.window = origWin;
 }
 
+// r13-panel-ux: _pathLabel zh priority, SSH shortcut zh, scenes strip, favorites, pending ring, localStorage first-paint, fmtUnit
+{
+  el._s.status.transports = [
+    { name: "miio_lan", label: "miio LAN", kind: "miio_lan", state: "connected", rtt_ms: 18 },
+    { name: "gateway_root:10.0.0.20", label: "多模网关 (root)", kind: "gateway_root", state: "connected", rtt_ms: 9 },
+    { name: "central_mips", label: "米家中枢网关", kind: "central_mips", state: "connected", rtt_ms: 12 },
+    { name: "cloud_mqtt", label: "Cloud MQTT", kind: "cloud_mqtt", state: "connected", rtt_ms: 88 },
+  ];
+  el._s.langPref = "zh";
+  assert.equal(el._pathLabel("miio_lan"), "局域网直连");
+  assert.equal(el._pathLabel("gateway_root:10.0.0.20"), "多模网关本地 · 10.0.0.20");
+  assert.equal(el._pathLabel("miio_lan#2"), "局域网直连 #2");
+  assert.equal(el._pathLabel("cloud_mqtt"), "米家云端推送");
+  assert.match(el._p_paths(), />直连<\/button>/);
+  el._s.langPref = "en";
+  assert.equal(el._pathLabel("miio_lan"), "miio LAN");
+  assert.match(el._p_paths(), />SSH<\/button>/);
+
+  // scenes chip bar + favorites section + modal topbar fav toggle
+  hass.states["scene.demo_home"] = { entity_id: "scene.demo_home", state: "scening", attributes: { friendly_name: "回家模式" } };
+  hass.states["scene.demo_sleep"] = { entity_id: "scene.demo_sleep", state: "scening", attributes: { friendly_name: "睡眠关灯" } };
+  el._s.langPref = "zh";
+  el._s.room = "";
+  el._s.q = "";
+  const withScenes = el._p_devices();
+  assert.match(withScenes, /class="chips scenes"/);
+  assert.match(withScenes, /data-a="svc" data-domain="scene" data-svc="turn_on" data-eid="scene\.demo_home"[^>]*>.*回家模式/);
+  assert.doesNotMatch(withScenes, /fav-room/);
+
+  // toggle favorite via _act("fav") and verify modal topbar aria-pressed + fav-room section
+  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const lsStore = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => { lsStore.set(k, String(v)); },
+    },
+  });
+  try {
+    const dlgBefore = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+    assert.match(dlgBefore, /data-a="fav" data-did="101" aria-pressed="false" title="设为常用"/);
+    await el._act("fav", { dataset: { did: "101" } });
+    assert.equal(el._favs.has("101"), true);
+    assert.equal(lsStore.get("uh_favs_v1"), '["101"]');
+    const withFavZh = el._p_devices();
+    assert.match(withFavZh, /<section class="room fav-room">/);
+    assert.match(withFavZh, /常用<span class="pill num">1<\/span>/);
+    assert.match(withFavZh, /class="grid gd devs"/);
+    el._s.langPref = "en";
+    const withFavEn = el._p_devices();
+    assert.match(withFavEn, /Favorites<span class="pill num">1<\/span>/);
+    const dlgAfter = Dev.renderDeviceDialog({ dev: richDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "en", tab: "control", draft: {}, busy: new Set() });
+    assert.match(dlgAfter, /data-a="fav" data-did="101" aria-pressed="true" title="Favorite"/);
+    // room filter hides scenes & fav-room
+    el._s.room = "R";
+    assert.doesNotMatch(el._p_devices(), /fav-room|chips scenes/);
+    el._s.room = "";
+    await el._act("fav", { dataset: { did: "101" } });
+    assert.equal(el._favs.has("101"), false);
+
+    // cached first-paint via uh_devs_v1 before status resolves
+    lsStore.set("uh_devs_v1", JSON.stringify({
+      devices: [{ did: "c1", name: "CachedLamp", model: "yeelink.light.a", room: "客厅", online: true, path: "xiaomihub", kind: "xiaomihub", entities: [] }],
+      rooms: ["客厅"],
+    }));
+    let releaseInit;
+    const cachedPanel = new P.UniHomePanel();
+    const origRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (f) => { f(); return 1; };
+    try {
+      cachedPanel.hass = {
+        language: "zh-Hans", states: {},
+        connection: {
+          sendMessagePromise: (m) => new Promise((r) => {
+            if (m.type === "unihome/devices") releaseInit = r;
+            else r({ counts: {}, transports: [], cloud: { logged_in: true }, hubs: {} });
+          }),
+          subscribeMessage: async () => () => {},
+        },
+      };
+      assert.equal(cachedPanel._s.status, null, "status has not arrived yet");
+      assert.match(cachedPanel.shadowRoot.innerHTML, /CachedLamp/, "cached devices paint immediately before WS resolves");
+      releaseInit({ devices: [{ did: "c2", name: "FreshLamp", model: "yeelink.light.a", room: "卧室", online: true, path: "xiaomihub", kind: "xiaomihub", entities: [] }], rooms: ["卧室"] });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.match(lsStore.get("uh_devs_v1"), /FreshLamp/, "fresh devices overwrite uh_devs_v1");
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      cachedPanel.disconnectedCallback();
+    }
+  } finally {
+    if (origLsDesc) Object.defineProperty(globalThis, "localStorage", origLsDesc);
+    else delete globalThis.localStorage;
+  }
+
+  // optimistic pending ring on _act("svc") + error toast on reject
+  let resolveSvc;
+  const clsSet = new Set();
+  const btnEl = { dataset: { domain: "light", svc: "turn_on", eid: "light.a" }, classList: { add: (c) => clsSet.add(c), remove: (c) => clsSet.delete(c) } };
+  const origSvc = el._hass.callService;
+  el._hass.callService = () => new Promise((r) => { resolveSvc = r; });
+  const pSvc = el._act("svc", btnEl);
+  assert.equal(clsSet.has("pend"), true, "adds .pend while service call is in flight");
+  resolveSvc();
+  await pSvc;
+  assert.equal(clsSet.has("pend"), false, "removes .pend once service call resolves");
+  el._hass.callService = async () => { throw new Error("boom_svc"); };
+  await el._act("svc", btnEl);
+  assert.equal(clsSet.has("pend"), false, "removes .pend when service call rejects");
+  assert.match(el._s.toast, /boom_svc/);
+  el._hass.callService = origSvc;
+  el.disconnectedCallback();
+
+  // fmtUnit: 15 min -> 15 分钟 in device-view.js (settings number, sensors tile, diagnostic row, hero metric)
+  assert.equal(Dev.fmtUnit("min", true), "分钟");
+  assert.equal(Dev.fmtUnit("mins", true), "分钟");
+  assert.equal(Dev.fmtUnit("sec", true), "秒");
+  assert.equal(Dev.fmtUnit("hr", true), "小时");
+  assert.equal(Dev.fmtUnit("d", true), "天");
+  assert.equal(Dev.fmtUnit("min", false), "min");
+  const delayDev = {
+    did: "d_min", name: "DelayLamp", model: "yeelink.light.ceiling22", room: "客厅", protocol: "wifi", online: true, path: "xiaomihub", kind: "xiaomihub",
+    entities: [
+      { key: "light_2", platform: "light", name: "灯", primary: true, entity_id: "light.d_min" },
+      { key: "num_delay", platform: "number", name: "延时关灯", entity_category: "config", entity_id: "number.d_delay", unit: "min" },
+      { key: "sens_hold", platform: "sensor", name: "无人持续时间", entity_id: "sensor.d_hold", unit: "min" },
+      { key: "diag_up", platform: "sensor", name: "工作时长", entity_category: "diagnostic", entity_id: "sensor.d_up", unit: "min" },
+    ],
+  };
+  hass.states["light.d_min"] = { state: "on", attributes: { brightness: 200 } };
+  hass.states["number.d_delay"] = { state: "15", attributes: { min: 0, max: 60, step: 1, unit_of_measurement: "min" } };
+  hass.states["sensor.d_hold"] = { state: "15", attributes: { unit_of_measurement: "min" } };
+  hass.states["sensor.d_up"] = { state: "15", attributes: { unit_of_measurement: "min" } };
+  const delaySetZh = Dev.renderDeviceDialog({ dev: delayDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "settings", draft: {}, busy: new Set() });
+  assert.match(delaySetZh, /15 分钟/);
+  assert.doesNotMatch(delaySetZh, /15 min/);
+  const delayCtlZh = Dev.renderDeviceDialog({ dev: delayDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "control", draft: {}, busy: new Set() });
+  assert.match(delayCtlZh, /15 分钟/);
+  const delaySensZh = Dev.renderDeviceDialog({ dev: delayDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "zh", tab: "sensors", draft: {}, busy: new Set() });
+  assert.match(delaySensZh, /15 <small[^>]*>分钟<\/small>/);
+  assert.match(delaySensZh, /15 分钟/);
+  const delaySetEn = Dev.renderDeviceDialog({ dev: delayDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "en", tab: "settings", draft: {}, busy: new Set() });
+  assert.match(delaySetEn, /15 min/);
+}
+
 console.log("panel smoke ok");
