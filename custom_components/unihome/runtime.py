@@ -19,11 +19,14 @@ from . import filters as flt
 from . import stack_adapter as sa
 from .const import DOMAIN, LOG_BUFFER, PANEL_URL_PATH, PUSH_COALESCE_S, fast_copy, merged_options
 from .entity import EntityManager
+from .latency_store import async_load_seeds, async_save_seeds
 from .redact import scrub
 from .supervisor import ISSUE_LOGIN, Supervisor
 
 HISTORY = 60                 # latency samples kept per path (panel sparkline)
 SAMPLE_S = 10.0              # how often a latency sample is taken while the panel is open
+HEAVY_PROP_TTL_S = 300.0     # min refresh interval (s) for cached heavy router/diagnostic props
+_ROUTER_HEAVY_PROPS = frozenset({(2, 20), (2, 24)})
 LOCAL_KINDS = frozenset({"xiaomihub", "gateway_root", "central_mips", "miio_lan", "ble"})
 
 _LOG = logging.getLogger(__name__)
@@ -93,6 +96,9 @@ class UniHomeRuntime:
         self._refreshed: set[str] = set()
         self._refreshing: set[str] = set()
         self._refresh_failed_at: dict[str, float] = {}
+        self._heavy_read_at: dict[tuple[str, int, int], float] = {}
+        self._seeds_loaded = False
+        self._seed_load_task: asyncio.Task | None = None
         self.pending_region: str | None = None    # region of a running cloud login
         self.reload_scheduled = False
         self._poll_task: asyncio.Task | None = None
@@ -205,9 +211,47 @@ class UniHomeRuntime:
             self.account.on_auth_ok = self._on_auth_ok
         self.supervisor.start()
         self.sgcc.start()
+        self._start_seed_load()
         self._spawn(self.notices.async_start())
         if self.is_esphome_enabled():
             self._spawn(self._async_start_esphome())
+
+    def _start_seed_load(self) -> None:
+        if getattr(self, "_stopped", False) or getattr(self, "_seeds_loaded", False):
+            return
+        if getattr(self, "_seed_load_task", None) is not None:
+            return
+        router = getattr(getattr(self, "stack", None), "router", None)
+        if router is None or getattr(self, "hass", None) is None:
+            self._seeds_loaded = True
+            return
+        t = self.hass.async_create_task(self._run_seed_load())
+        self._seed_load_task = t
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+
+    async def _run_seed_load(self) -> int:
+        try:
+            router = getattr(getattr(self, "stack", None), "router", None)
+            if router is None or getattr(self, "hass", None) is None:
+                return 0
+            return await async_load_seeds(self.hass, router)
+        finally:
+            self._seeds_loaded = True
+            self._seed_load_task = None
+
+    async def _async_ensure_seeds(self) -> int:
+        if getattr(self, "_seeds_loaded", False):
+            return 0
+        task = getattr(self, "_seed_load_task", None)
+        if task is not None:
+            if not task.done():
+                try:
+                    return await asyncio.shield(task)
+                except BaseException:
+                    return 0
+            return 0
+        return await self._run_seed_load()
 
     async def _async_start_esphome(self) -> None:
         if not self.is_esphome_enabled():
@@ -502,6 +546,13 @@ class UniHomeRuntime:
         for t in tuple(self._tasks):
             t.cancel()
         self._tasks.clear()
+        self._seed_load_task = None
+        heavy_read_at = getattr(self, "_heavy_read_at", None)
+        if heavy_read_at is not None:
+            heavy_read_at.clear()
+        router = getattr(getattr(self, "stack", None), "router", None)
+        if router is not None and getattr(self, "hass", None) is not None:
+            await async_save_seeds(self.hass, router)
         try:
             await sa.maybe_await(self.stack.stop())
         finally:
@@ -533,6 +584,9 @@ class UniHomeRuntime:
         self._trim_handle = None
         if getattr(self, "_stopped", False):
             return
+        router = getattr(getattr(self, "stack", None), "router", None)
+        if router is not None and getattr(self, "hass", None) is not None:
+            self._spawn(async_save_seeds(self.hass, router))
         loader = getattr(self.hub, "specs", None)
         exec_job = getattr(self.hass, "async_add_executor_job", None)
         if callable(exec_job):
@@ -546,6 +600,7 @@ class UniHomeRuntime:
                 pass
 
     async def async_add_all(self) -> int:
+        await self._async_ensure_seeds()
         await self._async_sync_transport_exclusions()
         n = 0
         for did in list(self.hub.devices):
@@ -806,6 +861,10 @@ class UniHomeRuntime:
         self._refreshed.discard(did)
         self._refreshing.discard(did)
         self._refresh_failed_at.pop(did, None)
+        heavy_read_at = getattr(self, "_heavy_read_at", None)
+        if heavy_read_at:
+            for hk in [hk for hk in heavy_read_at if hk[0] == did]:
+                del heavy_read_at[hk]
         poll_backoff = getattr(self, "_poll_backoff", None)
         if poll_backoff is not None:
             poll_backoff.pop(did, None)
@@ -858,39 +917,93 @@ class UniHomeRuntime:
             self._spawn(self._initial_refresh(did))
         return n
 
+    @staticmethod
+    def _is_diagnostic_text_desc(desc: Any) -> bool:
+        if sa.kind_str(getattr(desc, "platform", "")) != "text":
+            return False
+        opts = getattr(desc, "options", None) or {}
+        if opts.get("entity_category") == "diagnostic" or opts.get("diagnostic"):
+            return True
+        cat = getattr(desc, "entity_category", None)
+        return cat is not None and str(getattr(cat, "value", cat)).lower() == "diagnostic"
+
     def _active_refresh_keys(self, did: str, keys: list[Any]) -> list[Any]:
-        """Filter initial/periodic refresh keys to active (non-disabled) entity props."""
+        """Filter initial/periodic refresh keys to active (non-disabled) entity props,
+        throttling heavy router/diagnostic text properties once cached."""
+        if not keys:
+            return keys
         mgr = getattr(self, "manager", None)
         descs = (getattr(mgr, "descs", None) or {}).get(did)
-        if not descs:
-            return keys
-        reg = None
-        try:
-            from homeassistant.helpers import entity_registry as er
-
-            reg = er.async_get(self.hass)
-        except Exception:
+        diag_text_props: set[tuple[int, int]] = set()
+        if descs:
             reg = None
-        wanted: set[tuple[int, int]] = set()
-        for d in descs:
-            if getattr(d, "disabled", False):
-                continue
-            if reg is not None:
-                try:
-                    eid = reg.async_get_entity_id(sa.kind_str(d.platform), DOMAIN, f"{did}_{d.key}")
-                    re = reg.async_get(eid) if eid else None
-                    if re is not None and getattr(re, "disabled_by", None) is not None:
-                        continue
-                except Exception:
-                    pass
-            for ref in (getattr(d, "props", None) or {}).values():
-                wanted.add((int(ref.siid), int(ref.piid)))
-        filtered = [k for k in keys if (k.siid, k.piid) in wanted]
-        return filtered or keys
+            try:
+                from homeassistant.helpers import entity_registry as er
+
+                reg = er.async_get(self.hass)
+            except Exception:
+                reg = None
+            wanted: set[tuple[int, int]] = set()
+            for d in descs:
+                is_diag_text = self._is_diagnostic_text_desc(d)
+                d_refs = [
+                    (int(ref.siid), int(ref.piid))
+                    for ref in (getattr(d, "props", None) or {}).values()
+                ]
+                if is_diag_text:
+                    diag_text_props.update(d_refs)
+                if getattr(d, "disabled", False):
+                    continue
+                if reg is not None:
+                    try:
+                        eid = reg.async_get_entity_id(sa.kind_str(d.platform), DOMAIN, f"{did}_{d.key}")
+                        re_entry = reg.async_get(eid) if eid else None
+                        if re_entry is not None and getattr(re_entry, "disabled_by", None) is not None:
+                            continue
+                    except Exception:
+                        pass
+                wanted.update(d_refs)
+            filtered = [k for k in keys if (k.siid, k.piid) in wanted] or list(keys)
+        else:
+            filtered = list(keys)
+
+        hub = getattr(self, "hub", None)
+        device_fn = getattr(hub, "device", None)
+        info = device_fn(did) if callable(device_fn) else None
+        model = str(getattr(info, "model", "") or "").lower()
+        heavy_props: set[tuple[int, int]] = set(diag_text_props)
+        if ".router." in model:
+            heavy_props.update(_ROUTER_HEAVY_PROPS)
+        if not heavy_props:
+            return filtered
+
+        cached_fn = getattr(hub, "cached", None)
+        heavy_read_at = getattr(self, "_heavy_read_at", None)
+        if heavy_read_at is None:
+            heavy_read_at = self._heavy_read_at = {}
+        now = time.monotonic()
+        out: list[Any] = []
+        for k in filtered:
+            pair = (int(k.siid), int(k.piid))
+            if pair in heavy_props:
+                pv = cached_fn(k) if callable(cached_fn) else None
+                hkey = (did, pair[0], pair[1])
+                last_at = heavy_read_at.get(hkey)
+                if (
+                    pv is not None
+                    and getattr(pv, "code", -1) == 0
+                    and last_at is not None
+                    and (now - last_at) < HEAVY_PROP_TTL_S
+                ):
+                    continue
+                heavy_read_at[hkey] = now
+            out.append(k)
+        return out
 
     async def _initial_refresh(self, did: str) -> None:
         ok = False
         try:
+            await self._async_ensure_seeds()
             async with self._init_sem:
                 res = await self.hub.refresh(did)
             if any(getattr(pv, "code", -1) == 0 for pv in res or ()):

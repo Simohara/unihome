@@ -61,9 +61,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import math
 import time
 from collections import OrderedDict, defaultdict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -1846,6 +1847,72 @@ class TransportRouter:
         return out
 
     # ------------------------------------------------------------ metrics
+    def export_latency_seeds(self, max_devices: int = 1024) -> dict[str, dict[str, float]]:
+        """Export per-device, per-path p50 latency seeds (ms) for warm-start persistence."""
+        if max_devices <= 0:
+            return {}
+        by_did: dict[str, dict[str, float]] = {}
+        for (sname, did), ps in self._path_stats.items():
+            if not did or not sname or ps.samples < 1:
+                continue
+            p50 = ps.p50()
+            if p50 is None or not math.isfinite(p50) or p50 <= 0.0 or p50 > 5000.0:
+                continue
+            by_did.setdefault(did, {})[sname] = max(0.01, round(float(p50), 2))
+        if not by_did:
+            return {}
+        out: dict[str, dict[str, float]] = {}
+        for did in reversed(self._tracked_dids):
+            paths = by_did.pop(did, None)
+            if paths:
+                out[did] = paths
+                if len(out) >= max_devices:
+                    return out
+        for did, paths in reversed(list(by_did.items())):
+            out[did] = paths
+            if len(out) >= max_devices:
+                break
+        return out
+
+    def seed_latencies(self, seeds: Mapping[str, Mapping[str, Any]]) -> int:
+        """Warm-seed per-device read/path latency windows without inflating ``ok`` counters."""
+        if not isinstance(seeds, Mapping):
+            return 0
+        max_dids = self.config.max_tracked_devices if self.config.max_tracked_devices > 0 else 8192
+        n_samples = max(1, min(int(self.config.min_samples), 3))
+        seeded_pairs = 0
+        seeded_dids = 0
+        for did, by_path in seeds.items():
+            if seeded_dids >= max_dids:
+                break
+            if not isinstance(did, str) or not did or not isinstance(by_path, Mapping):
+                continue
+            did_seeded = False
+            for sname, ms_val in by_path.items():
+                if not isinstance(sname, str) or not sname:
+                    continue
+                if isinstance(ms_val, bool) or not isinstance(ms_val, (int, float)):
+                    continue
+                ms = float(ms_val)
+                if not math.isfinite(ms) or ms <= 0.0 or ms > 5000.0:
+                    continue
+                cur = self._path_stats.get((sname, did))
+                if cur is not None and cur.samples > 0:
+                    continue
+                cur_op = self._op_stats.get((sname, did, "read"))
+                if cur_op is not None and cur_op.samples > 0:
+                    continue
+                ps = self._stats(sname, did)
+                ops = self._ostats(sname, did, "read")
+                for _ in range(n_samples):
+                    ps.add_latency(ms)
+                    ops.add_latency(ms)
+                seeded_pairs += 1
+                did_seeded = True
+            if did_seeded:
+                seeded_dids += 1
+        return seeded_pairs
+
     def metrics(self, did: str | None = None) -> dict[str, Any]:
         """Per-path counters and p50/p95 latency (ms).
 
