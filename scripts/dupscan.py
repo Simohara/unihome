@@ -162,6 +162,13 @@ def _parsed(files: Iterable[Path | tuple[str, str]], root: Path) -> Iterable[tup
             continue
 
 
+def _groups(groups: dict[str, list[Site]]) -> list[list[Site]]:
+    """Keys with more than one site, biggest duplication first."""
+    out = [sorted(g, key=lambda s: (s.path, s.start)) for g in groups.values() if len(g) > 1]
+    out.sort(key=lambda g: (-(len(g) - 1) * g[0].lines, g[0].path, g[0].start))
+    return out
+
+
 # ---------------------------------------------------------------- functions
 
 
@@ -229,9 +236,7 @@ def scan_functions(
             groups[key].append(
                 Site(rel, node.lineno, node.end_lineno or node.lineno, node.name)
             )
-    out = [sorted(g, key=lambda s: (s.path, s.start)) for g in groups.values() if len(g) > 1]
-    out.sort(key=lambda g: (-(len(g) - 1) * g[0].lines, g[0].path, g[0].start))
-    return out
+    return _groups(groups)
 
 
 # ------------------------------------------------------------------- tables
@@ -275,9 +280,7 @@ def scan_tables(
                 groups[key].append(
                     Site(rel, stmt.lineno, stmt.end_lineno or stmt.lineno, name)
                 )
-    out = [sorted(g, key=lambda s: (s.path, s.start)) for g in groups.values() if len(g) > 1]
-    out.sort(key=lambda g: (-(len(g) - 1) * g[0].lines, g[0].path, g[0].start))
-    return out
+    return _groups(groups)
 
 
 # ------------------------------------------------------------------ windows
