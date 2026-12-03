@@ -92,6 +92,7 @@ class AiManager:
         self._tick_handle: asyncio.TimerHandle | None = None
         self._tasks: set[asyncio.Task] = set()
         self._stopped = False
+        self.agent_loaded = False          # conversation platform forwarded (only once AI is on)
 
     # ----------------------------------------------------------- lifecycle
 

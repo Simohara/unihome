@@ -62,7 +62,11 @@ async def test_ai_is_off_by_default(harness, session, fake_ai):
     entry, rt = await _setup(harness, session, fake_ai)
     assert rt.ai.enabled is False and rt.ai.client() is None
     assert rt.ai.catalog().devices == {}
-    assert await _say(harness, entry, "开灯", "zh-Hans") == "AI 控制未开启。"
+    # no conversation agent entity until AI is turned on
+    assert not any(type(e).__name__ == "UniHomeConversationAgent"
+                   for e in harness.hass.config_entries.entities[entry.entry_id])
+    out = await rt.ai.command("开灯", lang="zh-Hans", source="conversation")
+    assert out["answer"] == "AI 控制未开启。"
     assert fake_ai.requests == [] and rt.ai._tick_handle is None
     # the default flat settings
     from custom_components.unihome.settings import flat_options
@@ -173,6 +177,9 @@ async def test_settings_set_through_the_main_form(harness, session, fake_ai, ws)
     await harness.hass.async_block_till_done()
     assert harness.hass.config_entries.reloads == 0          # a live key: no stack rebuild
     assert rt.ai.enabled
+    _agent(harness, entry)                                   # the agent appears once AI is on
+    await harness.hass.config_entries.async_unload(entry.entry_id)
+    assert not harness.hass.config_entries.entities.get(entry.entry_id)
 
 
 async def test_detect_browses_loopback_candidates_only(harness, session, fake_ai, ws):

@@ -176,12 +176,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .ai_control import attach as attach_ai
 
     attach_ai(hass, rt)              # AI control: off by default, live settings
+    await _ensure_ai_agent(hass, entry, rt)
 
     from .panel import async_register_panel
 
     await async_register_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
+
+
+async def _ensure_ai_agent(hass: HomeAssistant, entry: ConfigEntry, rt: Any) -> None:
+    """Add the "UniHome AI" conversation agent once AI control is turned on."""
+    ai = getattr(rt, "ai", None)
+    if ai is None or not ai.enabled or ai.agent_loaded:
+        return
+    ai.agent_loaded = True
+    from .const import AI_PLATFORM
+
+    await hass.config_entries.async_forward_entry_setups(entry, [AI_PLATFORM])
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -194,12 +206,18 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
         ai = getattr(rt, "ai", None)
         if ai is not None:
             ai.apply_options()
+            await _ensure_ai_agent(hass, entry, rt)
         return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    from .const import AI_PLATFORM
+
+    rt0 = getattr(entry, "runtime_data", None)
+    loaded_ai = bool(getattr(getattr(rt0, "ai", None), "agent_loaded", False))
+    platforms = (*PLATFORMS, AI_PLATFORM) if loaded_ai else PLATFORMS
+    ok = await hass.config_entries.async_unload_platforms(entry, platforms)
     if not ok:
         return False
     rt: UniHomeRuntime | None = getattr(entry, "runtime_data", None)

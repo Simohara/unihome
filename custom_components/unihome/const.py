@@ -83,8 +83,9 @@ PLATFORMS: tuple[str, ...] = (
     "scene",
     "remote",
     "update",
-    "conversation",
 )
+# forwarded only while AI control is on (no extra entity for users who never turn AI on)
+AI_PLATFORM = "conversation"
 
 TRANSPORT_KINDS: tuple[str, ...] = (
     "xiaomihub",
