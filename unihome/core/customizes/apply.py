@@ -14,7 +14,7 @@ revisions, so a name that is absent from this spec is recorded in :class:`Report
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from unihome.core.customizes.importer import _split as _as_list
@@ -451,6 +451,23 @@ def _add_button_actions(spec: DeviceSpec, opts: Mapping[str, Any], ents: list[En
     return ents
 
 
+_DESC_FIELDS = tuple(f.name for f in fields(EntityDesc))
+
+
+def _clone_desc(d: EntityDesc) -> EntityDesc:
+    """An own copy of ``d``: containers are copied (nested ones too), refs and scalars are shared
+    (they are immutable)."""
+    kw = {}
+    for n in _DESC_FIELDS:
+        v = getattr(d, n)
+        if isinstance(v, dict):
+            v = {k: _clone(x) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+        elif isinstance(v, list):
+            v = _clone(v)
+        kw[n] = v
+    return EntityDesc(**kw)
+
+
 def build_entities_for_model(
     spec: DeviceSpec,
     model: str = "",
@@ -467,9 +484,17 @@ def build_entities_for_model(
     if not model:
         return build_entities(spec, "", overrides={})
     cz = customizes.with_user(user) if customizes is not None else load_customizes(user)
+    # Devices of one model share a spec object: build their descriptions once and hand out copies
+    # (the build reads the whole spec, not only the plan's fingerprint, so the key is the object).
+    key = (id(spec), model)
+    if report is None:
+        hit = cz.cached_ents(key)
+        if hit is not None and hit[0] is spec:
+            return [_clone_desc(d) for d in hit[1]]
     plan, rep = _make_plan(spec, model, cz)
     ents = build_entities(spec, model, overrides=_core_overrides(plan, model))
     ents = _post(spec, model, cz, plan, ents)
+    cz.store_ents(key, (spec, [_clone_desc(d) for d in ents]))
     if report is not None:
         for f in ("model", "matched", "forced", "excluded", "unmatched", "unsupported", "notes"):
             setattr(report, f, getattr(rep, f))

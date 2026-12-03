@@ -1,5 +1,5 @@
 import { MDI } from "./mdi-icons.js";
-import { LANGS, langLoaded, loadLang, pickLang, strings } from "./i18n.js";
+import { LANGS, STR, langLoaded, loadLang, pickLang, strings } from "./i18n.js";
 export const WS = {
 STATUS: "unihome/status",
 DEVICES: "unihome/devices",
@@ -228,7 +228,13 @@ this._act(e.target.dataset.enter, e.target);
 });
 }
 _hassLang() { return (this._hass && (this._hass.locale?.language || this._hass.language)) || ""; }
-_effLang() { return pickLang(this._s.langPref, this._hassLang()); }
+_effLang() {
+const pref = this._s.langPref, ha = this._hassLang(), c = this._lc;
+if (c && c.pref === pref && c.ha === ha) return c.lang;
+const lang = pickLang(pref, ha);
+this._lc = { pref, ha, lang };
+return lang;
+}
 _loading() { return `<div class="empty">${icon("refresh", 40, "spin")}<p>${this.t.loading}</p></div>`; }
 set hass(h) {
 const first = !this._hass;
@@ -279,7 +285,15 @@ this._render();
 if (this._hass && !this._unsub && !this._initInFlight) this._init();
 }
 disconnectedCallback() { this._stop(); this._lastHtml = ""; }
-get t() { return strings(this._effLang()); }
+get t() {
+// strings() copies ~700 keys; a repaint reads this.t once per card, so keep the copy until the
+// language or one of the two string tables it was built from is replaced
+const lang = this._effLang(), own = STR[lang], c = this._tc;
+if (c && c.lang === lang && c.own === own && c.en === STR.en) return c.t;
+const t = strings(lang);
+this._tc = { lang, own, en: STR.en, t };
+return t;
+}
 async _ws(type, extra = {}) {
 return this._hass.connection.sendMessagePromise({ type, ...extra });
 }
