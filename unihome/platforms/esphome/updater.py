@@ -103,6 +103,8 @@ async def _run_exec(
     """Execute a subprocess asynchronously without shell expansion."""
     proc = await asyncio.create_subprocess_exec(
         *args,
+        # never share HA's stdin: `esphome run` asks for an upload port when it finds serial ports
+        stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
