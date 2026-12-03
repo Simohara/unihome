@@ -21,6 +21,7 @@ from typing import Any
 from .catalog import Catalog, clean_text
 from .client import AiError, ChatClient
 from .executor import Executor
+from .fast import FastPlan, fast_plan
 from .plan import Plan, PlanError, Step, validate_plan
 
 TEXT_LEN = 500
@@ -132,6 +133,7 @@ class AiService:
         self.clock = clock
         self.pending_ttl = float(pending_ttl)
         self._pending: OrderedDict[str, _Pending] = OrderedDict()
+        self.fast_enabled = True
 
     def client(self) -> ChatClient:
         c = self._client()
@@ -150,6 +152,18 @@ class AiService:
     async def plan(self, text: str, lang: str | None = "en") -> Plan:
         obj, cat = await self.ask(text, lang)
         return validate_plan(obj, cat)
+
+    def try_fast(self, text: str, *, system: str = SYSTEM_PROMPT, source: str = "") -> FastPlan | None:
+        """A plan for a simple on/off/brightness/temperature command, without the model.
+
+        Only for typed or spoken commands (not the steward's own prompt); free of side effects.
+        """
+        if system != SYSTEM_PROMPT or source == "steward" or not self.fast_enabled:
+            return None
+        try:
+            return fast_plan(text, self._catalog())
+        except Exception:        # a bug in the shortcut must never stop the model path
+            return None
 
     def _store(self, steps: list[Step], reason: str) -> str:
         now = self.clock()
@@ -172,10 +186,15 @@ class AiService:
                       max_steps: int | None = None) -> dict[str, Any]:
         """Plan ``text``; unless ``dry_run``, run the safe steps and park the risky ones."""
         out: dict[str, Any] = {"plan_id": None, "plan": None, "done": [], "skipped": [],
-                               "pending_confirm": [], "batch": None, "error": None}
+                               "pending_confirm": [], "batch": None, "error": None, "fast": False}
+        fast = self.try_fast(text, system=system, source=source)
         try:
-            obj, cat = await self.ask(text, lang, system=system)
-            plan = validate_plan(obj, cat)
+            if fast is not None:
+                plan = fast.plan
+                out["fast"] = True
+            else:
+                obj, cat = await self.ask(text, lang, system=system)
+                plan = validate_plan(obj, cat)
         except (AiError, PlanError) as e:
             code = getattr(e, "code", "ai_bad_plan")
             out["error"] = code
@@ -187,6 +206,8 @@ class AiService:
             plan.steps = plan.steps[:max_steps]
         out["plan"] = plan.to_dict()
         reason = plan.reason or clean_text(text, 80)
+        if fast is not None:
+            plan.reply = fast.answer(lang)
         if dry_run:
             if plan.steps:
                 out["plan_id"] = self._store(plan.steps, reason)
@@ -197,11 +218,15 @@ class AiService:
             out["plan_id"] = self._store(plan.confirm_steps, reason)
             out["pending_confirm"] = [s.to_dict() for s in plan.confirm_steps]
         if plan.safe_steps:
-            res = await self.executor.run(plan.safe_steps, source=source, reason=reason)
+            res = await self.executor.run(plan.safe_steps, source=source, reason=reason,
+                                          cooldown=fast is None)
             out["done"], out["skipped"], out["batch"] = res.done, res.skipped, res.batch
-        out["answer"] = compose_answer(lang, done=out["done"], pending=out["pending_confirm"],
-                                       skipped=out["skipped"], reply=plan.reply,
-                                       rejected=len(plan.rejected))
+        if fast is not None and out["done"] and not out["skipped"] and not out["pending_confirm"]:
+            out["answer"] = plan.reply                    # said in plain words, and it all ran
+        else:
+            out["answer"] = compose_answer(lang, done=out["done"], pending=out["pending_confirm"],
+                                           skipped=out["skipped"], reply=plan.reply,
+                                           rejected=len(plan.rejected))
         return out
 
     async def confirm(self, plan_id: str, *, indices: list[int] | None = None) -> dict[str, Any]:

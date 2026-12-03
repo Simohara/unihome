@@ -50,6 +50,8 @@ CODE_TIMEOUT = -704001   # request timed out (local code, not from the hub)
 CODE_NO_RESULT = -704002  # hub reply did not mention this property
 
 _SUB_CHUNK = 32
+_REFRESH_RETRY_MIN = 0.5   # s, first retry of a failed devListChange re-read
+_REFRESH_RETRY_MAX = 30.0
 
 
 @dataclass
@@ -86,6 +88,10 @@ class CentralMipsConfig:
 
 class CentralMipsTransport(Transport):
     kind = TransportKind.CENTRAL_MIPS
+    # one key per get_props call in a full refresh: the hub reads a device one key per round
+    # trip anyway (serialised per device), so a whole-device call only adds up the round
+    # trips under one attempt timeout; a slow Mesh/BLE device then always ran past it
+    read_batch = 1
 
     def __init__(
         self,
@@ -219,6 +225,7 @@ class CentralMipsTransport(Transport):
         self._bg_tasks.clear()
         await cancel_tasks((self._supervisor, self._refresh_task, self._drop_task, *bg), exclude_current=False)
         self._supervisor = self._refresh_task = self._drop_task = None
+        self._changed.clear()           # drop pending devlist re-reads so stop leaves no residue
         await self._drop("stopped", publish=True)
 
     async def _supervise(self) -> None:
@@ -777,6 +784,14 @@ class CentralMipsTransport(Transport):
             await client.unsubscribe(filters)
             self._subscribed.difference_update(chunk)
 
+    def has_push(self, did: str) -> bool:
+        """Push is live for this device now: link up, its push subscribed, device online.
+        A device the hub cannot push for (``pushAvailable: false``) still needs polling."""
+        if not self.connected or did not in self._subscribed:
+            return False
+        dev = self._devices.get(did)
+        return dev is not None and dev.online is not False
+
     def can_reach(self, did: str) -> bool:
         if not self.connected or did in self._excluded:
             return False
@@ -800,7 +815,10 @@ class CentralMipsTransport(Transport):
             to = min(self.request_timeout, 1.2) if is_ble_passive else None
             rtt_box: list[float] = []
             try:
-                async with self._read_inflight, lock:
+                # device lock first: a read waiting for its own device must not hold one
+                # of the hub-wide read slots meanwhile (R12 hub2: that left the hub reading
+                # one device at a time during a full refresh)
+                async with lock, self._read_inflight:
                     res = await self._request(
                         P.M_GET, P.get_payload(k.did, k.siid, k.piid, local_bus=self._local_bus),
                         timeout=to, count_error=not is_ble_passive, rtt_out=rtt_box,
@@ -932,13 +950,26 @@ class CentralMipsTransport(Transport):
 
         async def run() -> None:
             await asyncio.sleep(0.2)  # coalesce bursts
-            while self._changed:
+            fails = 0
+            while self._changed and not self._stopping:
                 batch, self._changed = sorted(self._changed), set()
                 try:
                     await self._refresh_changed(batch)
+                    fails = 0
                 except (TransportError, MqttError) as exc:
-                    _LOG.info("central_mips device list refresh failed: %s", exc)
-                    return
+                    if not self.connected:
+                        # the reconnect reads the whole list (and subscribes) anyway
+                        self._changed.clear()
+                        return
+                    # keep the change: a device added now would otherwise stay unsubscribed
+                    # (no push, never polled) until the next reconnect
+                    self._changed.update(batch)
+                    fails += 1
+                    if fails == 1:
+                        _LOG.debug("central_mips device list refresh failed: %s", exc)
+                    else:
+                        _LOG.debug("central_mips device list refresh failed (%d): %s", fails, exc)
+                    await asyncio.sleep(capped_doubling(_REFRESH_RETRY_MIN, _REFRESH_RETRY_MAX, fails - 1))
 
         self._refresh_task = asyncio.get_running_loop().create_task(run())
 

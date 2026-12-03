@@ -40,7 +40,8 @@ def _all(base: dict[str, str], ident: str) -> dict[str, str]:
     """zh and en from the field, then the other eleven languages from ``settings_labels`` (R11 ui5)."""
     out = dict(base)
     for lang, texts in _OTHER_LANGS.items():
-        out[lang] = texts[ident]
+        if ident in texts:                 # new sections degrade to zh/en until translated
+            out[lang] = texts[ident]
     return out
 
 
@@ -53,7 +54,15 @@ _SECTIONS = {
     "entities": _all(_l("实体", "Entities"), "section.entities"),
     "general": _all(_l("常规", "General"), "section.general"),
     "ai": _all(_l("AI 控制", "AI control"), "section.ai"),
+    "zhonghong": _all(_l("ZhongHong 空调网关", "ZhongHong AC gateway"), "section.zhonghong"),
 }
+
+ZH_PORT, ZH_GW = 0, 0             # 0 = protocol default (UDP 43708 / TCP 9999), gw 0 on B17
+ZH_TRANSPORTS = ("udp", "tcp")
+_ZH_TRANSPORT_OPTS = [
+    {"value": "udp", "label": _all(_l("UDP 直连 (43708, 推荐)", "UDP direct (43708, recommended)"), "opt.udp")},
+    {"value": "tcp", "label": _all(_l("TCP 长连接 (9999)", "TCP persistent (9999)"), "opt.tcp")},
+]
 
 _TRI_OPTS = [{"value": "auto", "label": _all(_l("自动", "Auto"), "opt.auto")},
              {"value": "on", "label": _all(_l("开启", "On"), "opt.on")},
@@ -172,6 +181,20 @@ SCHEMA: list[dict[str, Any]] = [
               "Now and then AI looks for safe actions on the allowed devices; everything is audited")),
     _field("ai_steward_interval", "int", 900, "ai", _l("AI 管家间隔(秒)", "AI steward interval (s)"),
            _l("至少 300 秒", "At least 300 s"), min=300, max=86400),
+    _field("zhonghong_enabled", "bool", True, "zhonghong",
+           _l("启用 ZhongHong 空调网关", "Use the ZhongHong gateway"),
+           _l("填写网关地址后生效;不扫描局域网", "Takes effect once an address is set; the LAN is never scanned")),
+    _field("zhonghong_host", "str", "", "zhonghong", _l("网关地址", "Gateway address"),
+           _l("手动填写网关 IP;留空 = 关闭", "Type the gateway IP; empty = off"), placeholder="10.0.0.9"),
+    _field("zhonghong_transport", "select", "udp", "zhonghong", _l("通信方式", "Transport"),
+           _l("B17 等本地固件用 UDP 43708 (<1 ms)", "Use UDP 43708 (<1 ms) on B17 and local firmwares"),
+           options=_ZH_TRANSPORT_OPTS),
+    _field("zhonghong_port", "int", ZH_PORT, "zhonghong", _l("网关端口", "Gateway port"),
+           _l("0 = 协议默认 (UDP 43708 / TCP 9999)", "0 = protocol default (UDP 43708 / TCP 9999)"),
+           min=0, max=65535),
+    _field("zhonghong_gateway_addr", "int", ZH_GW, "zhonghong", _l("网关编号", "Gateway number"),
+           _l("网关地址 (B17 默认 0; UDP 自动识别)", "Gateway address (0 on B17; auto-detected on UDP)"),
+           min=0, max=255),
 ]
 SCHEMA_KEYS = frozenset(f["key"] for f in SCHEMA)
 SECRET_KEYS = ("ble_bindkeys",)
@@ -181,6 +204,10 @@ AI_FIELDS = {"ai_enabled": "enabled", "ai_base_url": "base_url", "ai_api_key": "
              "ai_model": "model", "ai_actions_enabled": "actions_enabled",
              "ai_steward": "steward", "ai_steward_interval": "steward_interval_s"}
 MAX_AQARA_HOSTS = 16
+# flat key -> options["zhonghong"] field
+ZH_FIELDS = {"zhonghong_enabled": "enabled", "zhonghong_host": "host",
+             "zhonghong_transport": "transport", "zhonghong_port": "port",
+             "zhonghong_gateway_addr": "gateway_addr"}
 MAX_AQARA_PASSWORD = 64
 ACCEPTED_KEYS = SCHEMA_KEYS | set(SECRET_KEYS)
 
@@ -229,6 +256,17 @@ def flat_options(stored: dict[str, Any] | None) -> dict[str, Any]:
         out["ai_steward_interval"] = _int(ai.get("steward_interval_s", 900), 300, 86400, "")
     except SettingsError:
         out["ai_steward_interval"] = 900
+    zh = o.get("zhonghong") if isinstance(o.get("zhonghong"), dict) else {}
+    out["zhonghong_enabled"] = zh.get("enabled") is not False
+    out["zhonghong_host"] = str(zh.get("host") or "")
+    tr = zh.get("transport")
+    out["zhonghong_transport"] = tr if tr in ZH_TRANSPORTS else "udp"
+    for key, name, dflt, lo, hi in (("zhonghong_port", "port", ZH_PORT, 0, 65535),
+                                    ("zhonghong_gateway_addr", "gateway_addr", ZH_GW, 0, 255)):
+        try:
+            out[key] = _int(zh.get(name, dflt), lo, hi, key)
+        except SettingsError:
+            out[key] = dflt
     return out
 
 
@@ -419,6 +457,23 @@ def apply_flat(new: Any, stored: dict[str, Any] | None) -> dict[str, Any]:
                 router[name] = val
         elif k == "ble_bindkeys":
             out[k] = _bindkeys(v, orig_bindkeys)
+        elif k in ZH_FIELDS:
+            zh = out["zhonghong"] = dict(out.get("zhonghong") if isinstance(out.get("zhonghong"), dict) else {})
+            if k == "zhonghong_enabled":
+                zh["enabled"] = _bool(v, k)
+            elif k == "zhonghong_host":
+                host = str(v or "").strip() if isinstance(v, (str, type(None))) else None
+                if host is None or not host_ok(host):
+                    raise SettingsError("invalid ZhongHong gateway address")
+                zh["host"] = host
+            elif k == "zhonghong_transport":
+                if not isinstance(v, str) or v not in ZH_TRANSPORTS:
+                    raise SettingsError("zhonghong_transport must be udp or tcp")
+                zh["transport"] = v
+            elif k == "zhonghong_port":
+                zh["port"] = _int(v, 0, 65535, k)
+            else:
+                zh["gateway_addr"] = _int(v, 0, 255, k)
         elif k in AI_FIELDS:
             ai = out["ai"] = dict(out.get("ai") if isinstance(out.get("ai"), dict) else {})
             if k == "ai_api_key" and v == MASK:

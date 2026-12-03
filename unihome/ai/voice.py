@@ -1,0 +1,296 @@
+"""Spoken AI answers and steward alerts on chosen speakers. No Home Assistant imports.
+
+The user picks targets in the AI page, in a fallback order:
+
+* ``media_player``: any HA media player (HomePod through ``apple_tv`` or Music Assistant,
+  Nest and other cast devices). The HA glue speaks through ``tts.speak`` and falls back to
+  ``media_player.play_media`` with a TTS media source.
+* ``xiaoai``: a XiaoAI speaker known to UniHome, spoken through its own ``play-text`` action.
+
+Mode ``first`` stops at the first target that worked (the fallback order); ``all`` speaks on
+every target. Everything is off by default. Spoken text is cut to 300 characters; it is never
+logged or stored. Alerts have a quiet-hours window, a repeat guard and a rate limit.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from .catalog import clean_text
+
+KIND_MEDIA_PLAYER = "media_player"
+KIND_XIAOAI = "xiaoai"
+KINDS = (KIND_MEDIA_PLAYER, KIND_XIAOAI)
+MODES = ("first", "all")
+KIND_ANSWER = "answer"
+KIND_ALERT = "alert"
+KIND_TEST = "test"
+
+MAX_TARGETS = 8
+MAX_SPEAK = 300
+ATTEMPT_TIMEOUT_S = 25.0          # a HomePod over AirPlay can take a while to wake
+ALERT_REPEAT_S = 3600.0           # the same alert text is not spoken again within an hour
+RATE_PER_MIN = 6
+_MP_ID = re.compile(r"^media_player\.[a-z0-9_]{1,80}$")
+_TTS_ID = re.compile(r"^tts\.[a-z0-9_]{1,80}$")
+_HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+TEST_TEXT = {"zh": "这是 UniHome AI 的语音测试。", "en": "This is a UniHome AI voice test."}
+
+
+class VoiceError(ValueError):
+    """Bad voice settings."""
+
+
+class SpeakError(Exception):
+    """One target could not speak; ``code`` is a short machine word."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceTarget:
+    kind: str
+    id: str                          # media_player entity id, or the XiaoAI device did
+    name: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        return {"kind": self.kind, "id": self.id, "name": self.name}
+
+
+@dataclass(slots=True)
+class VoiceConfig:
+    enabled: bool = False
+    targets: list[VoiceTarget] = field(default_factory=list)
+    mode: str = "first"
+    speak_answers: bool = True
+    speak_alerts: bool = True
+    tts_entity: str = ""
+    quiet_from: str = ""
+    quiet_to: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"enabled": self.enabled, "targets": [t.to_dict() for t in self.targets],
+                             "mode": self.mode, "speak_answers": self.speak_answers,
+                             "speak_alerts": self.speak_alerts, "tts_entity": self.tts_entity}
+        d["quiet"] = {"from": self.quiet_from, "to": self.quiet_to}
+        return d
+
+
+def _target(raw: Any, strict: bool) -> VoiceTarget | None:
+    def bad(msg: str) -> None:
+        if strict:
+            raise VoiceError(msg)
+
+    if not isinstance(raw, Mapping):
+        bad("a target must be an object")
+        return None
+    kind, tid = raw.get("kind"), raw.get("id")
+    if kind not in KINDS:
+        bad(f"target kind must be one of {list(KINDS)}")
+        return None
+    if not isinstance(tid, str) or not tid.strip() or len(tid) > 64:
+        bad("a target needs an id")
+        return None
+    tid = tid.strip()
+    if kind == KIND_MEDIA_PLAYER and not _MP_ID.match(tid):
+        bad("a media player id looks like media_player.living_room")
+        return None
+    if kind == KIND_XIAOAI and not re.match(r"^[A-Za-z0-9_.:-]{1,64}$", tid):
+        bad("a XiaoAI target needs a device id")
+        return None
+    name = raw.get("name")
+    return VoiceTarget(kind, tid, clean_text(name, 40) if isinstance(name, str) else "")
+
+
+def parse_voice(raw: Any, *, strict: bool = False) -> VoiceConfig:
+    """Stored ``options["ai"]["voice"]`` (or the panel's form) -> :class:`VoiceConfig`.
+
+    Stored data is read leniently (a bad entry is dropped); ``strict`` is for user input and
+    raises :class:`VoiceError`.
+    """
+    cfg = VoiceConfig()
+    if raw is None:
+        return cfg
+    if not isinstance(raw, Mapping):
+        if strict:
+            raise VoiceError("voice settings must be an object")
+        return cfg
+    known = {"enabled", "targets", "mode", "speak_answers", "speak_alerts", "tts_entity", "quiet"}
+    if strict and set(raw) - known:
+        raise VoiceError(f"unknown voice settings {sorted(str(k)[:20] for k in set(raw) - known)}")
+    for key in ("enabled", "speak_answers", "speak_alerts"):
+        if key in raw:
+            if not isinstance(raw[key], bool):
+                if strict:
+                    raise VoiceError(f"{key} must be true or false")
+                continue
+            setattr(cfg, key, raw[key])
+    mode = raw.get("mode", "first")
+    if mode not in MODES:
+        if strict:
+            raise VoiceError(f"mode must be one of {list(MODES)}")
+        mode = "first"
+    cfg.mode = mode
+    tts = raw.get("tts_entity", "")
+    if tts in (None, ""):
+        cfg.tts_entity = ""
+    elif isinstance(tts, str) and _TTS_ID.match(tts):
+        cfg.tts_entity = tts
+    elif strict:
+        raise VoiceError("tts_entity looks like tts.edge_tts")
+    targets = raw.get("targets", [])
+    if not isinstance(targets, list) or (strict and len(targets) > MAX_TARGETS):
+        if strict:
+            raise VoiceError(f"targets must be a list of at most {MAX_TARGETS}")
+        targets = []
+    seen: set[tuple[str, str]] = set()
+    for t in targets[:MAX_TARGETS]:
+        tg = _target(t, strict)
+        if tg is not None and (tg.kind, tg.id) not in seen:
+            seen.add((tg.kind, tg.id))
+            cfg.targets.append(tg)
+    quiet = raw.get("quiet")
+    if isinstance(quiet, Mapping):
+        a, b = quiet.get("from", ""), quiet.get("to", "")
+        if a in ("", None) and b in ("", None):
+            pass
+        elif isinstance(a, str) and isinstance(b, str) and _HHMM.match(a) and _HHMM.match(b):
+            cfg.quiet_from, cfg.quiet_to = a, b
+        elif strict:
+            raise VoiceError("quiet hours need from and to as HH:MM")
+    elif quiet is not None and strict:
+        raise VoiceError("quiet must be an object")
+    return cfg
+
+
+def in_quiet(cfg: VoiceConfig, hhmm: str) -> bool:
+    """Is ``hhmm`` (local time, ``HH:MM``) inside the quiet window (it may cross midnight)?"""
+    a, b = cfg.quiet_from, cfg.quiet_to
+    if not a or not b or a == b:
+        return False
+    return a <= hhmm < b if a < b else (hhmm >= a or hhmm < b)
+
+
+Backend = Callable[[VoiceTarget, str, str], Awaitable[str]]
+
+
+class Speaker:
+    """Speak one line on the configured targets through per-kind backends.
+
+    A backend is ``async (target, text, lang) -> method`` and raises :class:`SpeakError` (or
+    anything else, reported by its type name only) when the target could not speak.
+    """
+
+    def __init__(
+        self,
+        backends: Mapping[str, Backend],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        local_hhmm: Callable[[], str] = lambda: time.strftime("%H:%M"),
+        attempt_timeout_s: float = ATTEMPT_TIMEOUT_S,
+        rate_per_min: int = RATE_PER_MIN,
+        repeat_s: float = ALERT_REPEAT_S,
+    ) -> None:
+        self.backends = dict(backends)
+        self.clock = clock
+        self.local_hhmm = local_hhmm
+        self.attempt_timeout_s = float(attempt_timeout_s)
+        self.rate_per_min = int(rate_per_min)
+        self.repeat_s = float(repeat_s)
+        self._window: deque[float] = deque()
+        self._alerts: dict[str, float] = {}
+        self.last: dict[str, Any] | None = None
+
+    def _gate(self, cfg: VoiceConfig, kind: str, text: str) -> str:
+        if kind == KIND_TEST:
+            return ""
+        if not cfg.enabled:
+            return "voice_off"
+        if kind == KIND_ANSWER and not cfg.speak_answers:
+            return "answers_off"
+        if kind == KIND_ALERT:
+            if not cfg.speak_alerts:
+                return "alerts_off"
+            if in_quiet(cfg, self.local_hhmm()):
+                return "quiet_hours"
+            now = self.clock()
+            for k in [k for k, t in self._alerts.items() if now - t >= self.repeat_s]:
+                del self._alerts[k]
+            if text in self._alerts:
+                return "repeat"
+        now = self.clock()
+        while self._window and now - self._window[0] >= 60.0:
+            self._window.popleft()
+        if len(self._window) >= self.rate_per_min:
+            return "rate_limit"
+        return ""
+
+    async def _one(self, t: VoiceTarget, text: str, lang: str) -> dict[str, Any]:
+        row: dict[str, Any] = {"kind": t.kind, "id": t.id, "ok": False, "method": "", "error": ""}
+        backend = self.backends.get(t.kind)
+        if backend is None:
+            row["error"] = "no_backend"
+            return row
+        try:
+            row["method"] = await asyncio.wait_for(backend(t, text, lang), self.attempt_timeout_s)
+            row["ok"] = True
+        except TimeoutError:
+            row["error"] = "timeout"
+        except SpeakError as e:
+            row["error"] = e.code
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:                       # reported by type only, never the message
+            row["error"] = clean_text(type(e).__name__, 40)
+        return row
+
+    async def say(self, cfg: VoiceConfig, text: str, lang: str | None, *, kind: str = KIND_ANSWER,
+                  only: VoiceTarget | None = None) -> dict[str, Any]:
+        """Speak ``text``. Returns ``{"ok", "skipped", "attempts"}``; never raises."""
+        line = clean_text(text, MAX_SPEAK)
+        lg = "zh" if str(lang or "").lower().startswith("zh") else "en"
+        out: dict[str, Any] = {"ok": False, "skipped": "", "attempts": []}
+        targets = [only] if only is not None else list(cfg.targets)
+        why = "empty" if not line else ("no_targets" if not targets else self._gate(cfg, kind, line))
+        if why:
+            out["skipped"] = why
+            self.last = {"ok": False, "skipped": why, "kind": kind}
+            return out
+        if kind != KIND_TEST:
+            self._window.append(self.clock())
+        if kind == KIND_ALERT:
+            self._alerts[line] = self.clock()
+        for t in targets:
+            row = await self._one(t, line, lg)
+            out["attempts"].append(row)
+            if row["ok"]:
+                out["ok"] = True
+                if cfg.mode == "first" or only is not None:
+                    break
+        self.last = {"ok": out["ok"], "kind": kind, "skipped": "",
+                     "attempts": [{k: a[k] for k in ("kind", "id", "ok", "error")}
+                                  for a in out["attempts"]]}
+        return out
+
+
+def alert_text(res: Mapping[str, Any]) -> str:
+    """The line worth speaking after a steward run, or ``""`` (nothing happened, or an error)."""
+    if res.get("error"):
+        return ""
+    if res.get("done") or res.get("pending_confirm"):
+        return str(res.get("answer") or "")
+    return ""
+
+
+__all__ = ["ALERT_REPEAT_S", "ATTEMPT_TIMEOUT_S", "KINDS", "KIND_ALERT", "KIND_ANSWER",
+           "KIND_MEDIA_PLAYER", "KIND_TEST", "KIND_XIAOAI", "MAX_SPEAK", "MAX_TARGETS", "MODES",
+           "SpeakError", "Speaker", "TEST_TEXT", "VoiceConfig", "VoiceError", "VoiceTarget",
+           "alert_text", "in_quiet", "parse_voice"]

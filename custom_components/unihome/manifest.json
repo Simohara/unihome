@@ -2,6 +2,7 @@
   "domain": "unihome",
   "name": "UniHome",
   "after_dependencies": [
+    "assist_pipeline",
     "conversation",
     "recorder"
   ],

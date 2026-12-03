@@ -28,6 +28,7 @@ ENTRY_POINT_GROUP = "unihome.platforms"
 BUILTIN_PLATFORMS: tuple[str, ...] = (
     "unihome.platforms.aqara:platform",
     "unihome.platforms.haier:platform",
+    "unihome.platforms.zhonghong:platform",
 )
 
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")

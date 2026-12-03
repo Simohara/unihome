@@ -94,7 +94,7 @@ def known_hubs(options: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def platform_options(options: Mapping[str, Any]) -> dict[str, Any]:
-    """The stack's ``platforms`` option: raw plugin options plus Aqara & Haier settings."""
+    """The stack's ``platforms`` option: raw plugin options plus Aqara, Haier & ZhongHong settings."""
     raw = options.get("platforms")
     out = copy.deepcopy(dict(raw)) if isinstance(raw, Mapping) else {}
     if "aqara" not in out:                      # hand-written raw options win
@@ -127,6 +127,13 @@ def platform_options(options: Mapping[str, Any]) -> dict[str, Any]:
             ]
             if devs:
                 out["haier"] = {"enabled": True, "transports": {"lan": devs}}
+    zopt = options.get("zhonghong")
+    if "zhonghong" not in out and isinstance(zopt, Mapping) and zopt.get("host"):
+        from unihome.platforms.zhonghong import entry_platform_options
+
+        zh = entry_platform_options(options)
+        if zh:
+            out["zhonghong"] = zh
     return out
 
 

@@ -825,3 +825,98 @@ it still builds and parses everything once.
   the HA state objects of its entities, the path labels of `status.transports` and fields the panel changes in place
   (`d.path`, `d.pinned`, `d.bindkey`), so a cache needs those in its key. Not done; the browser cost was the 33 ms.
 * The Advanced -> paths page still repaints all rows on a push (it is not a card list).
+
+## R12 hub2: the central hub path (中枢网关) end to end
+
+The user said the central hub (`central_mips`, 54 devices) feels slow. Every number below comes from
+`tests/hub2/test_measure.py` on a realistic fake hub (`tests/hub2/realhub.py`), run with
+`UNIHOME_HUB2_SCALE=1 UNIHOME_HUB2_TIMINGS=<file> .venv/bin/python -m pytest -q -p no:cacheprovider tests/hub2/test_measure.py`.
+The path is the real one: HA entity -> runtime -> Hub -> router -> `CentralMipsTransport` -> TLS MQTT 5 on loopback
+-> fake hub, and back by the push the hub sends.
+
+Fake hub (seeded, the same every run): 54 devices; 3 sleepy BLE remotes answer after 2.5 s, 19 Mesh/BLE devices
+150-400 ms, 32 Wi-Fi devices 40-150 ms (each call +-15 % jitter); 6 devices have `pushAvailable: false`; the hub
+handles up to 8 requests at once (an assumption, the real hub's limit is unknown); a successful set is echoed as a
+property push 30 ms after the reply. Every device uses the harness light or plug spec (7 props read per refresh).
+
+### Item 1: baseline (main 433146e)
+
+| probe | result |
+|---|---|
+| write -> HA state, Wi-Fi plug (device 116 ms) | median 119 ms (102-128) |
+| write -> HA state, Mesh plug (device 153 ms) | median 160 ms (137-186) |
+| device change on the hub -> HA state (push) | median 0.9 ms |
+| refresh of 1 Wi-Fi device | median 737 ms |
+| refresh of 1 Mesh device | median 935 ms |
+| refresh of all 54 at once | **54 of 54 failed** after 10.0 s (router attempt timeout); hub saw at most **1** request at a time |
+| boot until every device is read | 50.8 s, and only 45 of 54 read |
+| `async_poll_once` | polled 0 devices; the 6 without push are never polled |
+
+What this shows:
+* Push is already fast (under 1 ms from the hub's push to the HA state). The feel of "slow" comes from writes
+  (the switch waits a full round trip before it moves), reads, and the 54-device refresh.
+* Reads are serialised across devices: `get_props` takes the global read slot (`_read_inflight`, 3) **before** the
+  per-device lock, so the 2nd and 3rd slots are held by keys of the same device that only wait for that lock. The hub
+  sees one request at a time; a full refresh of 54 devices (378 reads, about 75 s of device time in a row) runs past
+  the router's 10 s attempt cap and every device fails.
+* `async_poll_once` skips every device that has any push-capable transport. `central_mips` reports
+  `supports_push` for the whole hub, so the devices the hub cannot push for (`pushAvailable: false`) are never polled
+  and stay stale until a restart.
+
+### Item 2: push first
+
+* `CentralMipsTransport.has_push(did)`: true only while the link is up, the device's push is subscribed and the
+  device is online. The runtime poll loop already asks `has_push` per device (miio LAN has it), so subscribed devices
+  are skipped and the rest are polled. Before: 0 of the 6 devices without push polled per round; after: 5 of 6 (the
+  sixth sat behind the router's circuit breaker the failing 54-device refresh had opened; it is polled next round).
+* A device-list change (`devListChange`) whose re-read failed was dropped, so a device added to the hub then had no
+  push subscription and was not polled until the next reconnect. It is now kept and retried (0.5 s doubling to 30 s,
+  the first failure logs the same INFO line as before, retries only DEBUG); a dropped link clears it because the
+  reconnect reads the whole list and subscribes again.
+* Already right and now pinned: subscriptions only for `pushAvailable` devices, again after every reconnect and after
+  a device-list change.
+* Tests: `tests/hub2/test_push.py` (5 of 6 failed on main).
+
+### Item 3: write feedback
+
+`UniHomeEntity.async_set_roles` (custom_components/unihome/entity.py) shows the written value at once: an overlay
+holds it (coerced and decoded through the spec, so the type matches what the cache will hold) while the write is in
+flight, and the entity state is written before the first await. When the write returns, the overlay entry goes away:
+on success the cache already has the value (the hub's push echo then lands as a no-op, no re-read is sent); on
+failure the state goes back to the cached value and the `HomeAssistantError` still reaches the caller. A stale push
+that arrives while the write is in flight no longer flips the switch back for a moment.
+
+| probe | before | after |
+|---|---|---|
+| write -> HA state, Wi-Fi plug (device 116 ms) | 119 ms | 0.03 ms |
+| write -> HA state, Mesh plug (device 153 ms) | 160 ms | 0.03 ms |
+| requests per write | 1 set | 1 set (echo confirms, no read back) |
+
+The write call itself still takes the round trip (the service call returns when the hub answers). Tests:
+`tests/hub2/test_write_feedback.py` (3 of 4 failed on main; the "no re-read" test passed before and pins it).
+
+### Item 4: read concurrency and the full refresh
+
+Two fixes, the hub-wide cap (`_read_inflight` 3) and the per-device lock stay as they are:
+* `get_props` takes the device lock first and the read slot second. A read waiting for its own device no longer holds
+  one of the 3 slots, so 3 different devices are read at once instead of 1.
+* A full refresh asks the central hub for one key per `get_props` call (`CentralMipsTransport.read_batch = 1`, and
+  `Hub.refresh` now honours a `read_batch` smaller than its default; before it only raised it). The hub reads one key
+  per round trip anyway, so this costs nothing, but each router attempt is now one round trip: a slow device's 7
+  reads no longer add up under one 10 s attempt cap (a sleepy BLE device, 7 x 2.5 s, failed every full read before).
+  Other paths keep their batches (cloud declares 100, the rest use the default 8).
+
+`_inflight` (16, lowered to the broker's receive maximum) covers every request, writes included; it never was the
+limit here. Raising the read cap above 3 would read 54 devices faster on this fake, but 3 was tuned on the live hub
+(v0.1.13), and the real hub's limit is not known, so it stays (open question for a live check).
+
+| probe | before | after |
+|---|---|---|
+| hub requests at once during a full refresh | 1 | 3 (the cap) |
+| refresh of all 54, 4 devices at a time (as boot and poll do) | (not measured on main; with the lock fix only: 26.4 s, 3 sleepy devices failed) | 33.0 s, 0 failed |
+| refresh of all 54 at once | 54 of 54 failed at 10.0 s | 34.4 s, 0 failed |
+| boot until every device is read | 50.8 s, 45 of 54 read | 67.3 s, **54 of 54** read (the 3 sleepy devices take 17.5 s each) |
+| refresh of 1 Wi-Fi / Mesh device | 737 / 935 ms | 711 / 940 ms (one round trip per key, unchanged) |
+
+The 54-device numbers are now at the floor the cap allows: about 110 s of device time in total over 3 slots is 37 s.
+Tests: `tests/hub2/test_reads.py` (all 5 failed on main).
