@@ -15,6 +15,7 @@ Usage::
     python scripts/dupscan.py                  # markdown report on stdout
     python scripts/dupscan.py --json           # machine readable
     python scripts/dupscan.py --paths unihome  # only some trees
+    python scripts/dupscan.py --rev 35ac997    # a past commit, read from git
 
 Owners come from docs/lanes/R10.md (``owner_of``); paths nobody owns in R10
 are reported as ``-``.
@@ -29,6 +30,7 @@ import hashlib
 import io
 import json
 import keyword
+import subprocess
 import sys
 import tokenize
 from collections import defaultdict
@@ -112,6 +114,54 @@ def iter_files(paths: Sequence[str], root: Path = ROOT) -> Iterable[Path]:
             yield f
 
 
+def iter_git_files(rev: str, paths: Sequence[str], root: Path = ROOT) -> list[tuple[str, str]]:
+    """``(path, text)`` of every ``.py`` file under ``paths`` at git revision ``rev``.
+
+    Reads blobs straight from the object store, so nothing is checked out or written.
+    """
+    names = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", rev, "--", *paths],
+        check=True, capture_output=True, text=True,
+    ).stdout.split("\n")
+    names = [
+        n for n in names
+        if n.endswith(".py") and not SKIP_PARTS.intersection(Path(n).parts)
+    ]
+    out: list[tuple[str, str]] = []
+    with subprocess.Popen(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        for n in names:
+            proc.stdin.write(f"{rev}:{n}\n".encode())
+            proc.stdin.flush()
+            header = proc.stdout.readline().split()
+            if len(header) < 3 or header[1] != b"blob":
+                continue
+            data = proc.stdout.read(int(header[2]))
+            proc.stdout.read(1)  # trailing newline
+            out.append((n, data.decode("utf-8", errors="replace")))
+        proc.stdin.close()
+    return out
+
+
+def _read(files: Iterable[Path | tuple[str, str]], root: Path) -> Iterable[tuple[str, str]]:
+    for f in files:
+        if isinstance(f, tuple):
+            yield f
+        else:
+            yield f.relative_to(root).as_posix(), f.read_text(encoding="utf-8", errors="replace")
+
+
+def _parsed(files: Iterable[Path | tuple[str, str]], root: Path) -> Iterable[tuple[str, ast.Module]]:
+    for rel, text in _read(files, root):
+        try:
+            yield rel, ast.parse(text)
+        except SyntaxError:
+            continue
+
+
 # ---------------------------------------------------------------- functions
 
 
@@ -166,15 +216,10 @@ def function_fingerprint(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[
 
 
 def scan_functions(
-    files: Iterable[Path], root: Path = ROOT, min_lines: int = 4
+    files: Iterable[Path | tuple[str, str]], root: Path = ROOT, min_lines: int = 4
 ) -> list[list[Site]]:
     groups: dict[str, list[Site]] = defaultdict(list)
-    for f in files:
-        rel = f.relative_to(root).as_posix()
-        try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
-            continue
+    for rel, tree in _parsed(files, root):
         for node in ast.walk(tree):
             if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
@@ -196,16 +241,11 @@ _WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "dict", "MappingProx
 
 
 def scan_tables(
-    files: Iterable[Path], root: Path = ROOT, min_items: int = 5
+    files: Iterable[Path | tuple[str, str]], root: Path = ROOT, min_items: int = 5
 ) -> list[list[Site]]:
     """Module or class level literal dicts/lists/sets that are copied verbatim."""
     groups: dict[str, list[Site]] = defaultdict(list)
-    for f in files:
-        rel = f.relative_to(root).as_posix()
-        try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
-            continue
+    for rel, tree in _parsed(files, root):
         for node in ast.walk(tree):
             if not isinstance(node, ast.Module | ast.ClassDef):
                 continue
@@ -282,14 +322,13 @@ _FSTRING_TYPES = {
 
 
 def scan_windows(
-    files: Iterable[Path], root: Path = ROOT, window: int = 80
+    files: Iterable[Path | tuple[str, str]], root: Path = ROOT, window: int = 80
 ) -> list[list[Site]]:
     """Groups of line ranges that share at least ``window`` normalized tokens."""
     toks: dict[str, list[tuple[str, int]]] = {}
     index: dict[int, list[tuple[str, int]]] = defaultdict(list)
-    for f in files:
-        rel = f.relative_to(root).as_posix()
-        t = normalized_tokens(f.read_text(encoding="utf-8", errors="replace"))
+    for rel, text in _read(files, root):
+        t = normalized_tokens(text)
         if len(t) < window:
             continue
         toks[rel] = t
@@ -471,8 +510,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--window", type=int, default=80)
     ap.add_argument("--limit", type=int, default=60)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--rev", help="scan this git revision instead of the working tree")
     ns = ap.parse_args(argv)
-    files = list(iter_files(ns.paths))
+    files: list[Path | tuple[str, str]] = (
+        list(iter_git_files(ns.rev, ns.paths)) if ns.rev else list(iter_files(ns.paths))
+    )
     funcs = scan_functions(files, min_lines=ns.min_lines)
     wins = scan_windows(files, window=ns.window)
     tables = scan_tables(files)

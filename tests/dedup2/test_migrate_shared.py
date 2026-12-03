@@ -231,3 +231,14 @@ def test_score_entity_pair_action_and_event(kind, iid, same, claimed, want):
     sp = {"kind": kind, "siid": 2, iid: 3}
     tp = {"kind": "prop" if claimed else kind, "siid": 2, iid: 3, "piid": None}
     assert _score_entity_pair(src, sp, tgt, tp) == want
+
+
+def test_offline_row_index_and_name_map():
+    from unihome.cli.migrate_cmd import _name_map, _rows_by
+
+    rows = [{"id": 1, "x": "a"}, {"id": ""}, "junk", {"id": "b"}, {"x": 2}]
+    assert _rows_by(rows, "id") == {"1": rows[0], "b": rows[3]}
+    doc = {"data": {"labels": [{"label_id": "l1", "name": "Kitchen"}, {"label_id": "l2"},
+                               {"name": "no id"}, None]}}
+    assert _name_map(doc, "labels", "label_id") == {"l1": "Kitchen", "l2": ""}
+    assert _name_map({}, "areas", "id") == {} and _name_map({"data": None}, "areas", "id") == {}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,20 @@ def _read_storage_optional(storage_dir: Path, name: str) -> dict[str, Any]:
     except MigrationError:
         return {}
 
+
+
+def _rows_by(rows: Iterable[Any], key: str) -> dict[str, dict[str, Any]]:
+    """Index registry rows (dicts with a truthy ``key``) by ``str(row[key])``."""
+    return {str(r.get(key)): r for r in rows if isinstance(r, dict) and r.get(key)}
+
+
+def _name_map(doc: Mapping[str, Any], list_key: str, id_key: str) -> dict[str, str]:
+    """``{id: name}`` of an optional area / label / floor registry document."""
+    return {
+        str(r.get(id_key)): str(r.get("name") or "")
+        for r in ((doc.get("data") or {}).get(list_key) or [])
+        if isinstance(r, dict) and r.get(id_key)
+    }
 
 def _load_offline_snapshots(
     config_dir: str | Path,
@@ -142,21 +156,9 @@ def _load_offline_snapshots(
         )
         buckets.add_entity(snap)
 
-    areas = {
-        str(a.get("id")): str(a.get("name") or "")
-        for a in ((area_doc.get("data") or {}).get("areas") or [])
-        if isinstance(a, dict) and a.get("id")
-    }
-    labels = {
-        str(lb.get("label_id")): str(lb.get("name") or "")
-        for lb in ((label_doc.get("data") or {}).get("labels") or [])
-        if isinstance(lb, dict) and lb.get("label_id")
-    }
-    floors = {
-        str(fl.get("floor_id")): str(fl.get("name") or "")
-        for fl in ((floor_doc.get("data") or {}).get("floors") or [])
-        if isinstance(fl, dict) and fl.get("floor_id")
-    }
+    areas = _name_map(area_doc, "areas", "id")
+    labels = _name_map(label_doc, "labels", "label_id")
+    floors = _name_map(floor_doc, "floors", "floor_id")
 
     return {
         "config_dir": str(base),
@@ -285,7 +287,7 @@ def offline_apply_migration(
     dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
     cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
 
-    cfg_by_id = {str(c.get("entry_id") or ""): c for c in cfg_rows if isinstance(c, dict) and c.get("entry_id")}
+    cfg_by_id = _rows_by(cfg_rows, "entry_id")
 
     def _entry(cid: str) -> tuple[bool, Any]:
         row = cfg_by_id.get(cid)
@@ -385,7 +387,7 @@ def offline_apply_migration(
             disabled_entities.append(orig_src_eid)
 
     if copy_metadata and classified:
-        dev_map = {str(d.get("id")): d for d in dev_rows if isinstance(d, dict) and d.get("id")}
+        dev_map = _rows_by(dev_rows, "id")
         for dm in plan.get("device_matches") or []:
             sd = dev_map.get(dm["source_device_id"])
             td = dev_map.get(dm["target_device_id"])
@@ -480,7 +482,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
         _restore_row_fields(row, s)
         restored_entities.append(orig_eid)
 
-    dev_map = {str(d.get("id")): d for d in dev_rows if isinstance(d, dict) and d.get("id")}
+    dev_map = _rows_by(dev_rows, "id")
     restored_devices: list[str] = []
     for ds in dev_snaps:
         drow = dev_map.get(str(ds.get("id") or ""))
@@ -491,7 +493,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
         drow["labels"] = list(ds.get("labels") or [])
         restored_devices.append(str(ds["id"]))
 
-    cfg_map = {str(c.get("entry_id")): c for c in cfg_rows if isinstance(c, dict) and c.get("entry_id")}
+    cfg_map = _rows_by(cfg_rows, "entry_id")
     restored_entries: list[str] = []
     for cs in cfg_snaps:
         crow = cfg_map.get(str(cs.get("entry_id") or ""))

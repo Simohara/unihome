@@ -46,6 +46,7 @@ from .migrate_plan import (
     occupied_conflict, restore_order, validate_match_record, validate_plan_sources,
 )
 from .migrate_offline import (
+    _name_map, _rows_by,
     _find_offline_entity_row, _get_offline_occupant, _load_offline_snapshots, _plan_from_snapshots,
     _read_storage_doc, _read_storage_optional, _write_offline_registries, offline_apply_migration,
     offline_create_backup, offline_restore_backup, offline_scan,
@@ -53,6 +54,7 @@ from .migrate_offline import (
 
 # The engine lives in the migrate_* modules; this module keeps every old name.
 __all__ = [
+    "_name_map", "_rows_by",
     "SnapshotBuckets",
     "atomic_write_json", "format_table", "read_json_file",
     "_add_did_token", "assemble_migration_plan", "assert_plan_entries_current", "_ATTR_CANON",
