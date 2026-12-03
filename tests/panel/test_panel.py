@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 
 PANEL_FILES = ["unihome-panel.js", "i18n.js", "mdi-icons.js"]
 LAZY_FILES = ["device-view.js", "ecosystems-view.js", "energy-view.js", "customizes-view.js", "migration-view.js",
-              "root-view.js"]
+              "root-view.js", "ai-view.js", "ai-i18n.js"]
 # zh and en are inside i18n.js; every other UI language is fetched when it is chosen (perf4)
 LANG_FILES = [f"i18n-{c}.js" for c in ("de", "es", "fr", "it", "ja", "nl", "pt", "pt-BR", "ru", "tr", "zh-Hant")]
 WS_COMMANDS = {
@@ -35,6 +35,11 @@ WS_COMMANDS = {
     "unihome/migration_scan", "unihome/migration_backups", "unihome/migration_backup",
     "unihome/migration_apply", "unihome/migration_restore", "unihome/migration_export",
     "unihome/migration_delete", "unihome/migration_import",
+    # AI page (lane ai2) on the admin-only commands of websocket_ai.py
+    "unihome/ai_status", "unihome/ai_settings_get", "unihome/ai_settings_set", "unihome/ai_detect",
+    "unihome/ai_models", "unihome/ai_allow", "unihome/ai_plan", "unihome/ai_run", "unihome/ai_discard",
+    "unihome/ai_audit", "unihome/ai_undo", "unihome/ai_stop", "unihome/ai_rules", "unihome/ai_rule_compile",
+    "unihome/ai_rule_approve", "unihome/ai_rule_disable", "unihome/ai_rule_delete",
 }
 
 

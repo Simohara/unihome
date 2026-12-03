@@ -53,7 +53,7 @@ export default {
  type_cover: "Шторы", type_sensor: "Датчик", type_binary_sensor: "Сенсор", type_vacuum: "Пылесос",
  type_lock: "Замок", type_humidifier: "Увлажнитель", type_media_player: "Колонка", type_gateway: "Шлюз",
  type_camera: "Камера", type_event: "Беспроводная кнопка", type_button: "Кнопка", type_other: "Другое",
- nav_import: "Импорт", nav_customizes: "Модели", nav_migrate: "Миграция", flt_title: "Фильтры импорта", flt_homes: "Дома", flt_homes_hint: "Ничего не выбрано = все дома. Локальные устройства без дома сохраняются всегда.",
+ nav_import: "Импорт", nav_customizes: "Модели", nav_migrate: "Миграция", nav_ai: "ИИ", flt_title: "Фильтры импорта", flt_homes: "Дома", flt_homes_hint: "Ничего не выбрано = все дома. Локальные устройства без дома сохраняются всегда.",
  flt_no_homes: "Войдите в облако для фильтрации по домам", flt_rooms: "Комнаты", flt_connection: "Подключение", flt_models: "Модели", flt_devices: "Устройства",
  flt_include: "Импортировать отмеченные", flt_exclude: "Исключить отмеченные", flt_logic: "Между условиями", flt_or: "Любое (OR)", flt_and: "Все (AND)",
  flt_match: "устройств будет импортировано", flt_hint: "Исключённые устройства не создают сущностей, не опрашиваются и не подписываются. Применяется сразу.",

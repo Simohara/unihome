@@ -45,6 +45,23 @@ MIGRATION_RESTORE: "unihome/migration_restore",
 MIGRATION_EXPORT: "unihome/migration_export",
 MIGRATION_DELETE: "unihome/migration_delete",
 MIGRATION_IMPORT: "unihome/migration_import",
+AI_STATUS: "unihome/ai_status",
+AI_SETTINGS_GET: "unihome/ai_settings_get",
+AI_SETTINGS_SET: "unihome/ai_settings_set",
+AI_DETECT: "unihome/ai_detect",
+AI_MODELS: "unihome/ai_models",
+AI_ALLOW: "unihome/ai_allow",
+AI_PLAN: "unihome/ai_plan",
+AI_RUN: "unihome/ai_run",
+AI_DISCARD: "unihome/ai_discard",
+AI_AUDIT: "unihome/ai_audit",
+AI_UNDO: "unihome/ai_undo",
+AI_STOP: "unihome/ai_stop",
+AI_RULES: "unihome/ai_rules",
+AI_RULE_COMPILE: "unihome/ai_rule_compile",
+AI_RULE_APPROVE: "unihome/ai_rule_approve",
+AI_RULE_DISABLE: "unihome/ai_rule_disable",
+AI_RULE_DELETE: "unihome/ai_rule_delete",
 };
 const FILTER_CATS = ["rooms", "connection", "models", "devices"];
 export const TYPE_ICONS = {
@@ -137,14 +154,14 @@ const max = Math.max(...v), min = Math.min(...v), span = max - min || 1;
 const pts = v.map((y, i) => `${((i / (v.length - 1)) * (w - 2) + 1).toFixed(1)},${(h - 2 - ((y - min) / span) * (h - 4)).toFixed(1)}`);
 return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline points="${pts.join(" ")}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1,${h} ${pts.join(" ")} ${w - 1},${h}" fill="currentColor" opacity=".12"/></svg>`;
 }
-const TOP = [["devices", "devices"], ["ecosystems", "hub"], ["energy", "flash"], ["migrate", "swap-horizontal"], ["advanced", "tune"]];
+const TOP = [["devices", "devices"], ["ecosystems", "hub"], ["energy", "flash"], ["migrate", "swap-horizontal"], ["ai", "robot-outline"], ["advanced", "tune"]];
 const ADV = [
 ["paths", "lan-connect"], ["hubs", "server-network"], ["root", "router-wireless"],
 ["cloud", "cloud-outline"], ["import", "view-dashboard-outline"], ["customizes", "tune"],
 ["keys", "shield-key-outline"], ["logs", "text-box-outline"], ["settings", "cog-outline"],
 ];
 const ADV_KEYS = ADV.map(([p]) => p);
-const TOP_VIEWS = new Set(["devices", "ecosystems", "energy", "migrate"]);
+const TOP_VIEWS = new Set(["devices", "ecosystems", "energy", "migrate", "ai"]);
 const LEGACY = { overview: "paths" };
 export function viewFromPath(path) {
 const parts = String(path || "").replace(/^\//, "").split("/");
@@ -366,6 +383,11 @@ this._s.logs.push(d); if (this._s.logs.length > 2000) this._s.logs.splice(0, 500
 if (this._s.page !== "logs") return; break;
 }
 case "cloud": if (this._s.status) this._s.status.cloud = d; break;
+case "ai_audit": {
+const ai = this._s.ai; if (!ai || !Array.isArray(ai.audit)) return;
+ai.audit.unshift(d); if (ai.audit.length > 200) ai.audit.length = 200;
+if (this._view !== "ai") return; break;
+}
 default: return;
 }
 this._render();
@@ -421,6 +443,9 @@ this._ws(WS.MIGRATION_SCAN),
 this._ws(WS.MIGRATION_BACKUPS),
 ]);
 this._s.migration = { ...(this._s.migration || {}), plan, backups };
+} else if (page === "ai") {
+const mod = await this._lazyMod("ai");
+await mod.load(this, WS);
 } else if (page === "settings" || page === "keys" || page === "hubs") {
 const reqs = page === "hubs" ? [this._ws(WS.SETTINGS_GET), this._ws(WS.STATUS)] : [this._ws(WS.SETTINGS_GET)];
 const [r, st] = await Promise.all(reqs);
@@ -476,6 +501,7 @@ if (el.dataset.ch === "dev_ctl") { const m = this._mods && this._mods.device; re
 if (el.dataset.ch === "bright") return this._act("bright", el);
 if (el.dataset.ch === "pathset") return this._act("pathset", el);
 if (el.dataset.ch === "dispset") return this._act("dispset", el);
+if (el.dataset.ch === "lazy") return this._act("lazy", el);
 if (!k) return;
 if (k === "room" || k === "online" || k === "logLevel") { this._s[k] = el.value; this._render(); }
 else if (k === "lang") { this._s.langPref = el.value; try { localStorage.setItem("unihome.lang", el.value); } catch (x) {} this._render(); }
@@ -1231,6 +1257,13 @@ return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft 
 _p_energy() { return this._lazyView("energy", "energy"); }
 _p_customizes() { return this._lazyView("customizes", "customizes"); }
 _p_migrate() { return this._lazyView("migration", "migration"); }
+_p_ai() {
+const s = this._s, m = this._mods && this._mods.ai;
+if (!m || !s.ai || !s.ai.st) return this._loading();
+const rooms = {};
+for (const d of s.devices || []) if (d.room) rooms[d.did] = d.room;
+return m.render({ data: s.ai, busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft.ai, lang: this._effLang(), rooms });
+}
 _p_keys() {
 const t = this.t, s = this._s;
 const ble = this._devs.filter((d) => d.protocol === "ble" || d.protocol === "mesh" || d.bindkey);

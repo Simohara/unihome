@@ -16,7 +16,7 @@ PANEL_FILE = "unihome-panel.js"
 _ASSET_FILES = (
     PANEL_FILE, "i18n.js", "mdi-icons.js",
     "device-view.js", "ecosystems-view.js", "energy-view.js", "customizes-view.js", "migration-view.js",
-    "root-view.js",
+    "root-view.js", "ai-view.js", "ai-i18n.js",
     # one file per UI language other than zh and en (those two are inside i18n.js)
     "i18n-de.js", "i18n-es.js", "i18n-fr.js", "i18n-it.js", "i18n-ja.js", "i18n-nl.js",
     "i18n-pt.js", "i18n-pt-BR.js", "i18n-ru.js", "i18n-tr.js", "i18n-zh-Hant.js",

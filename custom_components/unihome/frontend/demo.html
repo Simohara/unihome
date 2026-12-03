@@ -159,6 +159,22 @@ const fltPreview = (f) => { const keep = DEVICES.filter((d) => !(f.devices.items
 const fltChoices = () => { const cnt = (k) => { const m = {}; for (const d of DEVICES) if (d[k]) m[d[k]] = (m[d[k]] || 0) + 1; return Object.entries(m).map(([value, count]) => ({ value, count })); };
   return { homes: [{ value: "我的家", count: DEVICES.length }], rooms: cnt("room"), connection: cnt("protocol"), models: cnt("model"), devices: DEVICES.map((d) => ({ did: d.did, name: d.name, model: d.model, room: d.room || "", home: "我的家", connection: d.protocol })) }; };
 
+// AI page (fake: no model is ever called; the plan is canned)
+const AI = { enabled: true, actions_enabled: true, steward: false, model: "", allowed: [], rules: [], pending: [], audit: [], batch: 0, plans: {} };
+const aiRisk = (d) => (/lock/.test(d.model) ? "lock" : /heater|kettle|cooker/.test(d.model) ? "heater" : null);
+const aiDevices = () => DEVICES.map((d) => ({ did: d.did, name: d.name, allowed: AI.allowed.includes(d.did), risk: aiRisk(d), has_spec: true }));
+const aiStatus = () => ({ enabled: AI.enabled, actions_enabled: AI.actions_enabled, endpoint: "http://127.0.0.1:8092/v1", model: AI.model || "demo-model", detected: true, key_set: false, allowed: AI.allowed,
+  steward: { enabled: AI.steward, interval_s: 900, last: null }, rules: AI.rules.length, pending: AI.pending.length, privacy: {}, devices: aiDevices(), rule_list: AI.rules, pending_list: AI.pending });
+const aiSettings = () => ({ options: { ai_enabled: AI.enabled, ai_base_url: "", ai_api_key: "", ai_model: AI.model, ai_actions_enabled: AI.actions_enabled, ai_steward: AI.steward, ai_steward_interval: 900 }, schema: [], privacy: {} });
+const aiPlan = () => { const d = DEVICES.find((x) => AI.allowed.includes(x.did)); const steps = d ? [{ did: d.did, device: "d1", name: d.name, kind: "set", target: "light.on", value: false, needs_confirm: !!aiRisk(d), ...(aiRisk(d) ? { risk: aiRisk(d) } : {}) }] : [];
+  const pid = "demo-" + (++AI.batch); AI.plans[pid] = steps; return { plan_id: steps.length ? pid : null, plan: { steps, rejected: [], reply: steps.length ? "OK" : "", reason: "demo" }, done: [], skipped: [], pending_confirm: steps, batch: null, error: null, answer: "" }; };
+const aiRun = (pid) => { const steps = AI.plans[pid] || (AI.pending.find((p) => p.plan_id === pid) || {}).steps || []; delete AI.plans[pid]; AI.pending = AI.pending.filter((p) => p.plan_id !== pid); const b = ++AI.batch;
+  for (const s of steps) AI.audit.unshift({ ts: now(), batch: b, source: "panel", did: s.did, name: s.name, kind: s.kind, target: s.target, value: s.value, before: true, after: s.value, ok: true, error: "", reason: "demo", undone: false, risk: s.risk || null });
+  return { batch: b, done: steps, skipped: [] }; };
+const aiRule = (text) => ({ id: "r" + (++AI.batch), text, status: "pending", error: "", summary: "", name: "Demo rule", triggers: [{ type: "time", at: "22:00", days: [0, 1, 2, 3, 4, 5, 6] }], conditions: [],
+  actions: [{ device: (DEVICES[0] || {}).did, prop: "light.on", value: false }], cooldown_s: 60, max_per_hour: 6, runs_last_hour: 0, last_run: null, skipped: "" });
+const aiRuleCmd = (m, fn) => { const r = AI.rules.find((x) => x.id === m.rule_id); if (!r) throw { code: "not_found", message: "unknown rule" }; fn(r); return { rule: r, rules: AI.rules }; };
+
 let centralSsh = { enabled: false, host: "", port: 22, user: "root", key_path: "", has_password: false, mode: "ssh_tunnel", remote_port: 0, lan_port: 18889, plaintext: true };
 const HANDLERS = {
   "unihome/central_ssh_probe": (m) => ({ reachable: true, host: m.host, model: "RD08-demo", ports: [1883, 18883], local_mips_port: 1883, plaintext_available: true, has_socat: true, has_python3: false, central_running: true, recommended_mode: "lan_direct", error: "" }),
@@ -242,6 +258,23 @@ const HANDLERS = {
   "unihome/migration_export": (m) => ({ schema_version: 1, backup_id: m.backup_id, sha256: "a1b2c3d4e5f6789012345678", snapshot: {} }),
   "unihome/migration_delete": (m) => ({ deleted: true, backup_id: m.backup_id }),
   "unihome/migration_import": () => ({ backup_id: "mig-imported-001", valid: true }),
+  "unihome/ai_status": () => aiStatus(),
+  "unihome/ai_settings_get": () => aiSettings(),
+  "unihome/ai_settings_set": (m) => { const o = m.options || {}; if ("ai_enabled" in o) AI.enabled = !!o.ai_enabled; if ("ai_actions_enabled" in o) AI.actions_enabled = !!o.ai_actions_enabled; if ("ai_steward" in o) AI.steward = !!o.ai_steward; if ("ai_model" in o) AI.model = o.ai_model; return aiSettings(); },
+  "unihome/ai_detect": () => ({ found: { base_url: "http://127.0.0.1:8092/v1", models: ["demo-model", "demo-model-2"] } }),
+  "unihome/ai_models": () => ({ models: ["demo-model", "demo-model-2"], model: AI.model || "demo-model" }),
+  "unihome/ai_allow": (m) => { AI.allowed = AI.allowed.filter((d) => d !== m.did); if (m.allowed) AI.allowed.push(m.did); return { allowed: AI.allowed }; },
+  "unihome/ai_plan": () => aiPlan(),
+  "unihome/ai_run": (m) => { if (m.confirm !== true) throw { code: "confirm_required", message: "needs confirm" }; return aiRun(m.plan_id); },
+  "unihome/ai_discard": (m) => { const had = !!AI.plans[m.plan_id] || AI.pending.some((p) => p.plan_id === m.plan_id); delete AI.plans[m.plan_id]; AI.pending = AI.pending.filter((p) => p.plan_id !== m.plan_id); return { discarded: had }; },
+  "unihome/ai_audit": (m) => ({ audit: AI.audit.slice(0, m.limit || 100) }),
+  "unihome/ai_undo": (m) => { const b = m.batch ?? (AI.audit.find((r) => !r.undone) || {}).batch; const rows = AI.audit.filter((r) => r.batch === b && !r.undone); rows.forEach((r) => { r.undone = true; }); return { batch: ++AI.batch, done: rows, skipped: [] }; },
+  "unihome/ai_stop": () => { AI.actions_enabled = false; return { actions_enabled: false }; },
+  "unihome/ai_rules": () => ({ rules: AI.rules }),
+  "unihome/ai_rule_compile": (m) => { const r = aiRule(m.text); AI.rules.push(r); return { rule: r }; },
+  "unihome/ai_rule_approve": (m) => aiRuleCmd(m, (r) => { r.status = "enabled"; }),
+  "unihome/ai_rule_disable": (m) => aiRuleCmd(m, (r) => { r.status = "disabled"; }),
+  "unihome/ai_rule_delete": (m) => { aiRuleCmd(m, () => {}); AI.rules = AI.rules.filter((x) => x.id !== m.rule_id); return { rule: null, rules: AI.rules }; },
   "unihome/display_set": (m) => ({ did: m.did, key: m.key, display: m.options }),
   "unihome/gateway_control": (m) => ({ plan: { action: m.action, gateway: m.gateway || "10.0.0.20", warning: m.action === "force_pair" ? "Local force pairing without cloud approval." : "", steps: [{ via: "mqtt", target: "zigbee/send", summary: `(demo) ${m.action}` }] }, ran: m.dry_run === false && m.confirm === m.action, dry_run: m.dry_run !== false, results: [] }),
   "unihome/spec_refresh": (m) => ({ devices: m.did ? 1 : DEVICES.length, entities: 0, failed: [], specs: 1 }),

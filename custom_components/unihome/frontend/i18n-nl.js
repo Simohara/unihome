@@ -53,7 +53,7 @@ export default {
  type_cover: "Gordijn", type_sensor: "Sensor", type_binary_sensor: "Detector", type_vacuum: "Stofzuiger",
  type_lock: "Slot", type_humidifier: "Luchtbevochtiger", type_media_player: "Speaker", type_gateway: "Gateway",
  type_camera: "Camera", type_event: "Draadloze knop", type_button: "Knop", type_other: "Overig",
- nav_import: "Importeren", nav_customizes: "Modellen", nav_migrate: "Migreren", flt_title: "Importfilters", flt_homes: "Woningen", flt_homes_hint: "Niets aangevinkt = alle woningen. Alleen lokaal op LAN gevonden apparaten zonder woning blijven behouden.",
+ nav_import: "Importeren", nav_customizes: "Modellen", nav_migrate: "Migreren", nav_ai: "AI", flt_title: "Importfilters", flt_homes: "Woningen", flt_homes_hint: "Niets aangevinkt = alle woningen. Alleen lokaal op LAN gevonden apparaten zonder woning blijven behouden.",
  flt_no_homes: "Log in op de cloud om op woning te filteren", flt_rooms: "Kamers", flt_connection: "Verbinding", flt_models: "Modellen", flt_devices: "Apparaten",
  flt_include: "Alleen aangevinkt importeren", flt_exclude: "Aangevinkte uitsluiten", flt_logic: "Tussen voorwaarden", flt_or: "Een van (OR)", flt_and: "Alle (AND)",
  flt_match: "apparaten worden geïmporteerd", flt_hint: "Uitgesloten apparaten krijgen geen HA-entiteiten en worden niet gepolld of geabonneerd. Direct actief na opslaan.",
