@@ -213,6 +213,9 @@ async def test_hubs_payload_wires_zhonghong_hub_row_when_present(tmp_path, monke
     rt = entry.runtime_data
 
     rows = rt.transport_rows()
+    assert isinstance(rt.hubs_payload(rows).get("zhonghong"), dict)
+
+    monkeypatch.delattr(aqara_mod, "zhonghong_hub_row", raising=False)
     assert "zhonghong" not in rt.hubs_payload(rows)
 
     captured = {}

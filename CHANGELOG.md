@@ -5,6 +5,31 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.17] - 2026-12-04
+
+### Added
+
+* **ZhongHong VRF Gateway Management Card & Automatic Room Mapping** (`unihome-panel.js`, `aqara.py`, `zhonghong/`):
+  - Dedicated **中弘/中宏中央空调网关** card in **Hubs (`网关与中枢`)** with inline IP, UDP (`:43708`) / TCP (`:9999`), port, gateway address, enable toggle, live connection status, RTT (`ms`), and indoor unit count, plus `PATH_ZH` Chinese path labels (`中弘空调网关`).
+  - Automatic room inference (`餐厅空调` -> `餐厅`, `主卧空调` -> `主卧`, etc.), entity `area_id` inheritance onto HA `device_registry`, and `manufacturer="ZhongHong"` metadata.
+* **Panel Lazy-View Visual Polish & Full Chinese Localization** (`device-view.js`, `ecosystems-view.js`, `energy-view.js`, `ai-view.js`, `migration-view.js`, `customizes-view.js`):
+  - Segmented Chinese pills for all 9 VRF/AC fan speeds (`自动`/`微风`/`低风`/`中低`/`中风`/`中高`/`高风`/`静音`/`强力`), HVAC/preset/swing modes, fault sensor status badges (`正常` / `故障`), crisp off-state climate card subtitles, `zh-Hans`/`zh-Hant` AI view resolution, `tabular-nums`, and dark-mode `oklab` surface contrast.
+
+### Fixed
+
+* **Lumi Motion Sensor (`lumi.sensor_motion.v2`) Local Routing, Auto-Reset & Cloud `updateTime` Guard (`#57`)**:
+  - `gateway_root` now automatically seeds gateway + `parent_did` Zigbee child devices from the cloud device list, matches `.v1`/`.v2` Lumi sub-models in the XG3 catalog, and bridges legacy `3.1.85` / `0.3.85` / `8.0.2008` frames onto MIoT-Spec-V2 properties and `motion-detected` events.
+  - Added `90s` motion auto-reset timers on Lumi PIR `UniHomeBinarySensor` entities and filtered stale Xiaomi Cloud `/miotspec/prop/get` `true` values (`ha_xiaomi_home #1167`) using `updateTime`.
+* **HA 2027.8 Device Registry Compatibility (`#51`)**: Replaced deprecated `device_registry.async_get_device` calls with `async_get_device_by_identifier` scoped by `config_entry_id` (with backward-compatible fallback on HA 2024.7–2026.10).
+* **Central Hub Certificate Preservation Across QR Login & Primary Error Reporting**:
+  - Completing a QR (`legacy`) cloud login now preserves an existing OAuth `central_cert` (such as one imported from `xiaomi_home`) for the same Xiaomi `user_id` instead of overwriting it with `None`, and fallback port `18883` `ConnectionRefusedError` no longer masks primary port `8883` errors.
+* **Transport, AI, WebSocket & Diagnostics Hardening**: Closed session/task leaks in `LoginManager`, `MiioLanTransport` DHCP re-homing, and `XiaomiHub` cancelled writes; hardened mDNS RR bounds, BLE `NaN`/empty-edata decoding, AI undo retries, WebSocket port/int validation, and diagnostics `<ip>:<port>` / `pass_token` redaction.
+
+### Performance & Refactoring
+
+* **O(1) Registry Index & Hot-Path Speedups** (`runtime.py`, `hub.py`, `router.py`, `entity.py`): `500`-device `devices_payload()` **3.92x faster** (`80.9 -> 20.7 ms`), `rooms()` **20.5x faster**, startup CPU **-54.3%**, unchanged property push fanout **3.31x faster**, and `TransportRouter.get_props` **1.7x faster**.
+* **Systemic Codebase Deduplication**: Consolidated shared HA entity platform descriptors (`_platform_helpers.py`), ecosystem probe/config helpers, CLI/migration snapshot serializers, and MQTT v5 helpers (**-51.2%** duplicated lines across refactored modules).
+
 ## [0.1.16] - 2026-12-04
 
 ### Fixed
