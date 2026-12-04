@@ -118,6 +118,19 @@ class Executor:
     ) -> RunResult:
         """Run ``steps``. ``cooldown=False`` is for an explicit user command (the fast path):
         the same device may be written again at once; the global rate limit still applies."""
+        return await self._run(steps, source=source, reason=reason, confirm=confirm,
+                               cooldown=cooldown)
+
+    async def _run(
+        self,
+        steps: Iterable[Step],
+        *,
+        source: str,
+        reason: str = "",
+        confirm: bool = False,
+        cooldown: bool = True,
+        outcomes: list[bool] | None = None,
+    ) -> RunResult:
         res = RunResult(batch=next(self._batches))
         confirmed = confirm and source in CONFIRM_SOURCES
         for step in steps:
@@ -127,6 +140,8 @@ class Executor:
                 row["error"] = why
                 self._record(row)
                 res.skipped.append({**step.to_dict(), "why": why})
+                if outcomes is not None:
+                    outcomes.append(False)
                 continue
             now = self.clock()
             self._last_by_did[step.did] = now
@@ -142,6 +157,8 @@ class Executor:
             if not ok and not row["error"]:
                 row["error"] = "device refused"
             self._record(row)
+            if outcomes is not None:
+                outcomes.append(ok)
             (res.done if ok else res.skipped).append(
                 {**step.to_dict(), **({} if ok else {"why": row["error"]})})
         return res
@@ -192,7 +209,7 @@ class Executor:
             batch = self.last_batch()
         rows = [r for r in self._audit if batch is not None and r["batch"] == batch
                 and r["source"] != SOURCE_UNDO]
-        steps: list[Step] = []
+        pairs: list[tuple[dict[str, Any], Step]] = []
         skipped: list[dict[str, Any]] = []
         for r in reversed(rows):
             if not r["ok"] or r["undone"]:
@@ -205,11 +222,15 @@ class Executor:
                 skipped.append({"did": r["did"], "target": r["target"],
                                 "why": "cannot be undone"})
                 continue
-            r["undone"] = True
-            steps.append(Step(did=r["did"], alias="", name=r["name"], kind="set",
-                              target=r["target"], siid=r["siid"], iid=r["iid"],
-                              value=r["before"], risk=r.get("risk")))
-        res = await self.run(steps, source=SOURCE_UNDO, reason=f"undo batch {batch}")
+            pairs.append((r, Step(did=r["did"], alias="", name=r["name"], kind="set",
+                                  target=r["target"], siid=r["siid"], iid=r["iid"],
+                                  value=r["before"], risk=r.get("risk"))))
+        outcomes: list[bool] = []
+        res = await self._run([s for _, s in pairs], source=SOURCE_UNDO,
+                              reason=f"undo batch {batch}", outcomes=outcomes)
+        for (orig_row, _step), ok in zip(pairs, outcomes):
+            if ok:
+                orig_row["undone"] = True
         res.skipped.extend(skipped)
         return res
 

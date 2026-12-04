@@ -252,11 +252,19 @@ def parse_notify(client_id: str, topic: str, raw: bytes, *, local_bus: bool = Fa
     obj = loads_object(fr.payload)
     if obj is None:
         return None
-    # The body repeats did/siid/piid|eiid; trust it over the topic when present.
+    # The body repeats did/siid/piid|eiid; trust it over the topic when present and non-null.
+    raw_did = obj.get("did")
+    raw_siid = obj.get("siid")
+    raw_iid = obj.get("piid" if kind == "property" else "eiid")
+    if isinstance(raw_siid, bool) or isinstance(raw_iid, bool):
+        return None
     try:
-        did = str(obj.get("did", did))
-        siid = int(obj.get("siid", siid))
-        iid = int(obj.get("piid" if kind == "property" else "eiid", iid))
+        if raw_did not in (None, ""):
+            did = str(raw_did)
+        if raw_siid is not None:
+            siid = int(raw_siid)
+        if raw_iid is not None:
+            iid = int(raw_iid)
     except (TypeError, ValueError, OverflowError):   # OverflowError: JSON Infinity
         return None
     if kind == "property" and "value" not in obj:
@@ -269,9 +277,12 @@ def parse_notify(client_id: str, topic: str, raw: bytes, *, local_bus: bool = Fa
 def result_code(obj: Any) -> int:
     if isinstance(obj, dict):
         for k in ("code", "error_code"):
-            if isinstance(obj.get(k), int):
-                return obj[k]
+            v = obj.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                return v
         err = obj.get("error")
-        if isinstance(err, dict) and isinstance(err.get("code"), int):
-            return err["code"]
+        if isinstance(err, dict):
+            ev = err.get("code")
+            if isinstance(ev, int) and not isinstance(ev, bool):
+                return ev
     return 0

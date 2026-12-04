@@ -195,7 +195,10 @@ def is_ca_cert(pem: bytes) -> bool:
 
 def cert_der_sha256(pem: bytes) -> str:
     """SHA-256 hex digest of the DER bytes of the first PEM certificate."""
-    der = ssl.PEM_cert_to_DER_cert(pem.decode("ascii"))
+    blocks = _pem_cert_blocks(pem)
+    if not blocks:
+        raise ValueError("no PEM certificate found")
+    der = ssl.PEM_cert_to_DER_cert(blocks[0].decode("ascii"))
     return hashlib.sha256(der).hexdigest()
 
 

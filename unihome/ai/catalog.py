@@ -11,6 +11,7 @@ risky steps behind a confirm in the panel.
 from __future__ import annotations
 
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -117,7 +118,9 @@ class AiProp:
         if self.unit and self.unit not in ("none", "None"):
             d["unit"] = clean_text(self.unit, 12)
         if self.value is not None:
-            d["value"] = self.shown(self.value)
+            shown = self.shown(self.value)
+            if shown is not None:
+                d["value"] = shown
         return d
 
     def shown(self, v: Any) -> Any:
@@ -125,8 +128,10 @@ class AiProp:
             for val, label in self.enum:
                 if val == v:
                     return label
-        if isinstance(v, (bool, int, float)):
+        if isinstance(v, (bool, int)):
             return v
+        if isinstance(v, float):
+            return v if math.isfinite(v) else None
         return clean_text(v, VALUE_LEN)
 
 

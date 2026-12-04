@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -159,6 +160,16 @@ async def ws_gateway_control(hass: HomeAssistant, connection: Any, msg: dict) ->
     connection.send_result(msg["id"], res)
 
 
+def _strict_port(raw: Any, default: int, *, allow_zero: bool = False) -> int:
+    val = default if raw is None else raw
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError("invalid port")
+    lo = 0 if allow_zero else 1
+    if not lo <= val <= 65535:
+        raise ValueError("port out of range")
+    return val
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): "unihome/central_ssh_probe",
     vol.Required("host"): str,
@@ -185,12 +196,15 @@ async def ws_central_ssh_probe(hass: HomeAssistant, connection: Any, msg: dict) 
     pwd = str(msg.get("password") or "")
     if (not pwd or pwd == MASK) and host and host == str(stored.get("host") or ""):
         pwd = str(stored.get("password") or "")
+    raw_lan = msg["lan_port"] if "lan_port" in msg and msg["lan_port"] is not None else stored.get("lan_port", 18889)
     try:
+        port = _strict_port(msg.get("port"), 22)
+        lan_port = _strict_port(raw_lan, 18889)
         cfg = CentralSshConfig(
             enabled=True,
             host=host,
-            port=int(msg.get("port", 22)),
-            lan_port=int(msg.get("lan_port") or stored.get("lan_port") or 18889),
+            port=port,
+            lan_port=lan_port,
             user=str(msg.get("user") or "root"),
             key_path=str(msg.get("key_path") or ""),
             password=pwd,
@@ -233,16 +247,19 @@ def ws_central_ssh_save(hass: HomeAssistant, connection: Any, msg: dict) -> None
     stored = rt.option("central_ssh") or {}
     pwd = _resolve_masked_secret(msg.get("password"), stored.get("password"), keep=bool(msg.get("keep_password")))
     try:
+        port = _strict_port(msg.get("port"), 22)
+        remote_port = _strict_port(msg.get("remote_port"), 0, allow_zero=True)
+        lan_port = _strict_port(msg.get("lan_port"), 18889)
         cfg = CentralSshConfig(
             enabled=bool(msg.get("enabled", True)),
             host=str(msg.get("host") or "").strip(),
-            port=int(msg.get("port", 22)),
+            port=port,
             user=str(msg.get("user") or "root"),
             key_path=str(msg.get("key_path") or "").strip(),
             password=pwd,
             mode=str(msg.get("mode") or "ssh_tunnel"),
-            remote_port=int(msg.get("remote_port", 0)),
-            lan_port=int(msg.get("lan_port", 18889)),
+            remote_port=remote_port,
+            lan_port=lan_port,
             plaintext=bool(msg.get("plaintext", True)),
         ).validated()
     except ValueError as e:
@@ -336,10 +353,24 @@ def ws_central_host_clear(hass: HomeAssistant, connection: Any, msg: dict) -> No
     retrust_cleared = False
     if msg.get("retrust"):
         pins = dict(rt.option("central_pins") or {})
+        cleared_keys: set[str] = set()
         if target:
-            for k in list(pins):
-                if k == target or k.startswith(f"{target}:") or target in str(k):
+            for k, v in list(pins.items()):
+                ks = str(k)
+                v_host = str(v.get("host") or "").strip() if isinstance(v, Mapping) else ""
+                v_key = str(v.get("hub_key") or "").strip() if isinstance(v, Mapping) else ""
+                if (
+                    ks == target
+                    or ks.startswith(f"{target}:")
+                    or ks == f"[{target}]"
+                    or ks.startswith(f"[{target}]:")
+                    or v_host == target
+                    or v_key == target
+                ):
                     pins.pop(k, None)
+                    cleared_keys.add(ks)
+                    if v_key:
+                        cleared_keys.add(v_key)
                     retrust_cleared = True
         else:
             retrust_cleared = bool(pins)
@@ -350,6 +381,10 @@ def ws_central_host_clear(hass: HomeAssistant, connection: Any, msg: dict) -> No
         for _name, t in getattr(rt, "_router_transports", lambda: ())():
             cp = getattr(t, "cert_provider", None) or getattr(t, "_cert_provider", None)
             if cp is not None and callable(getattr(cp, "retrust", None)):
-                cp.retrust(target or None)
+                if target:
+                    for ck in cleared_keys or {target}:
+                        cp.retrust(ck)
+                else:
+                    cp.retrust(None)
     hass.config_entries.async_update_entry(rt.entry, options=next_opts)
     connection.send_result(msg["id"], {"ok": True, "central_hosts": hosts, "retrust_cleared": retrust_cleared})

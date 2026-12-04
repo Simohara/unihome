@@ -234,8 +234,10 @@ class AiService:
         p = self._pending.pop(plan_id, None) if isinstance(plan_id, str) else None
         if p is None or p.expires <= self.clock():
             raise KeyError("unknown or expired plan")
-        steps = p.steps if indices is None else [p.steps[i] for i in indices
-                                                 if type(i) is int and 0 <= i < len(p.steps)]
+        steps = p.steps if indices is None else [
+            p.steps[i] for i in dict.fromkeys(indices)
+            if type(i) is int and 0 <= i < len(p.steps)
+        ]
         res = await self.executor.run(steps, source="panel", reason=p.reason, confirm=True)
         return res.to_dict()
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import time
 from collections.abc import Callable
@@ -55,7 +56,7 @@ class _SessionOwner:
         """Read the stored token once (needs ``store``, ``_token`` and ``_loaded``)."""
         if not self._loaded:
             data = await self.store.load()
-            if data and data.get("kind") == self._TOKEN_KIND:
+            if isinstance(data, dict) and data.get("kind") == self._TOKEN_KIND:
                 self._token = data
             self._loaded = True
 
@@ -181,15 +182,22 @@ class OAuthClient(_SessionOwner):
     async def access_token(self, *, force_refresh: bool = False, failed_token: str | None = None) -> str:
         async with self._lock:
             await self._load()
-            if not self._token:
+            if not isinstance(self._token, dict) or not self._token.get("access_token"):
                 raise AuthError("not logged in; run the OAuth login")
-            cur = self._token["access_token"]
-            stale = self._clock() >= float(self._token.get("expires_at", 0)) - REFRESH_MARGIN_S
+            cur = str(self._token["access_token"])
+            try:
+                exp = float(self._token.get("expires_at", 0))
+            except (TypeError, ValueError, OverflowError):
+                exp = 0.0
+            stale = not math.isfinite(exp) or self._clock() >= exp - REFRESH_MARGIN_S
             if failed_token is not None and cur != failed_token and not stale:
                 return cur
             if force_refresh or stale:
-                await self._token_request({"refresh_token": self._token["refresh_token"]})
-            return self._token["access_token"]
+                rtok = self._token.get("refresh_token")
+                if not isinstance(rtok, str) or not rtok:
+                    raise AuthError("no refresh token; run the OAuth login")
+                await self._token_request({"refresh_token": rtok})
+            return str(self._token["access_token"])
 
     async def close(self) -> None:
         await self.close_session()

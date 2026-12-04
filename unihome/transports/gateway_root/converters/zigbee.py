@@ -166,10 +166,14 @@ def decode_event(payload: bytes | str | dict, *, res_map: ResMap | None = None,
         return []
     out: list[Event] = []
     for item in _dicts(data, "mi_spec_event"):
+        if isinstance(item.get("siid"), bool) or isinstance(item.get("eiid"), bool):
+            continue
+        raw_args = item.get("args")
         try:
             out.append(
                 Event(did=did, siid=int(item["siid"]), eiid=int(item["eiid"]),
-                      args=list(item.get("args", [])), source=TransportKind.GATEWAY_ROOT)
+                      args=list(raw_args) if isinstance(raw_args, list) else [],
+                      source=TransportKind.GATEWAY_ROOT)
             )
         except _BAD_INT:
             continue
