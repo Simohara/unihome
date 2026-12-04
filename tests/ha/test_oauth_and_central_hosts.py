@@ -26,6 +26,30 @@ def test_default_login_manager_offers_qr_and_oauth() -> None:
     assert mgr.methods == ["qr", "oauth"]
 
 
+async def test_default_oauth_protocol_contract_matches_xiaomi_ha() -> None:
+    import hashlib
+    from urllib.parse import parse_qs, urlsplit
+    from custom_components.unihome.cloud import CloudAccountManager, _extract_oauth_webhook_id
+
+    mgr = _default_login_manager("cn", _FakeStore())
+    start = await mgr.start("oauth")
+    qs = parse_qs(urlsplit(start.url).query)
+    dev_id = qs["device_id"][0]
+    state = qs["state"][0]
+    redir = qs["redirect_uri"][0]
+    assert dev_id.startswith("ha.") and len(dev_id) == 35
+    assert state == hashlib.sha1(f"d={dev_id}".encode()).hexdigest()
+    assert redir.startswith("http://homeassistant.local:8123/api/webhook/")
+    wid = _extract_oauth_webhook_id(start.url)
+    assert wid.isdigit() and len(wid) >= 18
+    assert CloudAccountManager._parse_oauth_input("https://account.xiaomi.com/oauth2/authorize?response_type=code") == ("", "")
+    assert CloudAccountManager._parse_oauth_input("http://homeassistant.local:8123/lovelace/0") == ("", "")
+    assert CloudAccountManager._parse_oauth_input(
+        f"无法访问此网站 http://homeassistant.local:8123/api/webhook/{wid}?code=C1_OK&state={state}"
+    ) == ("C1_OK", state)
+    await mgr.close()
+
+
 async def test_oauth_submit_ws_and_central_hosts(hass, harness, ws) -> None:
     submitted: list[tuple[str, str, str]] = []
 

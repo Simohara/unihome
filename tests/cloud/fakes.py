@@ -140,7 +140,7 @@ class FakeCloud:
     async def get_token(self, req: web.Request) -> web.Response:
         data = json.loads(req.query["data"])
         self.token_calls.append(data)
-        if data.get("client_id") != FAKE_CLIENT_ID:
+        if str(data.get("client_id")) != FAKE_CLIENT_ID:
             return web.json_response({"code": -1})
         if "code" in data:
             if data["code"] != "fake-code":

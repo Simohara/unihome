@@ -39,6 +39,10 @@ async def ws_cloud_login_start(hass: HomeAssistant, connection: Any, msg: dict) 
                               f"cloud login failed: {type(e).__name__}")
         return
     rt.pending_region = region if region != rt.options.get("cloud_region", "cn") else None
+    if method == "oauth":
+        rt.account.on_oauth_webhook_done = lambda: (
+            not rt.reload_scheduled and _activate_cloud_after_login(hass, rt)
+        )
     connection.send_result(msg["id"], res)
 
 

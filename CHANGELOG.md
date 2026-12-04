@@ -5,6 +5,14 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.20] - 2026-12-04
+
+### Fixed
+
+* **Xiaomi OAuth2 `get_token` Error `96002: invalid request` & Auto-Webhook Callback (`oauth.py`, `login.py`, `cloud.py`, `ws_cloud.py`, `unihome-panel.js`)**:
+  - Aligned `OAuthClient` and `LoginManager` strictly with Xiaomi's Home Assistant OAuth2 proxy contract (`ha.api.io.mi.com/app/v2/ha/oauth/get_token`): `ha.<32-hex>` `device_id`, device-bound `sha1("d=" + device_id)` `state`, integer `client_id` serialization, `http://homeassistant.local:8123/api/webhook/<id>` `redirect_uri`, and omitting `device_id` on `refresh_token` grants.
+  - Registered an automatic Home Assistant GET webhook at `/api/webhook/<id>` during OAuth2 login so browsers that resolve `homeassistant.local:8123` complete authorization automatically without manual URL copy-pasting, while preserving the exact `?code=...` callback URL in the address bar when `homeassistant.local` is unreachable.
+
 ## [0.1.19] - 2026-12-04
 
 ### Fixed

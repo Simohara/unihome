@@ -727,7 +727,7 @@ const method = ds.method || "qr";
 const r = await this._withBusy("cloud", () => this._ws(WS.CLOUD_START, { method, region: s.cloudRegion || (s.status?.cloud?.region) || "cn" }));
 s.cloud = { ...r, state: "pending", t0: Date.now() }; s.oauthCode = "";
 if (method === "oauth" && r.url) window.open(r.url, "_blank", "noopener");
-this._render(); if (method !== "oauth") this._pollCloud(); return;
+this._render(); this._pollCloud(); return;
 }
 case "cloud_oauth_submit": {
 const f = s.cloud, v = (s.oauthCode || "").trim();
@@ -1389,7 +1389,7 @@ ${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">
 } else if (f.state === "pending") {
 flow = `<p class="muted">${icon("refresh", 16, "spin")} ${t.cloud_oauth_hint}</p>${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${t.cloud_open_link}</a></p>` : ""}<div class="form"><input data-bind="oauthCode" value="${esc(s.oauthCode || "")}" placeholder="${esc(t.cloud_oauth_paste)}" autocomplete="off" spellcheck="false"><div class="acts"><button class="btn pri sm" data-a="cloud_oauth_submit" ${busy ? "disabled" : ""}>${esc(t.cloud_oauth_submit)}</button><button class="btn sm" data-a="cloud_cancel">${t.cancel}</button></div></div>`;
 } else if (f.state === "done") flow = `<div class="banner">${icon("check")}<div>${t.cloud_ok}</div></div>`;
-else flow = `<div class="banner err">${icon("alert-circle-outline")}<div>${f.state === "expired" ? t.cloud_expired : esc(f.error || t.error)}</div></div><button class="btn pri" data-a="cloud_start">${icon("qrcode", 16)}${t.cloud_login}</button>`;
+else flow = `<div class="banner err">${icon("alert-circle-outline")}<div>${f.state === "expired" ? t.cloud_expired : esc(f.error || t.error)}</div></div><div class="acts"><button class="btn pri" data-a="cloud_start" data-method="${esc(f.method || "qr")}">${icon("qrcode", 16)}${f.method === "oauth" ? t.cloud_oauth : t.cloud_login}</button><button class="btn" data-a="cloud_cancel">${t.cancel}</button></div>`;
 }
 return `<div class="grid g2"><div class="card"><h2>${icon("account-circle-outline")}${t.cloud_status}<span class="sp"></span>${c.logged_in ? `<span class="pill ok">${t.logged_in}</span>` : `<span class="pill warn">${t.not_logged_in}</span>`}</h2>
 <div class="kv">${c.logged_in ? `<span>${t.cloud_user}</span><span>${esc(c.user || "–")}</span>` : ""}<span>${t.cloud_region}</span><span>${esc(c.region || region)}</span>

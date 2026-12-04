@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import inspect
 import logging
+import re
+import secrets
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
@@ -24,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from ._util import accepts_kw as _accepts_kw
 from ._util import close_obj as _close_obj
+from .const import DOMAIN
 from .redact import MASK, mask_middle
 
 _LOG = logging.getLogger(__name__)
@@ -203,18 +207,63 @@ def cloud_fw_version(extra: Any) -> str:
     return ""
 
 
+_WEBHOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+def _new_oauth_webhook_id() -> str:
+    return str(secrets.randbits(63) | (1 << 62))
+
+
+def _extract_oauth_webhook_id(auth_url: str) -> str:
+    if not auth_url:
+        return ""
+    qs = parse_qs(urlsplit(auth_url).query)
+    redir = str((qs.get("redirect_uri") or [""])[0]).strip()
+    if not redir:
+        return ""
+    path = urlsplit(redir).path
+    prefix = "/api/webhook/"
+    if not path.startswith(prefix):
+        return ""
+    wid = path[len(prefix):].strip("/")
+    return wid if _WEBHOOK_ID_RE.match(wid) else ""
+
+
+def _oauth_callback_html(ok: bool, error: str = "") -> str:
+    title = "UniHome 授权成功" if ok else "UniHome 授权未完成"
+    color = "#16a34a" if ok else "#dc2626"
+    msg = (
+        "已完成米家 OAuth 登录并同步设备与中枢证书，请关闭此页面返回 Home Assistant。"
+        if ok
+        else f"授权校验未通过（{html.escape(error or 'invalid callback')}），请返回 UniHome 重新点击「OAuth 登录」。"
+    )
+    return (
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{title}</title></head><body style='font-family:system-ui,sans-serif;"
+        "display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center;background:#f8fafc'>"
+        "<div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#fff;"
+        "box-shadow:0 8px 30px rgba(15,23,42,.08);text-align:center'>"
+        f"<h2 style='margin:0 0 12px;color:{color}'>{title}</h2>"
+        f"<p style='margin:0 0 20px;color:#334155;line-height:1.6'>{msg}</p>"
+        "<button onclick='window.close()' style='padding:8px 20px;border-radius:8px;border:1px solid #cbd5e1;"
+        "background:#f1f5f9;cursor:pointer;font-size:14px'>关闭页面</button></div></body></html>"
+    )
+
+
 def _default_login_manager(region: str, token_store: Any) -> Any:
     from .import_xh import DEFAULT_HA_OAUTH_CLIENT_ID, DEFAULT_HA_OAUTH_REDIRECT
     from unihome.transports.cloud import CloudEndpoints, LegacyAuth, LoginManager, OAuthClient
 
     endpoints = CloudEndpoints.for_region(region)
+    base = DEFAULT_HA_OAUTH_REDIRECT.rstrip("/")
     return LoginManager(
         make_legacy=lambda: LegacyAuth(endpoints, token_store),
         make_oauth=lambda: OAuthClient(
             endpoints,
             token_store,
             client_id=DEFAULT_HA_OAUTH_CLIENT_ID,
-            redirect_uri=DEFAULT_HA_OAUTH_REDIRECT,
+            redirect_uri=f"{base}/api/webhook/{_new_oauth_webhook_id()}",
         ),
     )
 
@@ -302,8 +351,10 @@ class CloudAccountManager:
         self.api: Any = None
         self._allow_session: bool = True
         self._logins: dict[str, tuple[Any, str]] = {}    # flow id -> (manager, region)
+        self._oauth_webhooks: dict[str, str] = {}        # flow id -> webhook id
         self._syncing: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
         self._done: dict[str, dict[str, Any]] = {}
+        self.on_oauth_webhook_done: Callable[[], Any] | None = None
         # set by the runtime: called once per failure streak when the session is rejected
         self.on_auth_error: Callable[[BaseException], None] | None = None
         self.on_auth_ok: Callable[[], None] | None = None
@@ -692,6 +743,58 @@ class CloudAccountManager:
             raise LoginError(f"scene run failed: {type(exc).__name__}") from exc
         return res if isinstance(res, dict) else {"result": res}
 
+    def _unregister_oauth_webhook(self, flow_id: str) -> None:
+        wid = self._oauth_webhooks.pop(flow_id, "")
+        if not wid or self.hass is None:
+            return
+        try:
+            from homeassistant.components.webhook import async_unregister
+
+            async_unregister(self.hass, wid)
+        except Exception:
+            pass
+
+    def _register_oauth_webhook(self, flow_id: str, auth_url: str) -> None:
+        wid = _extract_oauth_webhook_id(auth_url)
+        if not wid or self.hass is None:
+            return
+        try:
+            from aiohttp import web
+            from homeassistant.components.webhook import async_register, async_unregister
+        except Exception:
+            return
+
+        async def _handle(_hass: Any, _wid: str, request: Any) -> Any:
+            q = getattr(request, "query", None) or {}
+            code = str(q.get("code") or "").strip()
+            st_param = str(q.get("state") or "").strip()
+            res = await self.async_oauth_submit(flow_id, code, state=st_param)
+            ok = res.get("state") == "done"
+            if ok and callable(self.on_oauth_webhook_done):
+                try:
+                    self.on_oauth_webhook_done()
+                except Exception:
+                    _LOG.debug("oauth webhook post-login hook failed", exc_info=True)
+            return web.Response(
+                text=_oauth_callback_html(ok, str(res.get("error") or "")),
+                content_type="text/html",
+                charset="utf-8",
+            )
+
+        try:
+            async_unregister(self.hass, wid)
+            async_register(
+                self.hass,
+                DOMAIN,
+                "UniHome Xiaomi OAuth2 callback",
+                wid,
+                _handle,
+                allowed_methods=("GET",),
+            )
+            self._oauth_webhooks[flow_id] = wid
+        except Exception:
+            _LOG.debug("could not register OAuth callback webhook", exc_info=True)
+
     async def async_login_start(self, region: str, method: str = "qr") -> dict[str, Any]:
         if method not in self.methods(region):
             raise LoginError(f"{method} login is not available")
@@ -702,13 +805,17 @@ class CloudAccountManager:
             await _close_obj(mgr)
             raise LoginError(f"{method} login could not start: {type(exc).__name__}") from exc
         if start.flow_id in self._logins:
+            self._unregister_oauth_webhook(start.flow_id)
             old_mgr, _ = self._logins.pop(start.flow_id)
             await _close_obj(old_mgr)
         while len(self._logins) >= MAX_ACTIVE_LOGINS:
             oldest = next(iter(self._logins))
+            self._unregister_oauth_webhook(oldest)
             old_mgr, _ = self._logins.pop(oldest)
             await _close_obj(old_mgr)
         self._logins[start.flow_id] = (mgr, region)
+        if method == "oauth":
+            self._register_oauth_webhook(start.flow_id, getattr(start, "url", "") or "")
         qr_url = getattr(start, "qr_image_url", "") or ""
         qr = qr_url
         if qr_url and self._fetch_qr is not None:
@@ -732,6 +839,7 @@ class CloudAccountManager:
     ) -> dict[str, Any]:
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._syncing[flow_id] = (method, fut)
+        self._unregister_oauth_webhook(flow_id)
         self._logins.pop(flow_id, None)
         res: dict[str, Any] = {"flow_id": flow_id, "method": method, "state": "error", "error": "account sync failed"}
         try:
@@ -812,6 +920,7 @@ class CloudAccountManager:
         if st.state == "pending":
             return {"flow_id": flow_id, "method": method, "state": "pending", "error": ""}
         if st.state != "done":
+            self._unregister_oauth_webhook(flow_id)
             self._logins.pop(flow_id, None)
             await _close_obj(mgr)
             state = st.state if st.state in ("expired", "error") else "error"
@@ -822,15 +931,26 @@ class CloudAccountManager:
 
     @staticmethod
     def _parse_oauth_input(code_or_url: str, state: str = "") -> tuple[str, str]:
-        raw = str(code_or_url or "").strip()
+        raw = str(code_or_url or "").strip().strip("'\"")
         parsed_state = str(state or "").strip()
+        if "http://" in raw or "https://" in raw:
+            m = re.search(r"https?://[^\s'\"<>]+", raw)
+            if m:
+                raw = m.group(0)
         if "code=" in raw:
-            q_str = urlsplit(raw).query or raw.lstrip("?")
+            parts = urlsplit(raw)
+            q_str = parts.query
+            if "code=" not in q_str and "code=" in parts.fragment:
+                q_str = parts.fragment.split("?", 1)[-1]
+            if not q_str:
+                q_str = raw.lstrip("?")
             qs = parse_qs(q_str)
             code = str((qs.get("code") or [""])[0]).strip()
             if not parsed_state:
                 parsed_state = str((qs.get("state") or [""])[0]).strip()
             return code, parsed_state
+        if "://" in raw:
+            return "", parsed_state
         return raw, parsed_state
 
     async def async_oauth_submit(self, flow_id: str, code_or_url: str, *, state: str = "") -> dict[str, Any]:
@@ -845,7 +965,12 @@ class CloudAccountManager:
         mgr, region = entry
         code, st_val = self._parse_oauth_input(code_or_url, state)
         if not code:
-            return {"flow_id": flow_id, "method": "oauth", "state": "error", "error": "authorization code missing"}
+            return {
+                "flow_id": flow_id,
+                "method": "oauth",
+                "state": "error",
+                "error": "authorization code missing (paste the redirected URL containing ?code=...)",
+            }
         if not st_val:
             flow_obj = getattr(mgr, "_flows", {}).get(flow_id)
             st_val = str(getattr(flow_obj, "oauth_state", "") or "")
@@ -860,6 +985,7 @@ class CloudAccountManager:
             return await asyncio.shield(self._syncing[flow_id][1])
         if st.state != "done":
             if st.state == "expired":
+                self._unregister_oauth_webhook(flow_id)
                 self._logins.pop(flow_id, None)
                 await _close_obj(mgr)
             return {"flow_id": flow_id, "method": "oauth", "state": st.state, "error": str(st.error or st.state)[:200]}
@@ -906,6 +1032,8 @@ class CloudAccountManager:
         if self._renewer is not None:
             await self._renewer.stop()
             self._renewer = None
+        for fid in list(self._oauth_webhooks):
+            self._unregister_oauth_webhook(fid)
         for mgr, _ in list(self._logins.values()):
             await _close_obj(mgr)
         self._logins.clear()

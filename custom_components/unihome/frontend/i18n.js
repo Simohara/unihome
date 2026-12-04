@@ -40,7 +40,7 @@ export const STR = {
  cloud_scan: "请用米家 App 扫描二维码", cloud_waiting: "等待扫码…", cloud_ok: "登录成功，正在同步设备、房间和密钥…",
  cloud_expired: "二维码已过期，请重新获取", cloud_open_link: "无法扫码？在新窗口打开登录页",
  cloud_fills: "登录一次即可自动获得：设备列表、房间（同步为 HA 区域）、miio token、蓝牙密钥、中枢证书。你不需要手动输入任何 token。",
- cloud_oauth_hint: "已在新窗口打开授权页，完成后回到这里。",
+ cloud_oauth_hint: "已打开授权页；若未自动完成，请粘贴跳转后含 code= 的完整地址。",
  keys_title: "蓝牙 / Mesh 设备密钥", keys_hint: "密钥由云账号自动获取。密钥从不在页面中显示。缺失时可手动填写 32 位十六进制 bindkey。",
  key_set: "已有密钥", key_missing: "缺少密钥", key_source_cloud: "来自云端", key_source_manual: "手动填写",
  key_input: "输入 bindkey", key_invalid: "bindkey 必须是 32 位十六进制", no_ble: "没有蓝牙或 Mesh 设备",

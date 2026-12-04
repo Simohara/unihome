@@ -126,7 +126,7 @@ class LoginManager:
             if not self._make_oauth:
                 raise AuthError("OAuth login is not configured (needs client_id / redirect_uri)")
             client = self._make_oauth()
-            flow.oauth_state = secrets.token_urlsafe(16)
+            flow.oauth_state = str(getattr(client, "default_state", "") or secrets.token_urlsafe(16))
             url = client.authorize_url(state=flow.oauth_state)
             self._flows[fid] = flow
             self._oauth[fid] = client

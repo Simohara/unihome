@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import math
 import secrets
 import time
@@ -12,7 +14,6 @@ from urllib.parse import urlencode
 import aiohttp
 
 from unihome.core.types import DeviceInfo
-from unihome.net.jsonwire import dumps_compact
 from unihome.transports.cloud.api import (
     AuthError, CloudApi, CloudError, _result, device_rows, parse_device,
 )
@@ -101,23 +102,29 @@ class OAuthClient(_SessionOwner):
         self.store = store
         self.client_id = str(client_id)
         self.redirect_uri = redirect_uri
-        self.device_id = device_id or f"unihome.{secrets.token_hex(8)}"
+        self.device_id = device_id or f"ha.{secrets.token_hex(16)}"
         self._clock = clock
         self._token: dict[str, Any] | None = None
         self._loaded = False
         self._state: str | None = None
         self._lock = asyncio.Lock()
 
+    @property
+    def default_state(self) -> str:
+        """Xiaomi Passport device-bound state hash (``sha1("d=" + device_id)``)."""
+        return hashlib.sha1(f"d={self.device_id}".encode()).hexdigest()
+
     # ---- authorization code step (user opens the URL in a browser) ----
     def authorize_url(self, *, state: str | None = None, skip_confirm: bool = False) -> str:
-        self._state = state or secrets.token_urlsafe(16)
+        self._state = state or self.default_state
+        cid: int | str = int(self.client_id) if self.client_id.isdigit() else self.client_id
         q = {
             "redirect_uri": self.redirect_uri,
-            "client_id": self.client_id,
+            "client_id": cid,
             "response_type": "code",
             "device_id": self.device_id,
             "state": self._state,
-            "skip_confirm": "true" if skip_confirm else "false",
+            "skip_confirm": skip_confirm,
         }
         return f"{self.endpoints.account_base}/oauth2/authorize?{urlencode(q)}"
 
@@ -136,13 +143,21 @@ class OAuthClient(_SessionOwner):
         return bool(self._token and self._token.get("access_token"))
 
     async def _token_request(self, extra: dict[str, str]) -> None:
-        data = {"client_id": self.client_id, "redirect_uri": self.redirect_uri,
-                "device_id": self.device_id, **extra}
+        cid: int | str = int(self.client_id) if self.client_id.isdigit() else self.client_id
+        data: dict[str, Any] = {"client_id": cid, "redirect_uri": self.redirect_uri}
+        if "code" in extra:
+            data["code"] = extra["code"]
+            data["device_id"] = self.device_id
+        else:
+            data.update(extra)
         url = self.endpoints.oauth_api_base + TOKEN_PATH
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": f"ha_xiaomi_home/0.5.0 client/{self.device_id}",
+        }
         try:
             async with self.session().get(
-                url, params={"data": dumps_compact(data)},
-                headers={"content-type": "application/x-www-form-urlencoded"},
+                url, params={"data": json.dumps(data)}, headers=headers,
             ) as r:
                 if r.status in (401, 403):
                     raise AuthError("token endpoint rejected the grant", status=r.status)
