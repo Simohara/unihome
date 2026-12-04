@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 
-from .const import PLATFORMS
+from .const import DOMAIN, PLATFORMS
 from .stack_adapter import kind_str
 
 if TYPE_CHECKING:
@@ -128,8 +128,52 @@ class UniHomeEntity(Entity):
         return self.rt.value(self.did, siid, piid)
 
     def _state_snapshot(self) -> tuple[bool, tuple[tuple[type, Any], ...]]:
-        vals = tuple((type(v), v) for v in (self._value(s, p) for s, p in self._sorted_refs))
+        srefs = self._sorted_refs
+        if not srefs:
+            return (self.available, ())
+        if not self._optimistic:
+            val_fn = self.rt.value
+            did = self.did
+            if len(srefs) == 1:
+                r0 = srefs[0]
+                v0 = val_fn(did, r0[0], r0[1])
+                return (self.available, ((type(v0), v0),))
+            vals = tuple((type(v), v) for s, p in srefs for v in (val_fn(did, s, p),))
+            return (self.available, vals)
+        vals = tuple((type(v), v) for s, p in srefs for v in (self._value(s, p),))
         return (self.available, vals)
+
+    def _unchanged_or_update(self) -> bool:
+        """Fast path when ``_last_snap`` exists, ``_sorted_refs`` is non-empty, and ``_optimistic`` is None.
+        Returns True if state is unchanged (caller skips write); otherwise updates ``_last_snap`` and returns False."""
+        last = self._last_snap
+        if last is None:
+            self._last_snap = self._state_snapshot()
+            return False
+        avail = self.available
+        srefs = self._sorted_refs
+        val_fn = self.rt.value
+        did = self.did
+        if len(srefs) == 1:
+            r0 = srefs[0]
+            v0 = val_fn(did, r0[0], r0[1])
+            lv0 = last[1][0]
+            if avail == last[0] and type(v0) is lv0[0] and (v0 is lv0[1] or v0 == lv0[1]):
+                return True
+            self._last_snap = (avail, ((type(v0), v0),))
+            return False
+        if avail != last[0]:
+            self._last_snap = (avail, tuple((type(v), v) for s, p in srefs for v in (val_fn(did, s, p),)))
+            return False
+        lvals = last[1]
+        for i, (s, p) in enumerate(srefs):
+            v = val_fn(did, s, p)
+            lv = lvals[i]
+            if type(v) is not lv[0] or (v is not lv[1] and v != lv[1]):
+                rest = tuple((type(rv), rv) for rs, rp in srefs[i + 1:] for rv in (val_fn(did, rs, rp),))
+                self._last_snap = (avail, (*lvals[:i], (type(v), v), *rest))
+                return False
+        return True
 
     # ---- push
 
@@ -139,11 +183,29 @@ class UniHomeEntity(Entity):
 
     @callback
     def _on_push(self, kind: str, payload: Any) -> None:
-        if kind == "prop" and payload is not None and payload not in self._refs:
-            return
-        if kind == "event":
+        if kind == "prop" and payload is not None:
+            if payload not in self._refs:
+                return
+            if not self._optimistic:
+                if self._unchanged_or_update():
+                    return
+                self.async_write_ha_state()
+                return
+        elif kind == "event":
             if self._handle_event(payload):
                 self.async_write_ha_state()
+            return
+        elif kind == "avail" and not self._sorted_refs:
+            avail = self.available
+            if self._last_snap is not None and avail == self._last_snap[0]:
+                return
+            self._last_snap = (avail, ())
+            self.async_write_ha_state()
+            return
+        elif kind in ("avail", "device") and self._sorted_refs and not self._optimistic:
+            if self._unchanged_or_update():
+                return
+            self.async_write_ha_state()
             return
         snap = self._state_snapshot()
         # Forced full refresh (payload is None on "prop", e.g. display option change or initial read)
@@ -403,21 +465,24 @@ class EntityManager:
                 self._pending.pop(platform, None)
         return ents
 
-    def entity_rows(self, did: str) -> list[dict[str, Any]]:
+    def entity_rows(self, did: str, *, _ent_reg: Any = None) -> list[dict[str, Any]]:
         """Panel rows: the core description plus HA ``entity_id`` and safe MIoT metadata."""
-        reg = None
-        domain = None
-        try:
-            from homeassistant.helpers import entity_registry as er
+        reg = _ent_reg
+        if reg is None:
+            try:
+                from homeassistant.helpers import entity_registry as er
 
-            from .const import DOMAIN as _DOMAIN
-
-            hass = getattr(self.rt, "hass", None)
-            if hass is not None:
-                reg = er.async_get(hass)
-                domain = _DOMAIN
-        except Exception:
-            reg = None
+                hass = getattr(self.rt, "hass", None)
+                if hass is not None:
+                    reg = er.async_get(hass)
+            except Exception:
+                reg = None
+        use_reg = reg is not None and (
+            not isinstance(getattr(reg, "entities", None), Mapping)
+            or bool(reg.entities)
+            or "async_get_entity_id" in getattr(reg, "__dict__", {})
+            or "async_get" in getattr(reg, "__dict__", {})
+        )
         spec = None
         try:
             spec = self.rt.hub.spec_for(did)
@@ -432,9 +497,9 @@ class EntityManager:
             platform = "sensor" if opts.get("binary_text") else kind_str(d.platform)
             eid = getattr(ent, "entity_id", None) if ent is not None else None
             disabled = bool(getattr(d, "disabled", False))
-            if reg is not None and domain is not None:
+            if use_reg:
                 try:
-                    reg_eid = eid or reg.async_get_entity_id(platform, domain, uid)
+                    reg_eid = eid or reg.async_get_entity_id(platform, DOMAIN, uid)
                     if reg_eid:
                         eid = reg_eid
                         reg_entry = reg.async_get(reg_eid)
