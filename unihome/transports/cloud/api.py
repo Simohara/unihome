@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import abc
 import re
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -162,19 +163,36 @@ class CloudApi(abc.ABC):
                 out.extend(PropValue(k, None, code=e.code or CODE_NO_RESULT, source=source)
                            for k in chunk)
                 continue
-            by_key: dict[tuple[str, int, int], tuple[Any, int]] = {}
+            by_key: dict[tuple[str, int, int], tuple[Any, int, float | None]] = {}
+            now_wall = time.time()
             for r in _rows(res):
                 try:
+                    raw_ut = r.get("updateTime", r.get("update_time"))
+                    ut = (
+                        float(raw_ut)
+                        if isinstance(raw_ut, (int, float)) and not isinstance(raw_ut, bool) and raw_ut > 1_000_000_000
+                        else None
+                    )
                     by_key[(str(r["did"]), int(r["siid"]), int(r["piid"]))] = (
-                        r.get("value"), int(r.get("code", 0) or 0))
+                        r.get("value"), int(r.get("code", 0) or 0), ut)
                 except _BAD_ROW:
                     continue
+            seen_ut: dict[tuple[str, int, int], float] = getattr(self, "_motion_ut", None) or {}
+            self._motion_ut = seen_ut
             for k in chunk:
                 got = by_key.get((k.did, k.siid, k.piid))
                 if got is None:
                     out.append(PropValue(k, None, code=CODE_NO_RESULT, source=source))
                 else:
-                    out.append(PropValue(k, got[0], code=got[1], source=source))
+                    val, code, ut = got
+                    # Upstream MIoT-Spec-V2 bug on lumi.sensor_motion.* (ha_xiaomi_home #1167):
+                    # siid=2, piid=1 stays stuck at True forever with a stale updateTime.
+                    if k.did.startswith("lumi.") and k.siid == 2 and k.piid == 1 and val is True and ut is not None:
+                        prev_ut = seen_ut.get((k.did, 2, 1))
+                        seen_ut[(k.did, 2, 1)] = ut
+                        if (now_wall - ut) > 90.0 or (prev_ut is not None and ut <= prev_ut and (now_wall - ut) > 5.0):
+                            val = False
+                    out.append(PropValue(k, val, code=code, source=source))
         return out
 
     async def prop_set(self, values: Iterable[PropValue], source: TransportKind) -> list[PropValue]:

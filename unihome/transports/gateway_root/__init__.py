@@ -33,6 +33,48 @@ __all__ = [
 _SKIP = {"devices", "res_map", "subscribe_topics"}
 
 
+def _seed_gateway_devices(o: dict, providers) -> list:
+    from unihome.core.types import DeviceInfo
+
+    by_did: dict[str, DeviceInfo] = {}
+    for raw in o.get("devices") or ():
+        if isinstance(raw, DeviceInfo) and raw.did:
+            by_did[raw.did] = raw
+        elif isinstance(raw, dict) and raw.get("did") and raw.get("model"):
+            by_did[str(raw["did"])] = DeviceInfo(
+                did=str(raw["did"]),
+                model=str(raw["model"]),
+                name=str(raw.get("name") or ""),
+                urn=str(raw.get("urn") or ""),
+                ip=raw.get("ip"),
+                mac=raw.get("mac"),
+                parent_did=raw.get("parent_did"),
+                protocol=str(raw.get("protocol") or ""),
+                online=raw.get("online"),
+                extra=dict(raw.get("extra") or {}),
+            )
+    tok = getattr(providers, "tokens", None) if providers is not None else None
+    cloud_devs = list(tok.devices() or ()) if tok is not None and callable(getattr(tok, "devices", None)) else []
+    if cloud_devs:
+        host = str(o.get("host") or "")
+        cfg_did = str(o.get("did") or "")
+        gw_dev = None
+        if cfg_did:
+            gw_dev = next((d for d in cloud_devs if d.did == cfg_did), None)
+        if gw_dev is None and host:
+            ip_matches = [d for d in cloud_devs if d.ip == host]
+            gw_dev = next(
+                (d for d in ip_matches if ".gateway." in (d.model or "").lower()),
+                ip_matches[0] if ip_matches else None,
+            )
+        if gw_dev is not None:
+            by_did.setdefault(gw_dev.did, gw_dev)
+            for d in cloud_devs:
+                if d.parent_did == gw_dev.did:
+                    by_did.setdefault(d.did, d)
+    return list(by_did.values())
+
+
 def create_transport(kind, bus, options=None, providers=None):
     """GATEWAY_ROOT for ONE rooted gateway. ``options``: :class:`GatewayRootConfig` fields
     (``host`` required; ``cache_ttl`` etc. pass through). ``gateways: [..]`` takes the first
@@ -51,6 +93,9 @@ def create_transport(kind, bus, options=None, providers=None):
         raise LookupError("no rooted gateway host")
     names = {f.name for f in dataclasses.fields(GatewayRootConfig)}
     kw = {k: v for k, v in o.items() if k in names and k not in _SKIP}
+    seeded = _seed_gateway_devices(o, providers)
+    if seeded:
+        kw["devices"] = seeded
     return GatewayRootTransport(bus, GatewayRootConfig(**kw))
 
 

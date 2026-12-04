@@ -190,6 +190,10 @@ class Catalog:
                 hit = self._by_model.get(int(model))
             if hit is None:
                 hit = self._by_alias.get(model)
+            if hit is None and model.startswith("lumi."):
+                base = re.sub(r"\.v\d+$", "", model)
+                if base != model:
+                    hit = self._by_model.get(base) or self._by_alias.get(base)
         return hit
 
     def profile(self, model: str | int | None) -> Profile | None:

@@ -25,6 +25,7 @@ from unihome.core.bus import AVAILABILITY, DEVICES, EVENT, PROP, AvailEvent, Dev
 from unihome.core.types import (
     ActionCall,
     DeviceInfo,
+    Event,
     PropKey,
     PropValue,
     TransportKind,
@@ -276,12 +277,39 @@ class MqttBridge:
             t.add_done_callback(self._bg_tasks.discard)
 
     def _handle_zigbee(self, payload: bytes) -> None:
+        from unihome.net.jsonwire import loads_object
+
+        from .converters import catalog as _cat
+
         self._maybe_force_pair(payload)
-        for pv in zigbee_conv.decode_report(payload, res_map=self.config.res_map):
+        raw = loads_object(payload)
+        raw_did = raw.get("did") if isinstance(raw, dict) else None
+        dev = self.devices.get(raw_did) if isinstance(raw_did, str) else None
+        model = (dev.model or None) if dev is not None else None
+        decoded = raw if isinstance(raw, dict) else payload
+        motion_lumi = _cat.lumi_key("3.1.85")
+        illum_lumi = _cat.lumi_key("0.3.85")
+        batt_lumi = _cat.lumi_key("8.0.2008")
+        is_miot_motion = bool(
+            dev is not None
+            and dev.urn
+            and (model or "").startswith(("lumi.sensor_motion", "lumi.motion."))
+        )
+        for pv in zigbee_conv.decode_report(decoded, res_map=self.config.res_map, model=model):
             if pv.key.did in self._excluded:
                 continue
             self._emit_prop(pv)
-        for ev in zigbee_conv.decode_event(payload, res_map=self.config.res_map):
+            if is_miot_motion:
+                tup = (pv.key.siid, pv.key.piid)
+                if tup == motion_lumi:
+                    self._emit_prop(PropValue(PropKey(pv.key.did, 2, 1), bool(pv.value), source=pv.source))
+                    if pv.value:
+                        self.bus.publish(EVENT, Event(did=pv.key.did, siid=2, eiid=1, source=pv.source))
+                elif tup == illum_lumi:
+                    self._emit_prop(PropValue(PropKey(pv.key.did, 2, 2), pv.value, source=pv.source))
+                elif tup == batt_lumi:
+                    self._emit_prop(PropValue(PropKey(pv.key.did, 3, 1), pv.value, source=pv.source))
+        for ev in zigbee_conv.decode_event(decoded, res_map=self.config.res_map, model=model):
             if ev.did in self._excluded:
                 continue
             self._touch(ev.did)

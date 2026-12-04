@@ -446,6 +446,7 @@ class CentralMipsTransport(Transport):
                 ports.append(alt)
 
         client: MqttClient | None = None
+        first_exc: MqttError | None = None
         last_exc: MqttError | None = None
         connected_port = port
         for cand_port in ports:
@@ -464,7 +465,12 @@ class CentralMipsTransport(Transport):
                 connected_port = cand_port
                 break
             except MqttError as exc:
-                last_exc = exc
+                if first_exc is None:
+                    first_exc = exc
+                if cand_port == port or not isinstance(exc.__cause__, ConnectionRefusedError):
+                    last_exc = exc
+                elif last_exc is None:
+                    last_exc = first_exc
                 if exc.auth and use_tls:
                     break
         if client is None:

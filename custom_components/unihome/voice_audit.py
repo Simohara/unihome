@@ -163,6 +163,7 @@ def _resolve_name_and_room(
     *,
     dev_reg: Any = None,
     area_reg: Any = None,
+    entry_id: str | None = None,
 ) -> tuple[str, str]:
     raw_name = str(_field(info, "name", "") or "").strip()
     model = str(_field(info, "model", "") or "").strip()
@@ -175,7 +176,9 @@ def _resolve_name_and_room(
 
     if dev_reg is not None and did:
         try:
-            ha_dev = dev_reg.async_get_device(identifiers={(DOMAIN, did)})
+            from .runtime import get_device_by_did
+
+            ha_dev = get_device_by_did(dev_reg, did, entry_id)
             if ha_dev is not None:
                 custom = str(getattr(ha_dev, "name_by_user", None) or "").strip()
                 if custom:

@@ -1498,13 +1498,18 @@ class UniHomeRuntime:
 
     def _rebuild_dev_index(self, dev_reg: Any, devices_map: Mapping[str, Any]) -> dict[str, str]:
         idx: dict[str, str] = {}
+        entry_id = getattr(self.entry, "entry_id", None)
         for d in devices_map.values():
             dev_id = getattr(d, "id", None)
             if not dev_id:
                 continue
+            own_entry = bool(entry_id and entry_id in (getattr(d, "config_entries", None) or ()))
             for ident in getattr(d, "identifiers", ()) or ():
                 if isinstance(ident, tuple) and len(ident) == 2 and ident[0] == DOMAIN:
-                    idx.setdefault(ident[1], dev_id)
+                    if own_entry:
+                        idx[ident[1]] = dev_id
+                    else:
+                        idx.setdefault(ident[1], dev_id)
         self._did_to_dev_id = idx
         self._reg_idx_src = dev_reg
         self._reg_idx_fp = (len(devices_map), next(reversed(devices_map), None) if devices_map else None)
@@ -1514,8 +1519,12 @@ class UniHomeRuntime:
         if dev_reg is None:
             return None
         devices_map = getattr(dev_reg, "devices", None)
-        if not isinstance(devices_map, Mapping) or "async_get_device" in getattr(dev_reg, "__dict__", {}):
-            return dev_reg.async_get_device(identifiers={(DOMAIN, did)})
+        if (
+            not isinstance(devices_map, Mapping)
+            or "async_get_device" in getattr(dev_reg, "__dict__", {})
+            or "async_get_device_by_identifier" in getattr(dev_reg, "__dict__", {})
+        ):
+            return get_device_by_did(dev_reg, did, getattr(self.entry, "entry_id", None))
         fp = (len(devices_map), next(reversed(devices_map), None) if devices_map else None)
         idx = self._did_to_dev_id
         if idx is None or self._reg_idx_src is not dev_reg or self._reg_idx_fp != fp:
@@ -2093,6 +2102,32 @@ def integration_version() -> str:
     except Exception:
         _INTEGRATION_VERSION = "0"
     return _INTEGRATION_VERSION
+
+
+def get_device_by_did(dev_reg: Any, did: str, config_entry_id: str | None = None) -> Any:
+    """Resolve a HA DeviceEntry for ``(DOMAIN, did)`` without calling deprecated ``async_get_device``."""
+    if dev_reg is None or not did:
+        return None
+    by_ident = getattr(dev_reg, "async_get_device_by_identifier", None)
+    if callable(by_ident):
+        if config_entry_id:
+            try:
+                return by_ident((DOMAIN, did), config_entry_id)
+            except TypeError:
+                pass
+        return by_ident((DOMAIN, did))
+    devices_map = getattr(dev_reg, "devices", None)
+    if isinstance(devices_map, Mapping) and "async_get_device" not in getattr(dev_reg, "__dict__", {}):
+        fallback = None
+        for d in devices_map.values():
+            if (DOMAIN, did) in (getattr(d, "identifiers", None) or ()):
+                if not config_entry_id or config_entry_id in (getattr(d, "config_entries", None) or ()):
+                    return d
+                if fallback is None:
+                    fallback = d
+        return fallback
+    fn = getattr(dev_reg, "async_get_device", None)
+    return fn(identifiers={(DOMAIN, did)}) if callable(fn) else None
 
 
 def room_of(info: Any) -> str | None:
