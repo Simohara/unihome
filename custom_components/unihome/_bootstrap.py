@@ -1,19 +1,51 @@
 """Ensure the bundled pure-Python ``unihome`` package is importable when installed via zip."""
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
 
+def _purge_stale_modules(expected_root: Path) -> None:
+    loaded = sys.modules.get("unihome")
+    if loaded is None:
+        importlib.invalidate_caches()
+        return
+    prefix = str(expected_root) + os.sep
+    target_pkg = str(expected_root / "unihome")
+    mfile = getattr(loaded, "__file__", None)
+    mpaths = [str(Path(p).resolve()) for p in getattr(loaded, "__path__", ()) if p]
+    in_root = (
+        bool(mfile and str(Path(mfile).resolve()).startswith(prefix))
+        or bool(mpaths and all(p == target_pkg or p.startswith(prefix) for p in mpaths))
+    )
+    if not in_root:
+        for mod_name in [k for k in list(sys.modules) if k == "unihome" or k.startswith("unihome.")]:
+            sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
+
+
 def ensure_core_importable() -> bool:
-    """Add ``custom_components/unihome/_lib`` to ``sys.path`` if ``unihome`` is not installed."""
-    if importlib.util.find_spec("unihome") is not None:
-        return True
-    vendor = Path(__file__).resolve().parent / "_lib"
+    """Prefer bundled ``custom_components/unihome/_lib`` over any stale global ``unihome``."""
+    here = Path(__file__).resolve().parent
+    vendor = here / "_lib"
     if (vendor / "unihome" / "__init__.py").is_file():
         s = str(vendor)
+        if sys.path[:1] != [s]:
+            while s in sys.path:
+                sys.path.remove(s)
+            sys.path.insert(0, s)
+        _purge_stale_modules(vendor)
+        return True
+    if importlib.util.find_spec("unihome") is not None:
+        return True
+    repo_root = here.parents[1]
+    if (repo_root / "unihome" / "__init__.py").is_file():
+        s = str(repo_root)
         if s not in sys.path:
             sys.path.insert(0, s)
+        importlib.invalidate_caches()
         return True
     return False

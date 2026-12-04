@@ -440,7 +440,7 @@ class CentralMipsTransport(Transport):
                 raise TransportError(f"client certs unusable: {type(exc).__name__}") from exc
 
         ports = [port]
-        if bridge is None and use_tls and (self._port is None or ssh_err) and port in (8883, 18883):
+        if bridge is None and use_tls and port in (8883, 18883):
             alt = 18883 if port == 8883 else 8883
             if alt not in ports:
                 ports.append(alt)

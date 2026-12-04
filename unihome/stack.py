@@ -374,6 +374,34 @@ class Stack:
         fn = self.providers.probe or tcp_probe
         return bool(await fn(host, port, float(self.options["probe_timeout"])))
 
+    async def _probe_cloud_central_hubs(self, raw_devs: Iterable[Any]) -> list[ServiceRecord]:
+        """Fallback when mDNS multicast is unavailable (e.g. Docker bridge / cross-VLAN):
+        probe candidate Xiaomi Central Hub / Router LAN IPs from the cloud device list."""
+        cands: list[tuple[str, str]] = []
+        seen_ips: set[str] = set()
+        for raw in raw_devs:
+            d = raw if isinstance(raw, DeviceInfo) else _device_from_dict(raw) if isinstance(raw, Mapping) else None
+            if d is None or not d.ip or d.ip in seen_ips:
+                continue
+            m = (d.model or "").lower()
+            if m.startswith(("xiaomi.gateway.", "xiaomi.router.")) or m in ("lumi.gateway.mgl001", "lumi.gateway.mcn001"):
+                seen_ips.add(d.ip)
+                cands.append((d.ip, d.name or d.did or d.ip))
+        if not cands:
+            return []
+
+        async def _check(ip: str, label: str) -> ServiceRecord | None:
+            for port in (8883, 18883):
+                try:
+                    if await self._probe(ip, port):
+                        return ServiceRecord(name=label, host=ip, port=port)
+                except Exception:
+                    continue
+            return None
+
+        res = await asyncio.gather(*(_check(ip, label) for ip, label in cands))
+        return [r for r in res if r is not None]
+
     async def _detect(self, kind: TransportKind) -> tuple[bool, str, dict[str, Any], list[DeviceInfo]]:
         """Return (source_found, reason, extra transport options, devices). Read-only."""
         p, o = self.providers, self.options
@@ -430,13 +458,20 @@ class Stack:
                 if not found_hubs:
                     found_hubs = [{"name": str(ssh["host"]), "host": str(ssh["host"]), "port": 18883}]
                 return True, f"SSH fast-link configured ({ssh['host']})", {"hubs": found_hubs}, []
-            if p.zeroconf is None:
-                return False, "no zeroconf browser provided", {}, []
-            try:
-                found = await p.zeroconf.browse(CENTRAL_SERVICE, float(o["browse_timeout"]))
-            except Exception as exc:
-                return False, f"zeroconf browse failed: {type(exc).__name__}", {}, []
+            found: list[Any] = []
+            zc_err: Exception | None = None
+            if p.zeroconf is not None:
+                try:
+                    found = list(await p.zeroconf.browse(CENTRAL_SERVICE, float(o["browse_timeout"])))
+                except Exception as exc:
+                    zc_err = exc
+            if not found and p.tokens is not None and p.cert is not None and p.cert.central_cert() is not None:
+                found = await self._probe_cloud_central_hubs(p.tokens.devices() or ())
             if not found:
+                if p.zeroconf is None and p.tokens is None:
+                    return False, "no zeroconf browser provided", {}, []
+                if zc_err is not None:
+                    return False, f"zeroconf browse failed: {type(zc_err).__name__}", {}, []
                 return False, "no central hub announced on the network", {}, []
             if p.cert is None or p.cert.central_cert() is None:
                 return False, "central hub found, client certificate missing (cloud login needed)", {}, []

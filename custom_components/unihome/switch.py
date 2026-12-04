@@ -4,18 +4,32 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import STATE_ON
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .entity import UniHomeEntity, async_setup_platform_entities
 
 
-class UniHomeSwitch(UniHomeEntity, SwitchEntity):
+class UniHomeSwitch(UniHomeEntity, RestoreEntity, SwitchEntity):
+    _restored: bool | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        val = await self.async_restore_last_value(self._role)
+        if val is not None:
+            self._restored = val == STATE_ON
+
     @property
     def _role(self) -> str:
         return "on" if self.has("on") else "value"
 
     @property
     def is_on(self) -> bool | None:
-        return self.pv_bool(self._role)
+        v = self.pv_bool(self._role)
+        if v is None:
+            return getattr(self, "_restored", None)
+        self._restored = None
+        return v
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.async_set_roles({self._role: True})

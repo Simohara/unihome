@@ -5,6 +5,14 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.16] - 2026-12-04
+
+### Fixed
+
+* **HACS Upgrade Bootstrap Isolation (`_bootstrap.py`)**: Always prioritize the bundled `custom_components/unihome/_lib` package at `sys.path[0]` and evict stale pre-loaded `unihome.*` modules so upgrading over an earlier `site-packages` / `/config/deps` install never raises `ModuleNotFoundError: No module named 'unihome.core.codes'`.
+* **Docker Bridge / Cross-VLAN Central Hub Discovery & Port Auto-Fallback (`stack.py`, `central_mips/transport.py`)**: Automatically probe candidate Xiaomi Central Hub / Router LAN IPs (`:8883` and `:18883`) from the cloud device list when mDNS (`_miot-central._tcp`) multicast is unavailable, and always cross-try `8883` <-> `18883` even when a manual hub port was saved.
+* **Switch State Persistence Across HA Restarts (`switch.py`, `entity.py`)**: Added `RestoreEntity` fallback to `UniHomeSwitch` so legacy/sleepy Zigbee 1.2 wall switches retain their last known `on`/`off` state immediately after a Home Assistant restart instead of showing `unknown` until the next physical toggle or report.
+
 ## [0.1.15] - 2026-12-04
 
 ### Added

@@ -209,9 +209,9 @@ class UniHomeEntity(Entity):
             if with_step and len(tr) > 2 and tr[2]:
                 self._attr_target_temperature_step = float(tr[2])
 
-    async def async_restore_last_value(self) -> str | None:
+    async def async_restore_last_value(self, role: str = "value") -> str | None:
         """Return the last persisted HA state string when the cached prop value is None."""
-        if self.pv() is not None:
+        if self.pv(role) is not None:
             return None
         get_last = getattr(self, "async_get_last_state", None)
         if not callable(get_last):

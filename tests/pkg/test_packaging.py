@@ -94,6 +94,39 @@ def test_unpacked_zip_resolves_vendored_unihome(build, tmp_path):
     assert proc.returncode == 0, proc.stderr
 
 
+def test_unpacked_zip_overrides_stale_site_packages_unihome(build, tmp_path):
+    """Regression for v0.1.15 upgrade crash: an older pip-installed ``unihome`` (without
+    ``unihome.core.codes``) already imported or ahead on ``sys.path`` must not shadow ``_lib``."""
+    import subprocess
+
+    version = build.manifest_version()
+    out = build.build(f"v{version}", tmp_path / "unihome.zip")
+    integ = tmp_path / "ha_config" / "custom_components" / "unihome"
+    integ.mkdir(parents=True)
+    with zipfile.ZipFile(out) as z:
+        z.extractall(integ)
+
+    stale_site = tmp_path / "stale_deps"
+    (stale_site / "unihome" / "core").mkdir(parents=True)
+    (stale_site / "unihome" / "__init__.py").write_text("# stale 0.1.0\n", encoding="utf-8")
+    (stale_site / "unihome" / "core" / "__init__.py").write_text("# no codes.py\n", encoding="utf-8")
+
+    code = (
+        "import importlib.util, sys; "
+        f"sys.path.insert(0, {str(stale_site)!r}); "
+        "import unihome, unihome.core; "
+        f"spec = importlib.util.spec_from_file_location('_bootstrap', {str(integ / '_bootstrap.py')!r}); "
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+        "assert mod.ensure_core_importable(); "
+        "from unihome.core.codes import CLOUD_REGIONS; "
+        "import unihome as uh2; "
+        f"assert uh2.__file__.startswith({str(integ / '_lib')!r}), uh2.__file__; "
+        "assert 'cn' in CLOUD_REGIONS"
+    )
+    proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_zip_is_reproducible(build, tmp_path):
     tag = f"v{build.manifest_version()}"
     a = build.build(tag, tmp_path / "a.zip").read_bytes()
