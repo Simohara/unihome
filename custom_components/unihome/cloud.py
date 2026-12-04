@@ -556,10 +556,12 @@ class CloudAccountManager:
 
     def devices(self) -> Iterable[Any]:
         from unihome.core.types import DeviceInfo
+        from unihome.transports.cloud.api import is_key_alias_did
 
         out = []
         for row in self.data.get("devices") or ():
-            if not row.get("did"):
+            # snapshots saved before the alias rows were dropped at parse time still hold them
+            if not row.get("did") or is_key_alias_did(str(row["did"])):
                 continue
             extra = {k: row[k] for k in ("room", "home") if row.get(k)}
             if row.get("fw_version"):

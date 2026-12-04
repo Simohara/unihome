@@ -101,6 +101,19 @@ def _infer_protocol(did: str, urn: str, raw: dict[str, Any]) -> str:
     return ""
 
 
+_KEY_ALIAS_RE = re.compile(r"\.s\d+$")
+
+
+def is_key_alias_did(did: str) -> bool:
+    """``<did>.sN``: Mi Home's per-key name entry of a multi-key switch, not a device.
+
+    The parent did already exposes every key (siid 2..N); ha_xiaomi_home folds these rows into
+    the parent the same way. Kept as devices they duplicate the parent's full spec and can only
+    be routed through the cloud (the central hub and miio LAN do not know the alias did).
+    """
+    return bool(_KEY_ALIAS_RE.search(did))
+
+
 def parse_device(d: dict[str, Any]) -> DeviceInfo | None:
     if not isinstance(d, dict):
         return None
@@ -109,7 +122,9 @@ def parse_device(d: dict[str, Any]) -> DeviceInfo | None:
     if not did or not model:
         return None
     did_s = str(did)
-    urn_s = str(d.get("spec_type") or d.get("urn") or "")
+    if is_key_alias_did(did_s):
+        return None
+    urn_s =str(d.get("spec_type") or d.get("urn") or "")
     online = d.get("isOnline", d.get("is_online"))
     known = {"did", "model", "name", "spec_type", "urn", "token", "localip", "local_ip",
              "mac", "parent_id", "isOnline", "is_online", "protocol"}
