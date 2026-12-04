@@ -267,21 +267,87 @@ const L = {
   },
 };
 
-const HVAC_ZH = { off: "关闭", cool: "制冷", heat: "制热", dry: "除湿", fan_only: "送风", auto: "自动", heat_cool: "冷暖" };
+const HVAC_ZH = { off: "关闭", cool: "制冷", heat: "制热", dry: "除湿", fan_only: "送风", fan: "送风", auto: "自动", heat_cool: "冷暖" };
+const FAN_ZH = {
+  auto: "自动",
+  breeze: "微风",
+  low: "低风",
+  "medium low": "中低",
+  medium_low: "中低",
+  "medium-low": "中低",
+  medium: "中风",
+  mid: "中风",
+  middle: "中风",
+  "medium high": "中高",
+  medium_high: "中高",
+  "medium-high": "中高",
+  high: "高风",
+  quiet: "静音",
+  silent: "静音",
+  mute: "静音",
+  turbo: "强力",
+  strong: "强力",
+  boost: "强力",
+  full: "强力",
+  sleep: "睡眠",
+  natural: "自然风",
+  gentle: "柔风",
+  soft: "柔风",
+  diffuse: "柔风",
+};
+const PRESET_ZH = {
+  none: "常规",
+  normal: "常规",
+  standard: "标准",
+  eco: "节能",
+  away: "离家",
+  boost: "强力",
+  turbo: "强力",
+  comfort: "舒适",
+  home: "在家",
+  sleep: "睡眠",
+  activity: "活动",
+  quiet: "静音",
+  silent: "静音",
+  auto: "自动",
+  baby: "母婴",
+  health: "健康",
+  "wind free": "无风感",
+  "anti direct": "防直吹",
+  heater: "电辅热",
+};
+const SWING_ZH = {
+  on: "开启",
+  off: "关闭",
+  vertical: "上下扫风",
+  horizontal: "左右扫风",
+  both: "立体扫风",
+  auto: "自动扫风",
+  all: "全向扫风",
+  none: "定风",
+};
 const CONN_ZH = {
   conn_mesh: "蓝牙 Mesh 网关",
   conn_ble: "蓝牙直连 (BLE)",
   conn_zigbee: "Zigbee 网关",
   conn_wifi: "Wi-Fi 局域网",
+  conn_zhonghong: "中弘中央空调网关",
   mesh: "蓝牙 Mesh",
   ble: "蓝牙 (BLE)",
   zigbee: "Zigbee",
   wifi: "Wi-Fi",
   lan: "局域网直连",
   cloud: "米家云端",
+  zhonghong: "中弘中央空调网关",
+  haier: "海尔本地直连",
+  aqara: "绿米局域网",
+  esphome: "ESPHome 本地",
+  matter: "Matter",
+  thread: "Thread",
 };
 const ENT_ZH = {
   switch: "开关",
+  "switch status": "电源开关",
   light: "照明开关",
   "indicator light": "指示灯",
   "physical controls locked": "童锁",
@@ -292,6 +358,8 @@ const ENT_ZH = {
   battery: "电量",
   "battery level": "电池电量",
   temperature: "温度",
+  "indoor temperature": "室内温度",
+  "target temperature": "目标温度",
   "relative humidity": "相对湿度",
   humidity: "湿度",
   illumination: "光照度",
@@ -300,6 +368,9 @@ const ENT_ZH = {
   "occupancy status": "存在状态",
   "no motion duration": "无人持续时间",
   fault: "设备故障",
+  "device fault": "设备故障",
+  "air conditioner fault": "空调故障",
+  "air conditioner": "空调",
   "working time": "运行时长",
   "filter life level": "滤芯剩余寿命",
   "fan level": "风速档位",
@@ -307,6 +378,8 @@ const ENT_ZH = {
   "delay off": "延时关闭",
   "flex switch": "凌动模式",
   "wireless switch": "转无线开关",
+  "normal switch": "普通开关",
+  "inching switch": "点动开关",
   "turn off indicator light": "关闭指示灯",
   "night light": "夜灯开关",
   "night light switch": "夜灯开关",
@@ -350,16 +423,26 @@ const STATE_ZH = {
   unoccupied: "无人",
   locked: "已上锁",
   unlocked: "已解锁",
+  breeze: "微风",
   low: "低",
+  "medium low": "中低",
+  medium_low: "中低",
   medium: "中",
+  "medium high": "中高",
+  medium_high: "中高",
   high: "高",
   auto: "自动",
   quiet: "静音",
   silent: "静音",
   strong: "强力",
-  turbo: "超强",
+  turbo: "强力",
+  boost: "强力",
+  eco: "节能",
+  comfort: "舒适",
+  away: "离家",
   standard: "标准",
   sleep: "睡眠",
+  natural: "自然风",
   warm: "暖光",
   cool: "冷光",
   daylight: "日光",
@@ -369,6 +452,12 @@ const STATE_ZH = {
   "power on": "默认开启",
   "always on": "常亮",
   "always off": "常灭",
+  "normal switch": "普通开关",
+  "wireless switch": "无线开关",
+  "flex switch": "凌动开关",
+  "inching switch": "点动开关",
+  leak: "漏水告警",
+  overheat: "过热告警",
   enabled: "已启用",
   disabled: "已禁用",
   ...HVAC_ZH,
@@ -406,11 +495,63 @@ function fmtState(val, isZh) {
   return s;
 }
 function fmtOpt(val, isZh) { return fmtState(val, isZh); }
-const UNIT_ZH = { min: "分钟", mins: "分钟", minute: "分钟", minutes: "分钟", s: "秒", sec: "秒", secs: "秒", second: "秒", seconds: "秒", h: "小时", hr: "小时", hrs: "小时", hour: "小时", hours: "小时", d: "天", day: "天", days: "天" };
+export function fmtHvacMode(val, isZh) {
+  const s = String(val ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase();
+  return HVAC_ZH[low] || fmtState(s, isZh);
+}
+export function fmtFanMode(val, isZh) {
+  const s = String(val ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase();
+  const norm = low.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  if (FAN_ZH[low]) return FAN_ZH[low];
+  if (FAN_ZH[norm]) return FAN_ZH[norm];
+  const m = norm.match(/^level\s*(\d+)$/i);
+  if (m) return `${m[1]} 档`;
+  return fmtState(s, isZh);
+}
+export function fmtPresetMode(val, isZh) {
+  const s = String(val ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return PRESET_ZH[low] || FAN_ZH[low] || fmtState(s, isZh);
+}
+export function fmtSwingMode(val, isZh) {
+  const s = String(val ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return SWING_ZH[low] || fmtState(s, isZh);
+}
+export function isFaultEnt(e) {
+  if (!e) return false;
+  const txt = `${e.key || ""} ${e.name || ""} ${e.device_class || ""}`.toLowerCase();
+  return /\bfault\b|故障|error_code|fault_code/.test(txt);
+}
+export function renderFaultPill(rawVal, isZh, esc = escHtml) {
+  const raw = String(rawVal ?? "").trim();
+  if (!raw || raw === "unknown" || raw === "unavailable") return "";
+  const num = Number(raw);
+  const isOk = raw === "0" || num === 0 || /^(no\s*faults?|none|normal|ok|clear|无故障|正常)$/i.test(raw);
+  if (isOk) {
+    if (isZh) return `<span class="pill ok" title="无故障"><span class="dot" aria-hidden="true"></span>正常</span>`;
+    const enTxt = raw === "0" || num === 0 ? "Normal" : raw;
+    return `<span class="pill ok"><span class="dot" aria-hidden="true"></span>${esc(enTxt)}</span>`;
+  }
+  if (!isNaN(num) && num > 0) {
+    return `<span class="pill warn"><span class="dot" aria-hidden="true"></span>${isZh ? `故障 (${esc(raw)})` : `Fault (${esc(raw)})`}</span>`;
+  }
+  return `<span class="pill warn"><span class="dot" aria-hidden="true"></span>${esc(fmtState(raw, isZh))}</span>`;
+}
+const UNIT_NORM = { celsius: "°C", fahrenheit: "°F" };
+const UNIT_ZH = { min: "分钟", mins: "分钟", minute: "分钟", minutes: "分钟", s: "秒", sec: "秒", secs: "秒", second: "秒", seconds: "秒", h: "小时", hr: "小时", hrs: "小时", hour: "小时", hours: "小时", d: "天", day: "天", days: "天", celsius: "°C", fahrenheit: "°F" };
 export function fmtUnit(u, isZh) {
   const s = String(u ?? "").trim();
-  if (!isZh || !s) return String(u ?? "");
-  return UNIT_ZH[s.toLowerCase()] || s;
+  if (!s) return "";
+  const low = s.toLowerCase();
+  if (!isZh) return UNIT_NORM[low] || String(u ?? "");
+  return UNIT_ZH[low] || s;
 }
 const LIGHT_SCENES = [
   ["day", "sc_day", 100, 5700, "brightness-6"],
@@ -428,49 +569,50 @@ const RGB_SWATCHES = [
   [255, 255, 255],
 ];
 
-const DEV_CSS = `
-dialog.dev-dlg{padding:0;border:1px solid color-mix(in oklab,var(--uh-div) 86%,rgba(255,255,255,.16));border-radius:24px;background:var(--uh-s0);color:var(--primary-text-color);width:min(94vw,540px);max-width:540px;max-height:min(90dvh,860px);box-shadow:0 26px 68px -12px rgba(0,0,0,.36);margin:auto;overflow:hidden}
+export const STYLES = `
+dialog.dev-dlg{padding:0;border:1px solid color-mix(in oklab,var(--uh-div) 88%,rgba(255,255,255,.16));border-radius:24px;background:var(--uh-s0);color:var(--primary-text-color);width:min(94vw,544px);max-width:544px;max-height:min(90dvh,860px);box-shadow:0 28px 72px -12px rgba(0,0,0,.38),0 4px 16px rgba(0,0,0,.14);margin:auto;overflow:hidden}
 dialog.dev-dlg[open]{display:flex;flex-direction:column;transition:opacity .2s ease,transform .22s cubic-bezier(.22,1,.36,1)}
 @starting-style{dialog.dev-dlg[open]{opacity:0;transform:translateY(10px) scale(.985)}}
 dialog.dev-dlg:modal{overscroll-behavior:contain}
-dialog.dev-dlg::backdrop{background:rgba(15,23,42,.44);backdrop-filter:blur(8px) saturate(1.15);overflow:hidden;overscroll-behavior:contain}
-.dlg-shell{--dlg-acc:var(--uh-pri);display:flex;flex-direction:column;flex:1;min-height:0}
+dialog.dev-dlg::backdrop{background:rgba(15,23,42,.46);backdrop-filter:blur(9px) saturate(1.16);overflow:hidden;overscroll-behavior:contain}
+.dlg-shell{--dlg-acc:var(--uh-pri);display:flex;flex-direction:column;flex:1;min-height:0;font-variant-numeric:tabular-nums}
 .dlg-grab{display:none;width:36px;height:4px;border-radius:999px;background:color-mix(in oklab,var(--uh-sec) 30%,transparent);margin:8px auto -2px;flex:none}
-.mi-topbar{display:flex;align-items:center;gap:12px;padding:15px 16px 12px;background:var(--uh-s1);border-bottom:1px solid var(--uh-div);flex:none}
-.dlg-shell.lit .mi-topbar{background:radial-gradient(120% 180% at 0% 0%,color-mix(in oklab,var(--dlg-acc) 16%,transparent),transparent 65%),var(--uh-s1)}
-.dlg-ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--dlg-acc) 13%,transparent);color:var(--dlg-acc);flex:none;transition:background .2s,color .2s,box-shadow .2s}
-.dlg-ic.act{background:var(--dlg-acc);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 18px -5px color-mix(in oklab,var(--dlg-acc) 50%,transparent)}
+.mi-topbar{display:flex;align-items:center;gap:12px;padding:15px 16px 12px;background:color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2));border-bottom:1px solid var(--uh-div);flex:none}
+.dlg-shell.lit .mi-topbar{background:radial-gradient(125% 185% at 0% 0%,color-mix(in oklab,var(--dlg-acc) 17%,transparent),transparent 66%),color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2))}
+.dlg-ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--dlg-acc) 13%,transparent);color:var(--dlg-acc);border:1px solid color-mix(in oklab,var(--dlg-acc) 20%,transparent);flex:none;transition:background .2s,color .2s,box-shadow .2s,border-color .2s}
+.dlg-ic.act{background:var(--dlg-acc);color:#fff;border-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 8px 18px -5px color-mix(in oklab,var(--dlg-acc) 52%,transparent)}
 .dlg-hd-txt{flex:1;min-inline-size:0}
 .dlg-hd-txt h1{font-size:17px;font-weight:650;margin:0;line-height:1.22;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dlg-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:11.5px;color:var(--uh-sec)}
-.dlg-close,.dlg-fav{width:32px;height:32px;border-radius:50%;border:0;background:color-mix(in oklab,var(--uh-sec) 11%,transparent);color:var(--uh-sec);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s}
+.dlg-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:11.5px;color:var(--uh-sec);font-variant-numeric:tabular-nums}
+.dlg-close,.dlg-fav{width:32px;height:32px;border-radius:50%;border:0;background:color-mix(in oklab,var(--uh-sec) 11%,transparent);color:var(--uh-sec);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background .15s,color .15s,transform .12s}
 .dlg-close:hover,.dlg-fav:hover{background:color-mix(in oklab,var(--uh-sec) 20%,transparent);color:var(--primary-text-color)}
 .dlg-fav.on{background:color-mix(in oklab,var(--dlg-acc) 18%,transparent);color:var(--dlg-acc)}
-.dev-tabs{display:flex;gap:2px;padding:0 12px;background:var(--uh-s1);border-bottom:1px solid var(--uh-div);overflow-x:auto;flex:none;scrollbar-width:thin}
-.dev-tabs [role="tab"]{position:relative;flex:none;display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:var(--uh-sec);font:inherit;font-size:13px;font-weight:500;padding:10px 11px;cursor:pointer;white-space:nowrap}
+.dev-tabs{display:flex;gap:2px;padding:0 12px;background:color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2));border-bottom:1px solid var(--uh-div);overflow-x:auto;flex:none;scrollbar-width:thin}
+.dev-tabs [role="tab"]{position:relative;flex:none;display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:var(--uh-sec);font:inherit;font-size:13px;font-weight:500;padding:10px 11px;cursor:pointer;white-space:nowrap;transition:color .15s}
 .dev-tabs [role="tab"]:hover{color:var(--primary-text-color)}
 .dev-tabs [role="tab"][aria-selected="true"]{color:var(--uh-pri);font-weight:600}
 .dev-tabs [role="tab"][aria-selected="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:0;border-block-end:2.5px solid currentColor;border-radius:2px}
-.dev-tabs .tcnt{font-size:10.5px;padding:1px 6px;border-radius:999px;background:color-mix(in oklab,currentColor 11%,transparent);font-variant-numeric:tabular-nums}
-.dlg-body{flex:1;min-height:0;overflow-y:auto;padding:14px 16px 22px;display:grid;gap:12px;align-content:start;overscroll-behavior:contain}
-.mi-stage{position:relative;overflow:hidden;border-radius:20px;padding:18px;background:var(--uh-s1);border:1px solid var(--uh-div);display:grid;gap:14px}
-.mi-stage.lit{background:radial-gradient(90% 90% at 50% 0%,color-mix(in oklab,var(--dlg-acc) 15%,transparent),transparent 70%),var(--uh-s1);border-color:color-mix(in oklab,var(--dlg-acc) 26%,var(--uh-div))}
-.mi-stage-top{display:flex;align-items:center;gap:16px}
-.mi-lamp-orb{width:76px;height:76px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--uh-sec) 10%,transparent);color:var(--uh-sec);border:1px solid var(--uh-div);flex:none;transition:all .25s ease}
-.mi-lamp-orb.on{background:radial-gradient(circle at 35% 30%,#fff,var(--orb-c,var(--dlg-acc)) 68%);color:#fff;border-color:transparent;box-shadow:0 0 28px color-mix(in oklab,var(--orb-c,var(--dlg-acc)) 58%,transparent)}
+.dev-tabs .tcnt{font-size:10.5px;padding:1px 6px;border-radius:999px;background:color-mix(in oklab,currentColor 12%,transparent);font-variant-numeric:tabular-nums}
+.dlg-body{flex:1;min-height:0;overflow-y:auto;padding:15px 16px 22px;display:grid;gap:12px;align-content:start;overscroll-behavior:contain}
+.mi-stage{position:relative;overflow:hidden;border-radius:20px;padding:18px;background:color-mix(in oklab,var(--uh-s1) 95%,var(--uh-s2));border:1px solid color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06));box-shadow:0 2px 10px -2px rgba(0,0,0,.06);display:grid;gap:14px}
+.mi-stage.lit{background:radial-gradient(95% 95% at 50% 0%,color-mix(in oklab,var(--orb-c,var(--dlg-acc)) 16%,transparent),transparent 72%),color-mix(in oklab,var(--uh-s1) 95%,var(--uh-s2));border-color:color-mix(in oklab,var(--orb-c,var(--dlg-acc)) 28%,var(--uh-div))}
+.mi-stage-top{display:flex;align-items:center;gap:15px}
+.mi-lamp-orb{width:74px;height:74px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,color-mix(in oklab,var(--uh-s2) 86%,#fff),color-mix(in oklab,var(--uh-sec) 12%,var(--uh-s1)));color:var(--uh-sec);border:1px solid color-mix(in oklab,var(--uh-div) 90%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);flex:none;transition:all .26s cubic-bezier(.22,1,.36,1)}
+.mi-lamp-orb.on{background:radial-gradient(circle at 34% 28%,rgba(255,255,255,.94),var(--orb-c,var(--dlg-acc)) 66%);color:#fff;border-color:transparent;box-shadow:inset 0 1px 2px rgba(255,255,255,.46),0 8px 22px -4px color-mix(in oklab,var(--orb-c,var(--dlg-acc)) 46%,transparent),0 0 34px -6px color-mix(in oklab,var(--orb-c,var(--dlg-acc)) 34%,transparent)}
 .mi-stage-kpi{flex:1;min-inline-size:0}
 .mi-stage-kpi .big{font-size:28px;font-weight:700;letter-spacing:-.025em;line-height:1.1;font-variant-numeric:tabular-nums}
-.mi-stage-kpi .sub{font-size:12.5px;color:var(--uh-sec);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.mi-pwr{width:48px;height:48px;border-radius:50%;border:1px solid var(--uh-div);background:var(--uh-s2);color:var(--uh-sec);font-size:19px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:all .18s ease}
-.mi-pwr.on{background:var(--dlg-acc);border-color:transparent;color:#fff;box-shadow:0 6px 16px -3px color-mix(in oklab,var(--dlg-acc) 55%,transparent)}
+.mi-stage-kpi .sub{font-size:12.5px;color:var(--uh-sec);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.mi-pwr{width:46px;height:46px;border-radius:50%;border:1px solid var(--uh-div);background:var(--uh-s2);color:var(--uh-sec);font-size:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:all .18s ease}
+.mi-pwr:hover:not([disabled]){border-color:color-mix(in oklab,var(--dlg-acc) 45%,var(--uh-div));color:var(--primary-text-color)}
+.mi-pwr.on{background:var(--dlg-acc);border-color:transparent;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 16px -3px color-mix(in oklab,var(--dlg-acc) 52%,transparent)}
 .mi-scenes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.mi-scene{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 6px;border-radius:14px;border:1px solid var(--uh-div);background:var(--uh-s0);color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:all .15s}
-.mi-scene:hover{border-color:color-mix(in oklab,var(--dlg-acc) 45%,var(--uh-div));background:color-mix(in oklab,var(--dlg-acc) 8%,var(--uh-s0))}
-.mi-scene.on{border-color:var(--dlg-acc);background:color-mix(in oklab,var(--dlg-acc) 14%,var(--uh-s0));color:var(--dlg-acc);font-weight:600}
+.mi-scene{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 6px;border-radius:14px;border:1px solid var(--uh-div);background:color-mix(in oklab,var(--uh-s0) 78%,var(--uh-s1));color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:all .15s}
+.mi-scene:hover{border-color:color-mix(in oklab,var(--dlg-acc) 45%,var(--uh-div));background:color-mix(in oklab,var(--dlg-acc) 9%,var(--uh-s1))}
+.mi-scene.on{border-color:var(--dlg-acc);background:color-mix(in oklab,var(--dlg-acc) 15%,var(--uh-s1));color:var(--dlg-acc);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
 .uh-ctl-block{display:grid;gap:7px}
-.uh-ctl-hd{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:500}
-.uh-ctl-hd output{margin-inline-start:auto;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dlg-acc)}
-.uh-slider{-webkit-appearance:none;appearance:none;width:100%;height:34px;min-height:0;padding:0 5px;border-radius:12px;border:1px solid color-mix(in oklab,var(--uh-div) 80%,transparent);background:linear-gradient(90deg,color-mix(in oklab,var(--dlg-acc) 76%,transparent) var(--pct,50%),color-mix(in oklab,var(--uh-sec) 12%,transparent) var(--pct,50%));cursor:pointer}
+.uh-ctl-hd{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:500;color:var(--primary-text-color)}
+.uh-ctl-hd output{margin-inline-start:auto;font-weight:600;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--dlg-acc)}
+.uh-slider{-webkit-appearance:none;appearance:none;width:100%;height:34px;min-height:0;padding:0 5px;border-radius:12px;border:1px solid color-mix(in oklab,var(--uh-div) 82%,transparent);background:linear-gradient(90deg,color-mix(in oklab,var(--dlg-acc) 78%,transparent) var(--pct,50%),color-mix(in oklab,var(--uh-sec) 13%,transparent) var(--pct,50%));cursor:pointer}
 .uh-slider.kt{background:linear-gradient(90deg,hsl(30 95% 68%),hsl(42 85% 95%) 50%,hsl(206 92% 76%))}
 .uh-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.32);border:1px solid rgba(15,23,42,.15)}
 .uh-slider::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.32);border:1px solid rgba(15,23,42,.15)}
@@ -482,29 +624,35 @@ dialog.dev-dlg::backdrop{background:rgba(15,23,42,.44);backdrop-filter:blur(8px)
 .mi-curt-l,.mi-curt-r{height:100%;background:repeating-linear-gradient(90deg,color-mix(in oklab,var(--dlg-acc) 26%,var(--uh-s1)) 0 10px,color-mix(in oklab,var(--dlg-acc) 40%,var(--uh-s1)) 10px 18px);transition:width .25s ease}
 .mi-curt-val{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;pointer-events:none}
 .mi-paddles{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px}
-.mi-paddle{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-height:112px;padding:12px 10px;border-radius:16px;border:1px solid var(--uh-div);background:var(--uh-s0);cursor:pointer;transition:all .16s}
-.mi-paddle.on{border-color:color-mix(in oklab,var(--dlg-acc) 55%,var(--uh-div));background:color-mix(in oklab,var(--dlg-acc) 10%,var(--uh-s0))}
+.mi-paddle{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-height:112px;padding:12px 10px;border-radius:16px;border:1px solid var(--uh-div);background:color-mix(in oklab,var(--uh-s0) 75%,var(--uh-s1));cursor:pointer;transition:all .16s}
+.mi-paddle.on{border-color:color-mix(in oklab,var(--dlg-acc) 55%,var(--uh-div));background:color-mix(in oklab,var(--dlg-acc) 11%,var(--uh-s1))}
 .mi-paddle-led{width:28px;height:4px;border-radius:999px;background:color-mix(in oklab,var(--uh-sec) 26%,transparent)}
 .mi-paddle.on .mi-paddle-led{background:var(--dlg-acc);box-shadow:0 0 8px var(--dlg-acc)}
 .mi-metric-strip{display:flex;flex-wrap:wrap;gap:8px}
-.mi-metric{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;background:var(--uh-s0);border:1px solid var(--uh-div);font-size:12px;font-variant-numeric:tabular-nums}
-.ios-group{background:var(--uh-s1);border:1px solid var(--uh-div);border-radius:18px;overflow:hidden}
+.mi-metric{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:11px;background:color-mix(in oklab,var(--uh-s0) 76%,var(--uh-s1));border:1px solid var(--uh-div);font-size:12px;font-variant-numeric:tabular-nums}
+.mi-seg-grid{display:flex;flex-wrap:wrap;gap:6px}
+.mi-seg-btn{border-radius:999px;padding:5px 12px;min-height:30px;font-size:12.5px;font-weight:500;font-variant-numeric:tabular-nums;border-color:color-mix(in oklab,var(--uh-div) 92%,var(--uh-bdr));background:color-mix(in oklab,var(--uh-s0) 72%,var(--uh-s2));color:var(--primary-text-color)}
+.mi-seg-btn:hover:not([disabled]){border-color:color-mix(in oklab,var(--dlg-acc) 50%,var(--uh-div));background:color-mix(in oklab,var(--dlg-acc) 12%,var(--uh-s1));color:var(--dlg-acc)}
+.mi-seg-btn.on,.mi-seg-btn.pri{background:var(--dlg-acc);color:#fff;border-color:transparent;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 3px 10px -2px color-mix(in oklab,var(--dlg-acc) 45%,transparent)}
+.mi-seg-btn.on:hover:not([disabled]),.mi-seg-btn.pri:hover:not([disabled]){background:var(--dlg-acc);color:#fff;filter:brightness(1.06)}
+.ios-group{background:color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2));border:1px solid color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06));border-radius:18px;box-shadow:0 1px 4px rgba(0,0,0,.04);overflow:hidden}
 .ios-hd{padding:12px 16px 6px;font-size:12px;font-weight:600;color:var(--uh-sec);letter-spacing:.02em;display:flex;align-items:center;gap:6px}
-.ios-row{display:grid;gap:8px;padding:11px 16px;border-top:1px solid var(--uh-div)}
+.ios-row{display:grid;gap:8px;padding:11px 16px;border-top:1px solid color-mix(in oklab,var(--uh-div) 84%,transparent);transition:background .14s ease}
+.ios-row[data-a]:hover{background:color-mix(in oklab,var(--dlg-acc) 6%,transparent)}
 .ios-group>.ios-row:first-of-type{border-top:0}
 .ios-row-top{display:flex;align-items:center;gap:11px;min-inline-size:0}
 .ios-ic{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--dlg-acc) 12%,transparent);color:var(--dlg-acc);flex:none}
 .ios-info{flex:1;min-inline-size:0;display:grid;gap:2px}
 .ios-info b{font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ios-info small{font-size:11.5px;color:var(--uh-sec);display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ios-info small{font-size:11.5px;color:var(--uh-sec);display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
 .bento-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.bento-tile{background:var(--uh-s1);border:1px solid var(--uh-div);border-radius:16px;padding:12px 14px;display:grid;gap:8px}
+.bento-tile{background:color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2));border:1px solid color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06));border-radius:16px;padding:12px 14px;display:grid;gap:8px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
 .bento-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.bento-lbl{font-size:12px;color:var(--uh-sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bento-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
-.route-flow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-radius:14px;background:var(--uh-s0);border:1px solid var(--uh-div);font-size:12px}
+.bento-lbl{font-size:12px;color:var(--uh-sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.bento-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.route-flow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-radius:14px;background:color-mix(in oklab,var(--uh-s0) 76%,var(--uh-s1));border:1px solid var(--uh-div);font-size:12px;font-variant-numeric:tabular-nums}
 .route-flow .line{flex:1;height:2px;background:color-mix(in oklab,var(--uh-ok) 55%,var(--uh-div));position:relative}
-.dev-fold{border:1px solid var(--uh-div);border-radius:16px;background:var(--uh-s1);overflow:hidden}
+.dev-fold{border:1px solid color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06));border-radius:16px;background:color-mix(in oklab,var(--uh-s1) 96%,var(--uh-s2));overflow:hidden}
 .dev-fold summary{list-style:none;cursor:pointer;padding:12px 16px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px}
 .dev-fold summary::-webkit-details-marker{display:none}
 .dev-fold-body{padding:12px 16px 16px;border-top:1px solid var(--uh-div);display:grid;gap:10px}
@@ -527,6 +675,7 @@ dialog.dev-dlg::backdrop{background:rgba(15,23,42,.44);backdrop-filter:blur(8px)
   .dev-tabs [role="tab"][aria-selected="true"]::after{border-block-end:3px solid Highlight}
 }
 `;
+const DEV_CSS = STYLES;
 
 function loc(lang) { return lang && lang.startsWith("zh") ? L.zh : L.en; }
 function escHtml(v) { return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -617,6 +766,8 @@ function miotTag(e) {
 
 function entIcon(e) {
   const txt = `${e.name || ""} ${e.key || ""} ${e.device_class || ""}`.toLowerCase();
+  if (/\bfault\b|故障|error_code|fault_code/.test(txt)) return "shield-alert-outline";
+  if (/fan|wind|风速|风档|风量/.test(txt)) return "fan";
   if (/temp|温度/.test(txt)) return "thermometer";
   if (/humid|湿度|moisture|浸水/.test(txt)) return "water-percent";
   if (/power|watt|功率|电量|energy|上电/.test(txt)) return "flash";
@@ -645,6 +796,8 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
   const activeInHa = !!eid && !e.disabled && st.state !== "unavailable";
   const disHa = !eid ? "disabled" : "", tag = miotTag(e);
   const labelName = cleanEntName(e, isZh);
+  const isFanSel = /fan|wind|风速|风量|风档/i.test(`${e.key || ""} ${e.name || ""}`);
+  const optFmt = isFanSel ? fmtFanMode : fmtOpt;
 
   const wrap = (rightCtrl, extraHtml = "") => `<div class="ios-row">
     <div class="ios-row-top">
@@ -666,7 +819,7 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
     if (e.piid != null) {
       if (Array.isArray(e.choices) && e.choices.length) {
         const cur = e.cur_val;
-        const opts = e.choices.map((c) => `<option value="${esc(c.v)}" ${String(c.v) === String(cur) ? "selected" : ""}>${esc(fmtOpt(c.l, isZh))}</option>`).join("");
+        const opts = e.choices.map((c) => `<option value="${esc(c.v)}" ${String(c.v) === String(cur) ? "selected" : ""}>${esc(optFmt(c.l, isZh))}</option>`).join("");
         return wrap(`<select data-ch="dev_ctl" data-mode="miot_prop" data-did="${esc(did)}" data-siid="${e.siid}" data-piid="${e.piid}" data-vtype="${typeof e.choices[0].v}" style="max-width:190px">${opts}</select>`);
       }
       if (e.platform === "number" || Array.isArray(e.vrange)) {
@@ -696,8 +849,8 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
     }
     case "select": {
       const opts = Array.isArray(a.options) && a.options.length ? a.options : (Array.isArray(e.choices) ? e.choices.map((c) => c.l) : []);
-      if (!opts.length) return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`);
-      return wrap(`<select ${disHa} data-ch="dev_ctl" data-mode="sel_opt" data-eid="${esc(eid)}" style="max-width:195px">${opts.map((v) => `<option value="${esc(v)}" ${String(v) === String(st.state) ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>`);
+      if (!opts.length) return wrap(`<span class="dev-val">${esc(optFmt(st.state, isZh))}</span>`);
+      return wrap(`<select ${disHa} data-ch="dev_ctl" data-mode="sel_opt" data-eid="${esc(eid)}" style="max-width:195px">${opts.map((v) => `<option value="${esc(v)}" ${String(v) === String(st.state) ? "selected" : ""}>${esc(optFmt(v, isZh))}</option>`).join("")}</select>`);
     }
     case "number": {
       const mn = a.min ?? (e.vrange ? e.vrange[0] : 0), mx = a.max ?? (e.vrange ? e.vrange[1] : 100), step = a.step ?? (e.vrange ? e.vrange[2] : 1);
@@ -710,8 +863,10 @@ function renderControlRow(dev, e, st, s, esc, icon, isZh) {
       return wrap(`<button type="button" class="btn sm" ${disHa} data-a="svc" data-domain="button" data-svc="press" data-eid="${esc(eid)}">${icon("gesture-tap-button", 15)}${esc(s.press)}</button>`);
     case "text":
       return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`, `<div class="dev-srow"><input type="text" data-bind="lazy.device.txt_${esc(e.key)}" value="${esc(st.state === "unknown" || st.state === "unavailable" ? "" : st.state)}" style="flex:1"><button type="button" class="btn sm" ${disHa} data-a="lazy" data-mod="device" data-fn="text_set" data-eid="${esc(eid)}" data-key="${esc(e.key)}">${esc(s.apply)}</button></div>`);
-    default:
-      return wrap(`<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`);
+    default: {
+      const fp = isFaultEnt(e) ? renderFaultPill(st.state, isZh, esc) : "";
+      return wrap(fp || `<span class="dev-val">${esc(fmtState(st.state, isZh))}</span>`);
+    }
   }
 }
 
@@ -724,6 +879,10 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const ss = entState(panel, se), sa = ss.attributes || {};
     const val = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : se.cur_val;
     if (val == null || val === "unknown" || val === "unavailable") return "";
+    if (isFaultEnt(se)) {
+      const fp = renderFaultPill(val, isZh, esc);
+      if (fp) return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(cleanEntName(se, isZh))}</span>${fp}</span>`;
+    }
     const unit = fmtUnit(sa.unit_of_measurement || se.unit || "", isZh);
     const sep = unit && /^[\u4e00-\u9fffA-Za-z]/.test(unit) ? " " : "";
     return `<span class="mi-metric">${icon(entIcon(se), 14, "muted")}<span>${esc(cleanEntName(se, isZh))}</span><b>${esc(fmtState(val, isZh))}${sep}${esc(unit)}</b></span>`;
@@ -780,20 +939,34 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const hvacModes = Array.isArray(a.hvac_modes) ? a.hvac_modes : [];
     const minT = a.min_temp ?? 16, maxT = a.max_temp ?? 30, step = a.target_temp_step ?? 0.5;
     const tv = a.temperature != null ? Number(a.temperature) : 24;
+    const stepDown = Number(Math.max(minT, tv - step).toFixed(1));
+    const stepUp = Number(Math.min(maxT, tv + step).toFixed(1));
     const pct = Math.max(0, Math.min(100, ((tv - minT) / ((maxT - minT) || 1)) * 100));
-    const modeLabel = (m) => (lang && lang.startsWith("zh") ? (HVAC_ZH[m] || m) : m);
-    const modeGrid = hvacModes.length ? `<div class="dev-presets">${hvacModes.map((m) => `<button type="button" class="btn sm ${st.state === m ? "pri" : ""}" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_mode" data-eid="${esc(eid)}" data-mode="${esc(m)}">${esc(modeLabel(m))}</button>`).join("")}</div>` : "";
-    const sels = [["fan_modes", "fan_mode", s.fan_mode, "clim_fan"], ["swing_modes", "swing_mode", s.swing_mode, "clim_swing"], ["preset_modes", "preset_mode", s.preset_mode, "clim_preset"]]
-      .filter(([lk]) => Array.isArray(a[lk]) && a[lk].length)
-      .map(([lk, ck, lbl, fn]) => `<label class="field"><span>${esc(lbl)}</span><select ${disHa} data-ch="dev_ctl" data-mode="${fn}" data-eid="${esc(eid)}">${a[lk].map((v) => `<option value="${esc(v)}" ${v === a[ck] ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select></label>`).join("");
-    return `<section class="mi-stage ${on ? "lit" : ""}">
+    const stLow = String(st.state || "").toLowerCase();
+    const climOrb = stLow === "heat" ? "#f97316" : stLow === "dry" ? "#38bdf8" : stLow === "fan_only" ? "#14b8a6" : "var(--dlg-acc)";
+    const subParts = [fmtHvacMode(st.state, isZh)];
+    if (a.current_temperature != null) subParts.push(`${s.current_temp} ${a.current_temperature}°C`);
+    if (a.current_humidity != null) subParts.push(`${isZh ? "湿度" : "RH"} ${a.current_humidity}%`);
+    if (on && a.fan_mode) subParts.push(fmtFanMode(a.fan_mode, isZh));
+    const modeGrid = hvacModes.length ? `<div class="uh-ctl-block"><div class="uh-ctl-hd">${icon("air-conditioner", 15)}<span>${esc(s.hvac_mode)}</span><output>${esc(fmtHvacMode(st.state, isZh))}</output></div><div class="dev-presets mi-seg-grid" role="group" aria-label="${esc(s.hvac_mode)}">${hvacModes.map((m) => `<button type="button" class="btn sm mi-seg-btn ${st.state === m ? "pri on" : ""}" ${disHa} aria-pressed="${st.state === m}" data-a="lazy" data-mod="device" data-fn="clim_mode" data-eid="${esc(eid)}" data-mode="${esc(m)}" data-dv="clim_mode">${esc(fmtHvacMode(m, isZh))}</button>`).join("")}</div></div>` : "";
+    const pillGroups = [
+      ["fan_modes", "fan_mode", s.fan_mode, "clim_fan", "fan", fmtFanMode],
+      ["preset_modes", "preset_mode", s.preset_mode, "clim_preset", "tune", fmtPresetMode],
+      ["swing_modes", "swing_mode", s.swing_mode, "clim_swing", "swap-horizontal", fmtSwingMode],
+    ].filter(([lk]) => Array.isArray(a[lk]) && a[lk].length)
+      .map(([lk, ck, lbl, fn, ic, fmtFn]) => {
+        const cur = a[ck];
+        return `<div class="uh-ctl-block"><div class="uh-ctl-hd">${icon(ic, 15)}<span>${esc(lbl)}</span>${cur != null ? `<output>${esc(fmtFn(cur, isZh))}</output>` : ""}</div><div class="dev-presets mi-seg-grid" role="group" aria-label="${esc(lbl)}">${a[lk].map((v) => `<button type="button" class="btn sm mi-seg-btn ${v === cur ? "pri on" : ""}" ${disHa} aria-pressed="${v === cur}" data-a="lazy" data-mod="device" data-fn="${fn}" data-eid="${esc(eid)}" data-val="${esc(v)}" data-dv="${fn}">${esc(fmtFn(v, isZh))}</button>`).join("")}</div></div>`;
+      }).join("");
+    return `<section class="mi-stage ${on ? "lit" : ""}" style="--orb-c:${climOrb}">
       <div class="mi-stage-top">
-        <div class="mi-stage-kpi"><div class="big">${esc(tv)}°C</div><div class="sub">${esc(modeLabel(st.state))}${a.current_temperature != null ? ` · ${esc(s.current_temp)} ${esc(a.current_temperature)}°C` : ""}</div></div>
-        <div class="icbs"><button type="button" class="icb" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_step" data-eid="${esc(eid)}" data-val="${Math.max(minT, tv - step)}">${icon("minus", 16)}</button><button type="button" class="icb" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_step" data-eid="${esc(eid)}" data-val="${Math.min(maxT, tv + step)}">${icon("plus", 16)}</button></div>
-        <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="climate" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}">⏻</button>
+        <div class="mi-lamp-orb ${on ? "on" : ""}" style="--orb-c:${climOrb}">${icon("air-conditioner", 32)}</div>
+        <div class="mi-stage-kpi"><div class="big">${esc(tv)}°C</div><div class="sub">${esc(subParts.filter(Boolean).join(" · "))}</div></div>
+        <div class="icbs"><button type="button" class="icb" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_step" data-eid="${esc(eid)}" data-val="${stepDown}" aria-label="-">${icon("minus", 16)}</button><button type="button" class="icb" ${disHa} data-a="lazy" data-mod="device" data-fn="clim_step" data-eid="${esc(eid)}" data-val="${stepUp}" aria-label="+">${icon("plus", 16)}</button></div>
+        <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="climate" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}" aria-label="${esc(on ? s.power_off : s.power_on)}">⏻</button>
       </div>
-      <div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(s.target_temp)}</span><output>${esc(tv)}°C</output></div><input class="uh-slider" type="range" min="${minT}" max="${maxT}" step="${step}" value="${tv}" style="--pct:${pct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="°C" data-ch="dev_ctl" data-mode="clim_temp" data-eid="${esc(eid)}"></div>
-      ${modeGrid}${sels ? `<div class="raw-grid">${sels}</div>` : ""}${stripHtml}
+      <div class="uh-ctl-block"><div class="uh-ctl-hd">${icon("thermometer", 15)}<span>${esc(s.target_temp)}</span><output>${esc(tv)}°C</output></div><input class="uh-slider" type="range" min="${minT}" max="${maxT}" step="${step}" value="${tv}" style="--pct:${pct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="°C" data-ch="dev_ctl" data-mode="clim_temp" data-eid="${esc(eid)}"></div>
+      ${modeGrid}${pillGroups}${stripHtml}
     </section>`;
   }
 
@@ -820,15 +993,16 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
     const pct = Math.max(0, Math.min(100, ((val - mn) / ((mx - mn) || 1)) * 100));
     const modeList = isFan ? a.preset_modes : a.available_modes;
     const curMode = isFan ? a.preset_mode : a.mode;
+    const fmtMode = isFan ? fmtFanMode : fmtPresetMode;
     return `<section class="mi-stage ${on ? "lit" : ""}">
       <div class="mi-stage-top">
         <div class="mi-lamp-orb ${on ? "on" : ""}">${icon(isFan ? "fan" : "air-humidifier", 34)}</div>
-        <div class="mi-stage-kpi"><div class="big">${esc(val)}%</div><div class="sub">${esc(on ? s.power_on : s.power_off)}${curMode ? ` · ${esc(fmtOpt(curMode, isZh))}` : ""}</div></div>
+        <div class="mi-stage-kpi"><div class="big">${esc(val)}%</div><div class="sub">${esc(on ? s.power_on : s.power_off)}${curMode ? ` · ${esc(fmtMode(curMode, isZh))}` : ""}</div></div>
         <button type="button" class="mi-pwr ${on ? "on" : ""}" ${disHa} aria-pressed="${on}" data-a="svc" data-domain="${prim.platform}" data-svc="${on ? "turn_off" : "turn_on"}" data-eid="${esc(eid)}">⏻</button>
       </div>
       <div class="uh-ctl-block"><div class="uh-ctl-hd"><span>${esc(isFan ? s.fan_speed : s.humidity)}</span><output>${val}%</output></div><input class="uh-slider" type="range" min="${mn}" max="${mx}" step="${isFan ? (a.percentage_step || 1) : 1}" value="${val}" style="--pct:${pct.toFixed(1)}%" ${disHa} data-preview="1" data-unit="%" data-ch="dev_ctl" data-mode="${isFan ? "fan_pct" : "hum_pct"}" data-eid="${esc(eid)}"></div>
       ${isFan && a.oscillating != null ? `<div class="ios-row-top"><b>${esc(s.oscillate)}</b><span style="flex:1"></span><button type="button" class="tog ${a.oscillating ? "on" : ""}" ${disHa} aria-pressed="${!!a.oscillating}" data-a="lazy" data-mod="device" data-fn="fan_osc" data-eid="${esc(eid)}" data-cur="${a.oscillating ? "1" : "0"}"></button></div>` : ""}
-      ${Array.isArray(modeList) && modeList.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="${isFan ? "fan_preset" : "hum_mode"}" data-eid="${esc(eid)}">${modeList.map((v) => `<option value="${esc(v)}" ${v === curMode ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>` : ""}
+      ${Array.isArray(modeList) && modeList.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="${isFan ? "fan_preset" : "hum_mode"}" data-eid="${esc(eid)}">${modeList.map((v) => `<option value="${esc(v)}" ${v === curMode ? "selected" : ""}>${esc(fmtMode(v, isZh))}</option>`).join("")}</select>` : ""}
       ${stripHtml}
     </section>`;
   }
@@ -841,7 +1015,7 @@ function renderHero(dev, prim, st, sensEnts, panel, s, esc, icon, isSpeaker, dra
         <div class="mi-stage-kpi"><div class="big">${esc(fmtState(st.state, isZh))}</div><div class="sub">${a.battery_level != null ? `${icon("battery-60", 14)} ${a.battery_level}%` : ""}</div></div>
       </div>
       <div class="dev-presets">${cmds.map(([svc, ic, lbl]) => `<button type="button" class="btn sm" ${disHa} data-a="svc" data-domain="vacuum" data-svc="${svc}" data-eid="${esc(eid)}">${icon(ic, 15)}${esc(lbl)}</button>`).join("")}</div>
-      ${Array.isArray(a.fan_speed_list) && a.fan_speed_list.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="vac_speed" data-eid="${esc(eid)}">${a.fan_speed_list.map((v) => `<option value="${esc(v)}" ${v === a.fan_speed ? "selected" : ""}>${esc(fmtOpt(v, isZh))}</option>`).join("")}</select>` : ""}
+      ${Array.isArray(a.fan_speed_list) && a.fan_speed_list.length ? `<select ${disHa} data-ch="dev_ctl" data-mode="vac_speed" data-eid="${esc(eid)}">${a.fan_speed_list.map((v) => `<option value="${esc(v)}" ${v === a.fan_speed ? "selected" : ""}>${esc(fmtFanMode(v, isZh))}</option>`).join("")}</select>` : ""}
     </section>`;
   }
 
@@ -1018,9 +1192,17 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
   const tileHtml = (e) => {
     const ss = entState(panel, e), sa = ss.attributes || {};
     const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
-    const val = fmtState(rawVal, isZh);
-    const unit = fmtUnit(sa.unit_of_measurement || e.unit || "", isZh);
     const lbl = cleanEntName(e, isZh);
+    const faultPill = isFaultEnt(e) ? renderFaultPill(rawVal, isZh, esc) : "";
+    if (faultPill) {
+      return `<div class="bento-tile">
+      <div class="bento-top"><div class="ios-ic" style="width:28px;height:28px;border-radius:8px">${icon(entIcon(e), 15)}</div><span class="bento-lbl" title="${esc(e.name)}">${esc(lbl)}</span>${haInfoBtn(e, esc, icon, s)}</div>
+      <div class="bento-val">${faultPill}</div>
+    </div>`;
+    }
+    const isFan = /fan|wind|风速|风量|风档/i.test(`${e.key || ""} ${e.name || ""}`);
+    const val = isFan ? fmtFanMode(rawVal, isZh) : fmtState(rawVal, isZh);
+    const unit = fmtUnit(sa.unit_of_measurement || e.unit || "", isZh);
     return `<div class="bento-tile">
       <div class="bento-top"><div class="ios-ic" style="width:28px;height:28px;border-radius:8px">${icon(entIcon(e), 15)}</div><span class="bento-lbl" title="${esc(e.name)}">${esc(lbl)}</span>${haInfoBtn(e, esc, icon, s)}</div>
       <div class="bento-val">${esc(val)}${unit ? ` <small class="muted" style="font-size:13px;font-weight:500">${esc(unit)}</small>` : ""}</div>
@@ -1029,7 +1211,9 @@ export function renderDeviceDialog({ dev, panel, esc = escHtml, icon, sparkline,
   const diagRow = (e) => {
     const ss = entState(panel, e), sa = ss.attributes || {}, unit = fmtUnit(sa.unit_of_measurement || e.unit || "", isZh);
     const rawVal = ss.state !== "unknown" && ss.state !== "unavailable" ? ss.state : (e.cur_val != null ? String(e.cur_val) : ss.state);
-    return `<div class="ios-row"><div class="ios-row-top"><div class="ios-ic">${icon(entIcon(e), 16)}</div><div class="ios-info"><b title="${esc(e.name)}">${esc(cleanEntName(e, isZh))}</b></div><span class="dev-val num">${esc(fmtState(rawVal, isZh))}${unit ? ` ${esc(unit)}` : ""}</span>${haInfoBtn(e, esc, icon, s)}</div></div>`;
+    const faultPill = isFaultEnt(e) ? renderFaultPill(rawVal, isZh, esc) : "";
+    const rightVal = faultPill || `<span class="dev-val num">${esc(fmtState(rawVal, isZh))}${unit ? ` ${esc(unit)}` : ""}</span>`;
+    return `<div class="ios-row"><div class="ios-row-top"><div class="ios-ic">${icon(entIcon(e), 16)}</div><div class="ios-info"><b title="${esc(e.name)}">${esc(cleanEntName(e, isZh))}</b></div>${rightVal}${haInfoBtn(e, esc, icon, s)}</div></div>`;
   };
   const sensGrid = sensActive.length ? `<div class="bento-grid">${sensActive.map(tileHtml).join("")}</div>` : "";
   const diagGroup = diagActive.length ? `<div class="ios-group"><div class="ios-hd">${icon("information-outline", 15)}${esc(s.diag_title)}</div>${diagActive.map(diagRow).join("")}</div>` : "";
@@ -1150,6 +1334,12 @@ export async function handleAction({ fn, ds, panel }) {
       return panel._hass.callService("climate", "set_temperature", { entity_id: ds.eid, temperature: Number(ds.val) });
     case "clim_mode":
       return panel._hass.callService("climate", "set_hvac_mode", { entity_id: ds.eid, hvac_mode: ds.mode });
+    case "clim_fan":
+      return panel._hass.callService("climate", "set_fan_mode", { entity_id: ds.eid, fan_mode: ds.val });
+    case "clim_swing":
+      return panel._hass.callService("climate", "set_swing_mode", { entity_id: ds.eid, swing_mode: ds.val });
+    case "clim_preset":
+      return panel._hass.callService("climate", "set_preset_mode", { entity_id: ds.eid, preset_mode: ds.val });
     case "cover_pos_preset":
       return panel._hass.callService("cover", "set_cover_position", { entity_id: ds.eid, position: Number(ds.pos) });
     case "fan_osc":

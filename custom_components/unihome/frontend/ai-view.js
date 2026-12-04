@@ -6,12 +6,77 @@ import { AI_STR } from "./ai-i18n.js";
 export const RISKS = ["lock", "opener", "valve", "heater", "cooking", "alarm", "camera"];
 const OPS = { eq: "=", ne: "≠", gt: ">", ge: "≥", lt: "<", le: "≤" };
 // page-only styles, theme variables only (the panel's CSS stays the same size)
-const AI_CSS = ".ai-page textarea{width:100%;box-sizing:border-box;resize:vertical}.ai-page h3{font-size:14px;margin:14px 0 6px}"
-  + ".ai-dev.risky{border-left:3px solid var(--uh-warn);padding-left:10px}.ai-room+.ai-room{margin-top:8px}"
-  + ".ai-rule{margin-top:12px;box-shadow:none;border:1px solid var(--uh-div)}.ai-audit{font-size:13px}";
+const AI_CSS = ".ai-page{font-variant-numeric:tabular-nums}"
+  + ".ai-page textarea{width:100%;box-sizing:border-box;resize:vertical}.ai-page h3{font-size:13.5px;font-weight:600;margin:14px 0 6px}"
+  + ".ai-dev.risky{border-left:3px solid var(--uh-warn);padding-left:10px;background:color-mix(in oklab,var(--uh-warn) 5%,transparent)}"
+  + ".ai-room+.ai-room{margin-top:10px;padding-top:6px;border-top:1px dashed color-mix(in oklab,var(--uh-div) 80%,transparent)}"
+  + ".ai-rule{margin-top:12px;box-shadow:none;background:color-mix(in oklab,var(--uh-s2) 38%,var(--uh-s1));border:1px solid color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06))}"
+  + ".ai-preview,.ai-result{padding:12px 14px;border-radius:12px;background:color-mix(in oklab,var(--uh-s2) 42%,var(--uh-s1));border:1px solid var(--uh-div)}"
+  + ".ai-audit{font-size:13px;font-variant-numeric:tabular-nums}";
+
+const SRC_ZH = {
+  panel: "面板指令",
+  conversation: "语音对话",
+  rule: "自动规则",
+  steward: "AI 管家",
+  service: "服务调用",
+  voice: "语音播报",
+  undo: "撤销回退",
+};
+const VIA_ZH = {
+  xiaoai: "小爱音箱",
+  apple_tv: "Apple TV / HomePod",
+  cast: "Google Cast",
+  sonos: "Sonos",
+  homekit_controller: "HomeKit",
+  dlna_dmr: "DLNA",
+  xiaomi_miot: "小米生态",
+};
+const SKIP_ZH = {
+  cooldown: "冷却保护中",
+  rate_limit: "已达每小时上限",
+  quiet_hours: "免打扰时段",
+  disabled: "未启用",
+  no_targets: "未配置播报设备",
+  actions_stopped: "AI 操作已暂停",
+  idle: "空闲",
+  online: "在线",
+  offline: "离线",
+  running: "运行中",
+  cached: "已缓存",
+  dry_run: "预演模拟",
+};
+
+function resolveAiLang(lang) {
+  if (lang && AI_STR[lang]) return AI_STR[lang];
+  const raw = String(lang || "").trim().toLowerCase().replace(/_/g, "-");
+  if (!raw) return null;
+  if (raw === "zh-hant" || raw === "zh-tw" || raw === "zh-hk" || raw === "zh-mo") return AI_STR["zh-Hant"];
+  if (raw.startsWith("zh")) return AI_STR.zh;
+  const base = raw.split("-")[0];
+  return AI_STR[base] || null;
+}
 
 export function aiStrings(lang) {
-  return Object.assign({}, AI_STR.en, AI_STR[lang] || {});
+  return Object.assign({}, AI_STR.en, resolveAiLang(lang) || {});
+}
+
+function fmtAiSource(v, isZh) {
+  const s = String(v ?? "");
+  if (!isZh || !s) return s;
+  return SRC_ZH[s.trim().toLowerCase()] || s;
+}
+
+function fmtAiVia(v, isZh) {
+  const s = String(v ?? "");
+  if (!isZh || !s) return s;
+  return VIA_ZH[s.trim().toLowerCase()] || s;
+}
+
+function fmtAiSkip(v, isZh) {
+  const s = String(v ?? "");
+  if (!isZh || !s) return s;
+  return SKIP_ZH[s.trim().toLowerCase()] || s;
 }
 
 const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -69,7 +134,7 @@ export function actionText(a, name, s, esc = escHtml) {
   return `${esc(name(a.device))} · ${esc(a.action)}(${esc(fmtV(a.args || [], s))})`;
 }
 
-function ruleCard(r, name, s, esc, icon) {
+function ruleCard(r, name, s, esc, icon, isZh = false) {
   const st = r.status || "pending";
   const pill = st === "enabled" ? "ok" : st === "pending" ? "warn" : "";
   const list = (xs, fn) => (xs && xs.length ? `<ul class="plan">${xs.map((x) => `<li>${fn(x, name, s, esc)}</li>`).join("")}</ul>` : "–");
@@ -85,11 +150,11 @@ ${r.error ? `<div class="banner err">${icon("alert-circle-outline", 16)}<div>${e
 <span>${esc(s.then)}</span><span>${list(r.actions, actionText)}</span>
 <span>${esc(s.limits)}</span><span class="num">${esc(s.cooldown)} ${esc(r.cooldown_s ?? "–")} ${esc(s.sec)} · ${esc(s.per_hour)} ${esc(r.max_per_hour ?? "–")}</span>
 ${r.last_run ? `<span>${esc(s.last_run)}</span><span class="num">${esc(fmtTime(r.last_run))} · ${esc(s.runs_hour)} ${esc(r.runs_last_hour ?? 0)}</span>` : ""}
-${r.skipped ? `<span>${esc(s.skipped)}</span><span>${esc(r.skipped)}</span>` : ""}</div>
+${r.skipped ? `<span>${esc(s.skipped)}</span><span>${esc(fmtAiSkip(r.skipped, isZh))}</span>` : ""}</div>
 <div class="acts mt">${acts.join("")}</div></div>`;
 }
 
-function voiceCard(v, res, s, esc, icon, b, d) {
+function voiceCard(v, res, s, esc, icon, b, d, isZh = false) {
   if (!v || !v.voice) return "";
   const c = v.voice, cand = v.candidates || {};
   const tg = c.targets || [];
@@ -98,14 +163,14 @@ function voiceCard(v, res, s, esc, icon, b, d) {
   for (const x of cand.xiaoai || []) known[x.did] = { name: x.name, via: "XiaoAI" };
   const taken = new Set(tg.map((t) => t.id));
   const opt = (id, label) => `<option value="${esc(id)}">${esc(label)}</option>`;
-  const mpOpts = (cand.media_players || []).filter((p) => !taken.has(p.id)).map((p) => opt(p.id, `${p.name}${p.via ? ` (${p.via})` : ""}`)).join("");
+  const mpOpts = (cand.media_players || []).filter((p) => !taken.has(p.id)).map((p) => opt(p.id, `${p.name}${p.via ? ` (${fmtAiVia(p.via, isZh)})` : ""}`)).join("");
   const xaOpts = (cand.xiaoai || []).filter((x) => !taken.has(x.did)).map((x) => opt(x.did, x.name)).join("");
   const att = (res && res.attempts) || (v.last && v.last.attempts) || [];
   const row = (t, i) => {
     const k = known[t.id] || {};
     const a = att.find((x) => x.id === t.id);
     const mark = a ? `<span class="pill ${a.ok ? "ok" : "err"}" title="${esc(a.method || a.error || "")}">${esc(a.ok ? s.ok : s.failed)}${a.error ? `: ${esc(a.error)}` : ""}</span>` : "";
-    return `<div class="row"><span class="muted num">${i + 1}</span><span><b>${esc(t.name || k.name || t.id)}</b> <code>${esc(t.id)}</code>${k.via ? ` <span class="pill">${esc(k.via)}</span>` : ""}</span>${mark}<span class="sp"></span>
+    return `<div class="row"><span class="muted num">${i + 1}</span><span><b>${esc(t.name || k.name || t.id)}</b> <code>${esc(t.id)}</code>${k.via ? ` <span class="pill">${esc(fmtAiVia(k.via, isZh))}</span>` : ""}</span>${mark}<span class="sp"></span>
 <button class="ib" data-a="lazy" data-mod="ai" data-fn="v_up" data-id="${esc(t.id)}" title="${esc(s.v_up)}" aria-label="${esc(s.v_up)}" ${i === 0 ? "disabled" : ""}>${icon("chevron-up", 18)}</button>
 <button class="ib" data-a="lazy" data-mod="ai" data-fn="v_down" data-id="${esc(t.id)}" title="${esc(s.v_down)}" aria-label="${esc(s.v_down)}" ${i === tg.length - 1 ? "disabled" : ""}>${icon("chevron-down", 18)}</button>
 <button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_test" data-id="${esc(t.id)}" ${b.has("ai:vtest") ? "disabled" : ""}>${icon("play", 15)}${esc(s.v_test)}</button>
@@ -118,7 +183,7 @@ ${tts.map((t) => `<option value="${esc(t)}" ${c.tts_entity === t ? "selected" : 
   const pick = (key, opts, kind, ph) => (opts ? `<div class="acts"><select data-bind="lazy.ai.${key}" aria-label="${esc(ph)}"><option value="">${esc(ph)}</option>${opts}</select>
 <button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_add" data-kind="${kind}">${icon("plus", 15)}${esc(s.v_add)}</button></div>` : "");
   const failed = res && !res.ok;
-  const note = res ? `<p class="${failed ? "err" : "muted"}">${esc(failed ? (res.skipped ? `${s.failed}: ${res.skipped}` : s.v_failed) : s.v_spoken)}</p>` : "";
+  const note = res ? `<p class="${failed ? "err" : "muted"}">${esc(failed ? (res.skipped ? `${s.failed}: ${fmtAiSkip(res.skipped, isZh)}` : s.v_failed) : s.v_spoken)}</p>` : "";
   return `<div class="card"><h2>${icon("speaker")}<span>${esc(s.v_title)}</span><span class="sp"></span>
 <button class="btn sm" data-a="lazy" data-mod="ai" data-fn="v_test" data-id="" ${b.has("ai:vtest") || !tg.length ? "disabled" : ""}>${icon("play", 15)}${esc(s.v_test_all)}</button></h2>
 <p class="muted" style="margin-top:0">${esc(s.v_hint)}</p>
@@ -149,6 +214,7 @@ function undoable(r) {
 
 export function render({ data, busy, esc = escHtml, icon, draft, lang, rooms }) {
   const s = aiStrings(lang);
+  const isZh = !!(lang && String(lang).toLowerCase().startsWith("zh"));
   if (!data || !data.st) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${esc(s.loading)}</p></div>`;
   const st = data.st, d = draft || {}, b = busy || new Set();
   const devs = st.devices || [];
@@ -227,7 +293,7 @@ ${pend.length ? pend.map((p) => `<div class="row" style="display:block"><ol clas
       undo = `<button class="btn sm" data-a="lazy" data-mod="ai" data-fn="undo" data-batch="${esc(r.batch)}">${icon("undo", 15)}${esc(s.undo)}</button>`;
     }
     const change = r.kind === "set" ? `${esc(fmtV(r.before, s))} → ${esc(fmtV(r.after ?? r.value, s))}` : `${esc(fmtV(r.value, s))}`;
-    return `<div class="row ai-audit"><span class="muted num">${esc(fmtTime(r.ts))}</span><span class="pill">${esc(r.source)}</span>
+    return `<div class="row ai-audit"><span class="muted num">${esc(fmtTime(r.ts))}</span><span class="pill">${esc(fmtAiSource(r.source, isZh))}</span>
 <span><b>${esc(r.name || r.did)}</b> · ${esc(r.target)} ${change}</span>${riskPill(r.risk, s, esc)}
 <span class="pill ${r.ok ? "ok" : "err"}">${esc(r.ok ? s.ok : s.failed)}</span>${r.undone ? `<span class="pill">${esc(s.undone)}</span>` : ""}
 ${r.error ? `<span class="err">${esc(r.error)}</span>` : ""}<span class="sp"></span>${undo}</div>`;
@@ -243,7 +309,7 @@ ${audit.length ? auditRows : `<p class="muted">${esc(s.audit_none)}</p>`}</div>`
 <p class="muted" style="margin-top:0">${esc(s.rules_hint)}</p>
 <div class="form"><textarea data-bind="lazy.ai.rule" rows="2" maxlength="500" placeholder="${esc(s.rule_ph)}" aria-label="${esc(s.rules_title)}">${esc(rtext)}</textarea>
 <div class="acts"><button class="btn pri" data-a="lazy" data-mod="ai" data-fn="compile" ${!rtext.trim() || b.has("ai:compile") || !on ? "disabled" : ""}>${spin("ai:compile", "check")}${esc(s.compile)}</button></div></div>
-${rules.length ? rules.map((r) => ruleCard(r, name, s, esc, icon)).join("") : `<p class="muted">${esc(s.rule_none)}</p>`}</div>`;
+${rules.length ? rules.map((r) => ruleCard(r, name, s, esc, icon, isZh)).join("") : `<p class="muted">${esc(s.rule_none)}</p>`}</div>`;
 
   // steward
   const last = steward.last;
@@ -267,7 +333,7 @@ ${devs.length ? roomNames.map((room) => `<section class="ai-room"><h3>${esc(room
 <span><b>${esc(x.name)}</b></span>${riskPill(x.risk, s, esc)}${x.has_spec === false ? `<span class="pill">${esc(s.no_spec)}</span>` : ""}<span class="sp"></span>
 <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-ch="lazy" data-mod="ai" data-fn="allow" data-did="${esc(x.did)}" ${x.allowed ? "checked" : ""} ${x.has_spec === false && !x.allowed ? "disabled" : ""} aria-label="${esc(s.allow)}: ${esc(x.name)}"><span>${esc(s.allow)}</span></label></div>`).join("")}</section>`).join("") : `<p class="muted">${esc(s.dev_none)}</p>`}</div>`;
 
-  const voice = voiceCard(data.voice, data.voiceRes, s, esc, icon, b, d);
+  const voice = voiceCard(data.voice, data.voiceRes, s, esc, icon, b, d, isZh);
   return `<style>${AI_CSS}</style>${offBanner}<div class="grid ai-page">${status}${command}${pending}${voice}${pipelineCard(data.voice, data.pipeRes, on, s, esc, icon, b)}${auditCard}${rulesCard}${stewardCard}${devCard}</div>`;
 }
 

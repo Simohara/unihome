@@ -14,8 +14,9 @@ const L = {
     search_btn: "搜索",
     search_hint: "输入品牌、型号或品类后点击「搜索」，即可浏览全市场 MIoT 型号与规格。",
     matches: "匹配",
-    model_key: "型号或 model:prop",
+    model_key: "设备型号（或 型号:属性）",
     exclude: "排除属性 (逗号分隔)",
+    exclude_ph: "例如：indicator-light, alarm",
     sensors: "强制传感器属性",
     switches: "强制开关属性",
     extra_json: "附加规则 JSON（可选）",
@@ -26,6 +27,7 @@ const L = {
     spec: "MIoT 规格 ↗",
     badge_shipped: "内置规则",
     badge_custom: "已定制",
+    loading: "加载中…",
   },
   en: {
     title: "Device Catalog & Customizes",
@@ -42,6 +44,7 @@ const L = {
     matches: "matches",
     model_key: "Model or model:prop",
     exclude: "exclude_properties (comma-separated)",
+    exclude_ph: "prop_a, prop_b",
     sensors: "sensor_properties",
     switches: "switch_properties",
     extra_json: "Extra JSON options (optional)",
@@ -52,11 +55,61 @@ const L = {
     spec: "MIoT Spec ↗",
     badge_shipped: "shipped",
     badge_custom: "custom",
+    loading: "Loading…",
   },
 };
 
+const CAT_ZH = {
+  light: "照明灯具",
+  curtain: "智能窗帘",
+  switch: "墙壁开关",
+  outlet: "智能插座",
+  plug: "智能插座",
+  "air-conditioner": "空调温控",
+  climate: "空调温控",
+  fan: "风扇",
+  "ceiling-fan": "吊扇灯",
+  humidifier: "加湿器",
+  dehumidifier: "除湿机",
+  "air-purifier": "空气净化器",
+  heater: "取暖器",
+  "bath-heater": "浴霸",
+  "ptc-bath-heater": "风暖浴霸",
+  vacuum: "扫地机器人",
+  "robot-cleaner": "扫地机器人",
+  lock: "智能门锁",
+  camera: "安防摄像",
+  gateway: "中枢网关",
+  router: "路由器",
+  speaker: "智能音箱",
+  wifispeaker: "小爱音箱",
+  sensor: "环境传感",
+  "temperature-humidity-sensor": "温湿度计",
+  "motion-sensor": "人体传感",
+  "occupancy-sensor": "人体存在",
+  "magnet-sensor": "门窗传感",
+  "submersion-sensor": "水浸传感",
+  "smoke-sensor": "烟雾报警",
+  "illumination-sensor": "光照传感",
+  "water-heater": "热水器",
+  "water-purifier": "净水器",
+  "remote-control": "无线遥控",
+};
+
+const CUS_CSS = `
+.cus-page{font-variant-numeric:tabular-nums}
+.cus-page .row.sel{background:color-mix(in oklab,var(--uh-pri) 11%,var(--uh-s1));box-shadow:inset 3px 0 0 var(--uh-pri)}
+.cus-page .name small{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px}
+`;
+
 function loc(lang) {
   return lang && lang.startsWith("zh") ? L.zh : L.en;
+}
+
+export function fmtCategory(cat, isZh) {
+  const s = String(cat ?? "").trim();
+  if (!isZh || !s) return s;
+  return CAT_ZH[s.toLowerCase()] || s;
 }
 
 function escHtml(v) {
@@ -65,12 +118,12 @@ function escHtml(v) {
 
 const asCsv = (v) => (Array.isArray(v) ? v.join(", ") : v ? String(v) : "");
 
-function renderRow(m, s, esc, selModel) {
+function renderRow(m, s, esc, selModel, isZh) {
   const title = m.name ? `${esc(m.name)}${m.count ? ` <span class="muted num">×${esc(m.count)}</span>` : ""}` : `<code>${esc(m.model)}</code>`;
   const spec = m.spec_url
     ? `<a class="speclnk" href="${esc(m.spec_url)}" target="_blank" rel="noopener noreferrer"><code>${esc(m.model)}</code> · ${esc(s.spec)}</a>`
     : `<code>${esc(m.model)}</code>`;
-  const cat = m.category ? ` <span class="cat-tag">${esc(m.category)}</span>` : "";
+  const cat = m.category ? ` <span class="cat-tag">${esc(fmtCategory(m.category, isZh))}</span>` : "";
   const isSel = !!selModel && m.model === selModel;
   return `<div class="row${isSel ? " sel" : ""}">
     <div class="name"><b>${title}</b><small>${spec}${cat}</small></div>
@@ -84,7 +137,8 @@ function renderRow(m, s, esc, selModel) {
 
 export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   const s = loc(lang);
-  if (!data) return `<div class="empty">${icon("refresh", 40, "spin")}<p>Loading…</p></div>`;
+  const isZh = !!(lang && lang.startsWith("zh"));
+  if (!data) return `<div class="empty">${icon("refresh", 40, "spin")}<p>${esc(s.loading)}</p></div>`;
   const d = draft || {};
   const scope = d.scope === "market" ? "market" : "home";
   const q = (d.q || "").trim().toLowerCase();
@@ -109,15 +163,15 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
       listHtml = `<div class="empty" style="padding:28px 16px">${icon("magnify", 34)}<p>${esc(s.search_hint)}</p></div>`;
     } else if (marketItems.length) {
       listHtml = `<div class="meta-line num" style="margin:0 0 8px">${esc(s.matches)}: ${marketItems.length} / ${searchRes.total ?? marketItems.length}</div>`
-        + marketItems.map((m) => renderRow(m, s, esc, selModel)).join("");
+        + marketItems.map((m) => renderRow(m, s, esc, selModel, isZh)).join("");
     } else {
       listHtml = `<div class="empty" style="padding:28px 16px"><p>${esc(s.no_models)}</p></div>`;
     }
   } else {
-    listHtml = loaded.length ? loaded.map((m) => renderRow(m, s, esc, selModel)).join("") : `<div class="empty" style="padding:28px 16px"><p>${esc(s.no_models)}</p></div>`;
+    listHtml = loaded.length ? loaded.map((m) => renderRow(m, s, esc, selModel, isZh)).join("") : `<div class="empty" style="padding:28px 16px"><p>${esc(s.no_models)}</p></div>`;
   }
 
-  return `
+  return `<style>${CUS_CSS}</style><div class="cus-page">
 <article class="card" style="margin-bottom:16px">
   <h2>${icon("tune", 20)}<span>${esc(s.title)}</span><span class="sp"></span>
     ${mk.model_count ? `<span class="pill pri num">${esc(s.market)}: ${mk.model_count}</span>` : ""}
@@ -127,7 +181,7 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   <p class="muted" style="margin:0 0 14px;font-size:13px">${esc(s.hint)}</p>
   <div class="form-grid" style="margin-bottom:14px">
     <label class="field"><span>${esc(s.model_key)}</span><input data-bind="lazy.customizes.model" value="${esc(selModel)}" placeholder="yeelink.light.ceiling1" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
-    <label class="field"><span>${esc(s.exclude)}</span><input data-bind="lazy.customizes.exclude" value="${esc(excludeVal)}" placeholder="prop_a, prop_b" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+    <label class="field"><span>${esc(s.exclude)}</span><input data-bind="lazy.customizes.exclude" value="${esc(excludeVal)}" placeholder="${esc(s.exclude_ph)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
     <label class="field"><span>${esc(s.sensors)}</span><input data-bind="lazy.customizes.sensors" value="${esc(sensorVal)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
     <label class="field"><span>${esc(s.switches)}</span><input data-bind="lazy.customizes.switches" value="${esc(switchVal)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
     <label class="field span2"><span>${esc(s.extra_json)}</span><input data-bind="lazy.customizes.extra" value="${esc(extraVal)}" placeholder='{"chunk_properties": 1}' autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
@@ -147,7 +201,7 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
     ${scope === "market" ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="customizes" data-fn="search" ${isSearching ? "disabled" : ""}>${isSearching ? icon("refresh", 14, "spin") : icon("magnify", 15)}${esc(s.search_btn)}</button>` : ""}
   </div>
   ${listHtml}
-</article>`;
+</article></div>`;
 }
 
 async function runSearch(panel, WS, d) {

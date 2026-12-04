@@ -167,6 +167,84 @@ function evaluateRefs(plan, dryRun, optRename, optDisEnt, optDisEntry) {
   return { items, preserved, needsManual, unscanned };
 }
 
+const SRC_ZH = {
+  xiaomi_home: "小米官方米家",
+  xiaomi_miot: "MIoT Auto 社区版",
+  xiaomi_miio: "小米 miIO 集成",
+  xiaomi_ble: "小米蓝牙集成",
+  aqara_gateway: "绿米网关集成",
+  xiaomi_gateway3: "Gateway 3 集成",
+};
+const MATCH_REASON_ZH = {
+  exact_siid_service: "服务精确匹配",
+  unique_id: "唯一标识匹配",
+  did_domain: "设备同域匹配",
+  mac_domain: "物理地址匹配",
+  role_match: "功能角色匹配",
+  single_domain: "单实体同域",
+};
+const CONFLICT_REASON_ZH = {
+  conflict: "命名冲突",
+  occupied_by_third_party: "第三方实体占用",
+  occupied: "实体已占用",
+  duplicate_target: "目标重复",
+  domain_mismatch: "跨域不一致",
+};
+const UNSCANNED_REASON_ZH = {
+  skipped: "已跳过",
+  outside_config_dir: "超出配置目录",
+  too_large: "文件过大",
+  decode_error: "编码跳过",
+  binary_or_decode_error: "二进制跳过",
+  permission_denied: "权限不足",
+  symlink_skipped: "符号链接跳过",
+};
+const REF_TYPE_ZH = {
+  device_id: "设备 ID 引用",
+  area_id: "区域引用",
+  config_entry: "配置项引用",
+};
+
+const MIG_CSS = `
+.mig-page{font-variant-numeric:tabular-nums}
+.mig-src{padding:14px 16px;cursor:pointer;background:color-mix(in oklab,var(--uh-s2) 34%,var(--uh-s1));border:1px solid var(--uh-div);transition:border-color .16s ease,background .16s ease,opacity .16s ease,transform .16s ease}
+.mig-src.on{border-color:color-mix(in oklab,var(--uh-pri) 48%,var(--uh-div));background:color-mix(in oklab,var(--uh-pri) 6%,var(--uh-s1))}
+.mig-src.off{opacity:.62}
+.mig-page .kv-rows .kv{padding:6px 0}
+`;
+
+export function fmtMatchReason(r, isZh) {
+  const s = String(r ?? "");
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase();
+  if (MATCH_REASON_ZH[low]) return MATCH_REASON_ZH[low];
+  let m = low.match(/^prop:(\d+)\.(\d+)$/);
+  if (m) return `属性 S${m[1]}.P${m[2]}`;
+  m = low.match(/^action:(\d+)\.(\d+)$/);
+  if (m) return `动作 S${m[1]}.A${m[2]}`;
+  m = low.match(/^event:(\d+)\.(\d+)$/);
+  if (m) return `事件 S${m[1]}.E${m[2]}`;
+  return s;
+}
+
+function fmtConflictReason(r, isZh) {
+  const s = String(r || "conflict");
+  if (!isZh) return s;
+  return CONFLICT_REASON_ZH[s.trim().toLowerCase()] || s;
+}
+
+function fmtUnscannedReason(r, isZh) {
+  const s = String(r || "skipped");
+  if (!isZh) return s;
+  return UNSCANNED_REASON_ZH[s.trim().toLowerCase()] || s;
+}
+
+function fmtRefType(rt, isZh) {
+  const s = String(rt ?? "");
+  if (!isZh || !s) return s;
+  return REF_TYPE_ZH[s.trim().toLowerCase()] || s;
+}
+
 function renderKpi(icon, cls, num, label, esc) {
   return `<div class="card tile">
     <div class="ic ${cls}">${icon}</div>
@@ -174,7 +252,7 @@ function renderKpi(icon, cls, num, label, esc) {
   </div>`;
 }
 
-function renderSources(plan, d, s, esc) {
+function renderSources(plan, d, s, esc, isZh) {
   const bySrc = (plan && plan.by_source) || {};
   const selected = Array.isArray(d.sources) ? new Set(d.sources) : null;
   return `<article class="card" style="margin-bottom:16px">
@@ -185,9 +263,10 @@ function renderSources(plan, d, s, esc) {
       const st = bySrc[src] || { devices: 0, matched_devices: 0, entities: 0, exact_matches: 0, cross_domain: 0, unmatched: 0 };
       const on = !selected || selected.has(src);
       const hasAny = (st.devices || 0) > 0 || (st.entities || 0) > 0;
-      return `<div class="card" style="padding:14px;cursor:pointer;${on ? "border-color:color-mix(in oklab,var(--uh-pri) 45%,var(--uh-div))" : "opacity:.65"}" data-a="lazy" data-mod="migration" data-fn="src_toggle" data-src="${esc(src)}">
-        <div class="acts" style="margin-bottom:8px">
-          <b style="font-size:13.5px"><code>${esc(src)}</code></b>
+      const zhName = isZh && SRC_ZH[src] ? `<small class="muted" style="display:block;font-size:11.5px;margin-top:2px">${esc(SRC_ZH[src])}</small>` : "";
+      return `<div class="card mig-src ${on ? "on" : "off"}" data-a="lazy" data-mod="migration" data-fn="src_toggle" data-src="${esc(src)}">
+        <div class="acts" style="margin-bottom:8px;align-items:flex-start">
+          <div><b style="font-size:13.5px"><code>${esc(src)}</code></b>${zhName}</div>
           <span class="sp"></span>
           <span class="pill num ${hasAny ? "pri" : ""}">${esc(st.matched_devices ?? 0)}/${esc(st.devices ?? 0)}</span>
         </div>
@@ -201,7 +280,7 @@ function renderSources(plan, d, s, esc) {
   </article>`;
 }
 
-function renderPreview(plan, st, refState, s, icon, esc) {
+function renderPreview(plan, st, refState, s, icon, esc, isZh) {
   const dryRun = st.dry_run || null;
   const lastApply = st.last_apply || null;
   const lastRestore = st.last_restore || null;
@@ -225,18 +304,18 @@ function renderPreview(plan, st, refState, s, icon, esc) {
     </h2>
     ${!hasContent ? `<div class="empty" style="padding:24px 16px"><p>${esc(plan ? s.preview_empty : s.no_scan)}</p></div>` : `
       ${alreadyMigrated ? `<div class="banner" style="margin-bottom:12px">${icon("check", 18)}<div><b>${esc(s.already_migrated)}</b>${alreadyCount ? ` <span class="pill ok num">${esc(alreadyCount)}</span>` : ""}</div></div>` : ""}
-      ${conflicts.length ? `<div class="banner warn" style="margin-bottom:12px">${icon("alert-outline", 18)}<div><b>${esc(s.conflicts_title)} (${conflicts.length})</b><div style="margin-top:6px;display:grid;gap:4px">${conflicts.slice(0, 20).map((c) => `<div><code>${esc(c.entity_id || "")}</code> · <span class="cat-tag">${esc(c.reason || "conflict")}</span> <span class="muted">${esc(c.occupant_platform || "")} ${c.occupant_unique_id ? `(${esc(c.occupant_unique_id)})` : ""}</span></div>`).join("")}</div></div></div>` : ""}
+      ${conflicts.length ? `<div class="banner warn" style="margin-bottom:12px">${icon("alert-outline", 18)}<div><b>${esc(s.conflicts_title)} (${conflicts.length})</b><div style="margin-top:6px;display:grid;gap:4px">${conflicts.slice(0, 20).map((c) => `<div><code>${esc(c.entity_id || "")}</code> · <span class="cat-tag">${esc(fmtConflictReason(c.reason, isZh))}</span> <span class="muted">${esc(c.occupant_platform || "")} ${c.occupant_unique_id ? `(${esc(c.occupant_unique_id)})` : ""}</span></div>`).join("")}</div></div></div>` : ""}
       ${cross.length ? `<div class="banner warn" style="margin-bottom:12px">${icon("alert-outline", 18)}<div><b>${esc(s.cross_list)} (${cross.length})</b><div style="margin-top:6px;display:grid;gap:4px">${cross.slice(0, 20).map((c) => `<div><code>${esc(c.source_entity_id)}</code> → <code>${esc(c.target_entity_id)}</code> <span class="muted">(${esc(c.source_domain)} → ${esc(c.target_domain)})</span></div>`).join("")}</div></div></div>` : ""}
       ${refs.length ? `<details class="sub-card" open><summary><span>${esc(s.ref_list)} (${refs.length} · ${esc(s.preserved)} ${preserved.length} / ${esc(s.needs_manual)} ${needsManual.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${refs.slice(0, 30).map((r) => `<div class="row">
-        <div class="name"><b><code>${esc(r.entity_id || r.device_id || "")}</code></b>${r.ref_type && r.ref_type !== "entity_id" ? ` <span class="cat-tag">${esc(r.ref_type)}</span>` : ""}<small>${(r.locations || []).map((l) => `${esc(l.file)} ×${esc(l.count)}`).join(" · ")}</small></div>
+        <div class="name"><b><code>${esc(r.entity_id || r.device_id || "")}</code></b>${r.ref_type && r.ref_type !== "entity_id" ? ` <span class="cat-tag">${esc(fmtRefType(r.ref_type, isZh))}</span>` : ""}<small>${(r.locations || []).map((l) => `${esc(l.file)} ×${esc(l.count)}`).join(" · ")}</small></div>
         <span class="pill ${r.category === "preserved" ? "ok" : "warn"}">${esc(r.category === "preserved" ? s.preserved : s.needs_manual)}</span>
       </div>`).join("")}</div></details>` : ""}
       ${unscanned.length ? `<details class="sub-card" open><summary><span>${esc(s.unscanned)} (${unscanned.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${unscanned.slice(0, 30).map((u) => `<div class="row">
         <div class="name"><b><code>${esc(u.file || "")}</code></b></div>
-        <span class="pill warn">${esc(u.reason || "skipped")}</span>
+        <span class="pill warn">${esc(fmtUnscannedReason(u.reason, isZh))}</span>
       </div>`).join("")}</div></details>` : ""}
       ${matches.length ? `<details class="sub-card" ${matches.length <= 12 ? "open" : ""}><summary><span>${esc(s.handovers)} (${matches.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body">${matches.slice(0, 40).map((m) => `<div class="row">
-        <div class="name"><b><code>${esc(m.source_entity_id)}</code></b><small>← <code>${esc(m.target_entity_id)}</code> · <span class="cat-tag">${esc(m.match_reason)}</span></small></div>
+        <div class="name"><b><code>${esc(m.source_entity_id)}</code></b><small>← <code>${esc(m.target_entity_id)}</code> · <span class="cat-tag">${esc(fmtMatchReason(m.match_reason, isZh))}</span></small></div>
         <span class="pill ok">${esc(m.source_platform)}</span>
       </div>`).join("")}</div></details>` : ""}
     `}
@@ -252,7 +331,7 @@ function renderBackups(backups, d, busy, s, icon, esc) {
     ${backups.length ? backups.map((b) => `<div class="row">
       <div class="name">
         <b><code>${esc(b.backup_id)}</code>${b.tag ? ` <span class="cat-tag">${esc(b.tag)}</span>` : ""}</b>
-        <small>${esc(b.created_at || "–")} · <span class="num">${esc(b.entity_count ?? 0)}</span> ${esc(s.ent_unit || "entities")} · <code>${esc(String(b.sha256 || "").slice(0, 12))}</code></small>
+        <small class="num">${esc(b.created_at || "–")} · <span class="num">${esc(b.entity_count ?? 0)}</span> ${esc(s.ent_unit || "entities")} · <code>${esc(String(b.sha256 || "").slice(0, 12))}</code></small>
       </div>
       <div class="acts">
         <span class="pill ${b.valid !== false ? "ok" : "err"}">${esc(b.valid !== false ? s.valid : s.invalid)}</span>
@@ -274,6 +353,7 @@ function renderBackups(backups, d, busy, s, icon, esc) {
 
 export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   const s = loc(lang);
+  const isZh = !!(lang && lang.startsWith("zh"));
   const st = data || {};
   const d = draft || {};
   const plan = st.plan || null;
@@ -292,7 +372,7 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
   const refPreserved = refState.items.length ? refState.preserved.length : (counts.references_preserved ?? 0);
   const refWarn = refState.items.length ? refState.needsManual.length : (counts.references_warn ?? 0);
 
-  return `
+  return `<style>${MIG_CSS}</style><div class="mig-page">
 <article class="card" style="margin-bottom:16px">
   <h2>${icon("swap-horizontal", 20)}<span>${esc(s.title)}</span><span class="sp"></span>
     <span class="acts">
@@ -322,9 +402,9 @@ export function render({ data, busy, esc = escHtml, icon, lang, draft }) {
     <button type="button" class="btn sm pri" data-a="lazy" data-mod="migration" data-fn="apply" ${isBusy || !plan ? "disabled" : ""}>${icon("home-import-outline", 15)}${esc(s.apply)}</button>
   </div>
 </article>
-${renderSources(plan, d, s, esc)}
-${renderPreview(plan, st, refState, s, icon, esc)}
-${renderBackups(backups, d, busy, s, icon, esc)}`;
+${renderSources(plan, d, s, esc, isZh)}
+${renderPreview(plan, st, refState, s, icon, esc, isZh)}
+${renderBackups(backups, d, busy, s, icon, esc)}</div>`;
 }
 
 function wsCmd(WS, key, fallback) {
