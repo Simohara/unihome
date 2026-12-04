@@ -1,7 +1,6 @@
 """Media player platform: speakers, TVs and anything with a play-control service."""
 from __future__ import annotations
 
-
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
@@ -9,20 +8,43 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
 )
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import (
+    action_feature_flags,
+    linear_scale,
+    make_platform_setup,
+    role_bool_prop,
+    run_action_method,
+    set_role_arg_method,
+)
+from .entity import UniHomeEntity
 
 F = MediaPlayerEntityFeature
 
 
 class UniHomeMediaPlayer(UniHomeEntity, MediaPlayerEntity):
+    is_volume_muted = role_bool_prop("mute")
+    async_mute_volume = set_role_arg_method("mute", "mute", bool)
+    async_media_play = run_action_method("play")
+    async_media_pause = run_action_method("pause")
+    async_media_next_track = run_action_method("next")
+    async_media_previous_track = run_action_method("previous")
+    async_turn_on = run_action_method("power_on")
+    async_turn_off = run_action_method("power_off")
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
-        f = F(0)
-        for role, flag in (("play", F.PLAY), ("pause", F.PAUSE), ("next", F.NEXT_TRACK),
-                           ("previous", F.PREVIOUS_TRACK), ("power_on", F.TURN_ON),
-                           ("power_off", F.TURN_OFF)):
-            if self.has_action(role):
-                f |= flag
+        f = action_feature_flags(
+            self,
+            F(0),
+            (
+                ("play", F.PLAY),
+                ("pause", F.PAUSE),
+                ("next", F.NEXT_TRACK),
+                ("previous", F.PREVIOUS_TRACK),
+                ("power_on", F.TURN_ON),
+                ("power_off", F.TURN_OFF),
+            ),
+        )
         if self.has("volume"):
             f |= F.VOLUME_SET
         if self.has("mute"):
@@ -52,42 +74,12 @@ class UniHomeMediaPlayer(UniHomeEntity, MediaPlayerEntity):
 
     @property
     def volume_level(self) -> float | None:
-        v = self.pv("volume")
-        if v is None:
-            return None
-        lo, hi = self._vol_range()
-        return max(0.0, min(1.0, (float(v) - lo) / (hi - lo)))
-
-    @property
-    def is_volume_muted(self) -> bool | None:
-        v = self.pv("mute")
-        return None if v is None else bool(v)
+        return linear_scale(self.pv("volume"), *self._vol_range(), 0.0, 1.0)
 
     async def async_set_volume_level(self, volume: float) -> None:
-        lo, hi = self._vol_range()
-        await self.async_set_roles({"volume": int(round(lo + max(0.0, min(1.0, volume)) * (hi - lo)))})
-
-    async def async_mute_volume(self, mute: bool) -> None:
-        await self.async_set_roles({"mute": bool(mute)})
-
-    async def async_media_play(self) -> None:
-        await self.async_run_action("play")
-
-    async def async_media_pause(self) -> None:
-        await self.async_run_action("pause")
-
-    async def async_media_next_track(self) -> None:
-        await self.async_run_action("next")
-
-    async def async_media_previous_track(self) -> None:
-        await self.async_run_action("previous")
-
-    async def async_turn_on(self) -> None:
-        await self.async_run_action("power_on")
-
-    async def async_turn_off(self) -> None:
-        await self.async_run_action("power_off")
+        scaled = linear_scale(volume, 0.0, 1.0, *self._vol_range())
+        assert scaled is not None
+        await self.async_set_roles({"volume": round(scaled)})
 
 
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "media_player", UniHomeMediaPlayer)
+async_setup_entry = make_platform_setup("media_player", UniHomeMediaPlayer)

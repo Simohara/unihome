@@ -6,7 +6,16 @@ from typing import Any
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE
 
-from .entity import UniHomeEntity, async_setup_platform_entities, first_keyword
+from ._platform_helpers import (
+    alias_legacy_temperature_props,
+    const_role_method,
+    lookup_role_method,
+    make_platform_setup,
+    role_describe_prop,
+    role_float_prop,
+    role_vlist_prop,
+)
+from .entity import UniHomeEntity, first_keyword
 
 _KEYWORDS: tuple[tuple[tuple[str, ...], HVACMode], ...] = (
     (("auto",), HVACMode.AUTO),
@@ -24,6 +33,15 @@ def hvac_for(description: str) -> HVACMode | None:
 
 class UniHomeClimate(UniHomeEntity, ClimateEntity):
     _enable_turn_on_off_backwards_compatibility = False
+
+    native_target_temperature = role_float_prop("target_temperature")
+    native_current_temperature = role_float_prop("current_temperature")
+    current_humidity = role_float_prop("current_humidity")
+    fan_modes = role_vlist_prop("fan_level")
+    fan_mode = role_describe_prop("fan_level")
+    async_set_fan_mode = lookup_role_method("fan_level", "fan_mode")
+    async_turn_on = const_role_method("on", True)
+    async_turn_off = const_role_method("on", False)
 
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
@@ -63,26 +81,6 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
         return next((m for m in self._attr_hvac_modes if m != HVACMode.OFF), None)
 
     @property
-    def native_target_temperature(self) -> float | None:
-        return self.pv_float("target_temperature")
-
-    @property
-    def native_current_temperature(self) -> float | None:
-        return self.pv_float("current_temperature")
-
-    @property
-    def current_humidity(self) -> float | None:
-        return self.pv_float("current_humidity")
-
-    @property
-    def fan_modes(self) -> list[str] | None:
-        return self.vlist_descriptions("fan_level") or None
-
-    @property
-    def fan_mode(self) -> str | None:
-        return self.pv_describe("fan_level")
-
-    @property
     def swing_mode(self) -> str | None:
         v = self.pv("swing")
         return None if v is None else (SWING_ON if v else SWING_OFF)
@@ -98,28 +96,14 @@ class UniHomeClimate(UniHomeEntity, ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         if ATTR_TEMPERATURE in kwargs:
-            values: dict[str, Any] = {"target_temperature": kwargs[ATTR_TEMPERATURE]}
             if kwargs.get("hvac_mode"):
                 await self.async_set_hvac_mode(kwargs["hvac_mode"])
-            await self.async_set_roles(values)
-
-    async def async_set_fan_mode(self, fan_mode: str) -> None:
-        await self.async_set_roles({"fan_level": self.lookup("fan_level", fan_mode)})
+            await self.async_set_roles({"target_temperature": kwargs[ATTR_TEMPERATURE]})
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         await self.async_set_roles({"swing": swing_mode == SWING_ON})
 
-    async def async_turn_on(self) -> None:
-        await self.async_set_roles({"on": True})
 
-    async def async_turn_off(self) -> None:
-        await self.async_set_roles({"on": False})
+alias_legacy_temperature_props(UniHomeClimate, ClimateEntity)
 
-
-if not hasattr(ClimateEntity, "native_current_temperature"):
-    UniHomeClimate.target_temperature = UniHomeClimate.native_target_temperature  # type: ignore[assignment]
-    UniHomeClimate.current_temperature = UniHomeClimate.native_current_temperature  # type: ignore[assignment]
-
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "climate", UniHomeClimate)
+async_setup_entry = make_platform_setup("climate", UniHomeClimate)

@@ -9,10 +9,22 @@ import asyncio
 
 from unihome.net import mqtt as _n
 
-CONNECT, CONNACK, PUBLISH, PUBACK, PUBREC, PUBREL, PUBCOMP = 1, 2, 3, 4, 5, 6, 7
-SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK, PINGREQ, PINGRESP, DISCONNECT = 8, 9, 10, 11, 12, 13, 14
+CONNECT = _n.CONNECT >> 4
+CONNACK = _n.CONNACK >> 4
+PUBLISH = _n.PUBLISH >> 4
+PUBACK = _n.PUBACK >> 4
+PUBREC = _n.PUBREC >> 4
+PUBREL = _n.PUBREL >> 4
+PUBCOMP = _n.PUBCOMP >> 4
+SUBSCRIBE = _n.SUBSCRIBE >> 4
+SUBACK = _n.SUBACK >> 4
+UNSUBSCRIBE = _n.UNSUBSCRIBE >> 4
+UNSUBACK = _n.UNSUBACK >> 4
+PINGREQ = _n.PINGREQ >> 4
+PINGRESP = _n.PINGRESP >> 4
+DISCONNECT = _n.DISCONNECT >> 4
 
-MAX_PACKET = 1 << 20  # refuse any broker packet above 1 MiB
+MAX_PACKET = _n.MAX_PACKET  # refuse any broker packet above 1 MiB
 
 
 def packet(ptype: int, flags: int, body: bytes) -> bytes:

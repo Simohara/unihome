@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from ._common import pick_attrs, str_pairs
 
 
 SUPPORTED_SOURCES: tuple[str, ...] = (
@@ -84,6 +87,32 @@ _ATTR_CANON: dict[str, str] = {
     "remote": "ir_remote",
 }
 
+_DEVICE_SCALAR_FIELDS = ("area_id", "name", "name_by_user", "model", "manufacturer", "disabled_by")
+_ENTITY_SCALAR_FIELDS = (
+    "registry_id",
+    "config_entry_id",
+    "device_id",
+    "name",
+    "original_name",
+    "icon",
+    "original_icon",
+    "area_id",
+    "disabled_by",
+    "hidden_by",
+)
+_ENTITY_STORAGE_EXTRA = ("device_class", "original_device_class", "entity_category")
+_BUCKET_FIELDS = (
+    "entries_by_id",
+    "source_entries",
+    "target_entries",
+    "devices_by_id",
+    "source_devices",
+    "target_devices",
+    "all_entities_by_id",
+    "source_entities",
+    "target_entities",
+)
+
 
 @dataclass(slots=True)
 class DeviceSnapshot:
@@ -113,14 +142,20 @@ class DeviceSnapshot:
             "identifiers": [list(pair) for pair in self.identifiers],
             "connections": [list(pair) for pair in self.connections],
             "config_entries": list(self.config_entries),
-            "area_id": self.area_id,
-            "name": self.name,
-            "name_by_user": self.name_by_user,
-            "model": self.model,
-            "manufacturer": self.manufacturer,
+            **pick_attrs(self, _DEVICE_SCALAR_FIELDS),
             "labels": sorted(set(self.labels)),
-            "disabled_by": self.disabled_by,
         }
+
+    @classmethod
+    def from_storage_row(cls, raw: Mapping[str, Any]) -> DeviceSnapshot:
+        return cls(
+            id=str(raw.get("id") or ""),
+            identifiers=str_pairs(raw.get("identifiers")),
+            connections=str_pairs(raw.get("connections")),
+            config_entries=[str(x) for x in (raw.get("config_entries") or [])],
+            labels=[str(x) for x in (raw.get("labels") or [])],
+            **{k: raw.get(k) for k in _DEVICE_SCALAR_FIELDS},
+        )
 
 
 @dataclass(slots=True)
@@ -154,24 +189,25 @@ class EntitySnapshot:
         return self.entity_id.split(".", 1)[0]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "entity_id": self.entity_id,
-            "unique_id": self.unique_id,
-            "platform": self.platform,
-            "registry_id": self.registry_id,
-            "config_entry_id": self.config_entry_id,
-            "device_id": self.device_id,
-            "name": self.name,
-            "original_name": self.original_name,
-            "icon": self.icon,
-            "original_icon": self.original_icon,
-            "area_id": self.area_id,
-            "labels": sorted(set(self.labels)),
-            "aliases": sorted(set(self.aliases)),
-            "disabled_by": self.disabled_by,
-            "hidden_by": self.hidden_by,
-            "options": json.loads(json.dumps(self.options or {})),
-        }
+        out = pick_attrs(self, ("entity_id", "unique_id", "platform", *_ENTITY_SCALAR_FIELDS))
+        out["labels"] = sorted(set(self.labels))
+        out["aliases"] = sorted(set(self.aliases))
+        out["options"] = json.loads(json.dumps(self.options or {}))
+        return out
+
+    @classmethod
+    def from_storage_row(cls, raw: Mapping[str, Any]) -> EntitySnapshot:
+        scalars = {k: raw.get(k) for k in (*_ENTITY_SCALAR_FIELDS[1:], *_ENTITY_STORAGE_EXTRA)}
+        return cls(
+            entity_id=str(raw.get("entity_id") or ""),
+            unique_id=str(raw.get("unique_id") or ""),
+            platform=str(raw.get("platform") or ""),
+            registry_id=str(raw["id"]) if raw.get("id") else None,
+            labels=[str(x) for x in (raw.get("labels") or [])],
+            aliases=[str(x) for x in (raw.get("aliases") or [])],
+            options=dict(raw.get("options") or {}),
+            **scalars,
+        )
 
 
 @dataclass(slots=True)
@@ -182,12 +218,16 @@ class ConfigEntrySnapshot:
     disabled_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "entry_id": self.entry_id,
-            "domain": self.domain,
-            "title": self.title,
-            "disabled_by": self.disabled_by,
-        }
+        return pick_attrs(self, ("entry_id", "domain", "title", "disabled_by"))
+
+    @classmethod
+    def from_storage_row(cls, raw: Mapping[str, Any]) -> ConfigEntrySnapshot:
+        return cls(
+            entry_id=str(raw.get("entry_id") or ""),
+            domain=str(raw.get("domain") or ""),
+            title=str(raw.get("title") or ""),
+            disabled_by=raw.get("disabled_by"),
+        )
 
 
 def normalize_mac(value: str | None) -> str | None:
@@ -253,14 +293,4 @@ class SnapshotBuckets:
             self.target_entities.append(snap)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "entries_by_id": self.entries_by_id,
-            "source_entries": self.source_entries,
-            "target_entries": self.target_entries,
-            "devices_by_id": self.devices_by_id,
-            "source_devices": self.source_devices,
-            "target_devices": self.target_devices,
-            "all_entities_by_id": self.all_entities_by_id,
-            "source_entities": self.source_entities,
-            "target_entities": self.target_entities,
-        }
+        return pick_attrs(self, _BUCKET_FIELDS)

@@ -5,20 +5,20 @@ from typing import Any
 
 from homeassistant.components.cover import ATTR_POSITION, CoverDeviceClass, CoverEntity, CoverEntityFeature
 
+from ._platform_helpers import linear_scale, make_platform_setup
 from .display import cover_position, cover_target
-from .entity import UniHomeEntity, async_setup_platform_entities, coerce_device_class
+from .entity import UniHomeEntity, coerce_device_class
 
 
 def scale_to_ha(v: Any, lo: float, hi: float) -> int | None:
-    if v is None:
-        return None
-    if hi <= lo:
-        return None
-    return max(0, min(100, round((float(v) - lo) * 100 / (hi - lo))))
+    scaled = linear_scale(v, lo, hi, 0.0, 100.0)
+    return None if scaled is None else round(scaled)
 
 
 def scale_from_ha(p: int, lo: float, hi: float) -> int:
-    return int(round(lo + max(0, min(100, p)) * (hi - lo) / 100))
+    scaled = linear_scale(p, 0.0, 100.0, lo, hi)
+    assert scaled is not None
+    return round(scaled)
 
 
 class UniHomeCover(UniHomeEntity, CoverEntity):
@@ -100,5 +100,4 @@ class UniHomeCover(UniHomeEntity, CoverEntity):
         await self.async_set_roles({"target_position": scale_from_ha(pos, *self._range)})
 
 
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "cover", UniHomeCover)
+async_setup_entry = make_platform_setup("cover", UniHomeCover)

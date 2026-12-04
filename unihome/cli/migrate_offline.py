@@ -8,16 +8,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ._common import atomic_write_json, read_json_file
+from ._common import atomic_write_json, merge_unique_sorted, read_json_file
 from .migrate_backup import MigrationError, build_backup_payload, load_backup_file, save_backup_file
 from .migrate_model import (
-    SnapshotBuckets,     ConfigEntrySnapshot,
+    ConfigEntrySnapshot,
     DeviceSnapshot,
     EntitySnapshot,
+    SnapshotBuckets,
     SUPPORTED_SOURCES,
     TARGET_DOMAIN,
 )
 from .migrate_plan import (
+    _collect_affected_snapshots,
     assemble_migration_plan,
     assert_plan_entries_current,
     build_apply_result,
@@ -25,7 +27,6 @@ from .migrate_plan import (
     build_restore_result,
     build_snapshot_identities,
     classify_matches,
-    _collect_affected_snapshots,
     locate_match,
     next_parked_entity_id,
     occupied_conflict,
@@ -55,7 +56,6 @@ def _read_storage_optional(storage_dir: Path, name: str) -> dict[str, Any]:
         return {}
 
 
-
 def _rows_by(rows: Iterable[Any], key: str) -> dict[str, dict[str, Any]]:
     """Index registry rows (dicts with a truthy ``key``) by ``str(row[key])``."""
     return {str(r.get(key)): r for r in rows if isinstance(r, dict) and r.get(key)}
@@ -69,6 +69,15 @@ def _name_map(doc: Mapping[str, Any], list_key: str, id_key: str) -> dict[str, s
         if isinstance(r, dict) and r.get(id_key)
     }
 
+
+def _read_core_registries(storage_dir: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    return (
+        _read_storage_doc(storage_dir, "core.entity_registry"),
+        _read_storage_doc(storage_dir, "core.device_registry"),
+        _read_storage_doc(storage_dir, "core.config_entries"),
+    )
+
+
 def _load_offline_snapshots(
     config_dir: str | Path,
     sources: Sequence[str] | None = None,
@@ -79,86 +88,21 @@ def _load_offline_snapshots(
         raise MigrationError(f"Not a Home Assistant config directory (missing .storage): {base}")
 
     active_sources = tuple(sources) if sources else SUPPORTED_SOURCES
-    ent_doc = _read_storage_doc(storage_dir, "core.entity_registry")
-    dev_doc = _read_storage_doc(storage_dir, "core.device_registry")
-    cfg_doc = _read_storage_doc(storage_dir, "core.config_entries")
+    ent_doc, dev_doc, cfg_doc = _read_core_registries(storage_dir)
     area_doc = _read_storage_optional(storage_dir, "core.area_registry")
     label_doc = _read_storage_optional(storage_dir, "core.label_registry")
     floor_doc = _read_storage_optional(storage_dir, "core.floor_registry")
 
     buckets = SnapshotBuckets(frozenset(active_sources))
-    entries_raw = (cfg_doc.get("data") or {}).get("entries") or []
-    for raw in entries_raw:
-        if not isinstance(raw, dict):
-            continue
-        snap = ConfigEntrySnapshot(
-            entry_id=str(raw.get("entry_id") or ""),
-            domain=str(raw.get("domain") or ""),
-            title=str(raw.get("title") or ""),
-            disabled_by=raw.get("disabled_by"),
-        )
-        buckets.add_entry(snap)
-
-    devs_raw = (dev_doc.get("data") or {}).get("devices") or []
-    for raw in devs_raw:
-        if not isinstance(raw, dict):
-            continue
-        idents = [
-            (str(pair[0]), str(pair[1]))
-            for pair in (raw.get("identifiers") or [])
-            if isinstance(pair, (list, tuple)) and len(pair) >= 2
-        ]
-        conns = [
-            (str(pair[0]), str(pair[1]))
-            for pair in (raw.get("connections") or [])
-            if isinstance(pair, (list, tuple)) and len(pair) >= 2
-        ]
-        cfg_ids = [str(x) for x in (raw.get("config_entries") or [])]
-        snap = DeviceSnapshot(
-            id=str(raw.get("id") or ""),
-            identifiers=idents,
-            connections=conns,
-            config_entries=cfg_ids,
-            area_id=raw.get("area_id"),
-            name=raw.get("name"),
-            name_by_user=raw.get("name_by_user"),
-            model=raw.get("model"),
-            manufacturer=raw.get("manufacturer"),
-            labels=[str(x) for x in (raw.get("labels") or [])],
-            disabled_by=raw.get("disabled_by"),
-        )
-        buckets.add_device(snap)
-
-    ents_raw = (ent_doc.get("data") or {}).get("entities") or []
-    for raw in ents_raw:
-        if not isinstance(raw, dict):
-            continue
-        snap = EntitySnapshot(
-            entity_id=str(raw.get("entity_id") or ""),
-            unique_id=str(raw.get("unique_id") or ""),
-            platform=str(raw.get("platform") or ""),
-            registry_id=str(raw["id"]) if raw.get("id") else None,
-            config_entry_id=raw.get("config_entry_id"),
-            device_id=raw.get("device_id"),
-            name=raw.get("name"),
-            original_name=raw.get("original_name"),
-            icon=raw.get("icon"),
-            original_icon=raw.get("original_icon"),
-            area_id=raw.get("area_id"),
-            labels=[str(x) for x in (raw.get("labels") or [])],
-            aliases=[str(x) for x in (raw.get("aliases") or [])],
-            disabled_by=raw.get("disabled_by"),
-            hidden_by=raw.get("hidden_by"),
-            options=dict(raw.get("options") or {}),
-            device_class=raw.get("device_class"),
-            original_device_class=raw.get("original_device_class"),
-            entity_category=raw.get("entity_category"),
-        )
-        buckets.add_entity(snap)
-
-    areas = _name_map(area_doc, "areas", "id")
-    labels = _name_map(label_doc, "labels", "label_id")
-    floors = _name_map(floor_doc, "floors", "floor_id")
+    for raw in (cfg_doc.get("data") or {}).get("entries") or []:
+        if isinstance(raw, dict):
+            buckets.add_entry(ConfigEntrySnapshot.from_storage_row(raw))
+    for raw in (dev_doc.get("data") or {}).get("devices") or []:
+        if isinstance(raw, dict):
+            buckets.add_device(DeviceSnapshot.from_storage_row(raw))
+    for raw in (ent_doc.get("data") or {}).get("entities") or []:
+        if isinstance(raw, dict):
+            buckets.add_entity(EntitySnapshot.from_storage_row(raw))
 
     return {
         "config_dir": str(base),
@@ -167,26 +111,29 @@ def _load_offline_snapshots(
         "dev_doc": dev_doc,
         "cfg_doc": cfg_doc,
         **buckets.as_dict(),
-        "areas": areas,
-        "labels": labels,
-        "floors": floors,
+        "areas": _name_map(area_doc, "areas", "id"),
+        "labels": _name_map(label_doc, "labels", "label_id"),
+        "floors": _name_map(floor_doc, "floors", "floor_id"),
     }
 
 
+_PLAN_SNAP_KEYS = (
+    "config_dir",
+    "sources",
+    "source_entries",
+    "target_entries",
+    "source_devices",
+    "target_devices",
+    "source_entities",
+    "target_entities",
+    "areas",
+    "labels",
+    "floors",
+)
+
+
 def _plan_from_snapshots(snap: Mapping[str, Any]) -> dict[str, Any]:
-    return assemble_migration_plan(
-        config_dir=snap["config_dir"],
-        sources=snap["sources"],
-        source_entries=snap["source_entries"],
-        target_entries=snap["target_entries"],
-        source_devices=snap["source_devices"],
-        target_devices=snap["target_devices"],
-        source_entities=snap["source_entities"],
-        target_entities=snap["target_entities"],
-        areas=snap["areas"],
-        labels=snap["labels"],
-        floors=snap["floors"],
-    )
+    return assemble_migration_plan(**{k: snap[k] for k in _PLAN_SNAP_KEYS})
 
 
 def _write_offline_registries(
@@ -195,9 +142,12 @@ def _write_offline_registries(
     dev_doc: Mapping[str, Any],
     cfg_doc: Mapping[str, Any],
 ) -> None:
-    atomic_write_json(storage_dir / "core.entity_registry", ent_doc)
-    atomic_write_json(storage_dir / "core.device_registry", dev_doc)
-    atomic_write_json(storage_dir / "core.config_entries", cfg_doc)
+    for name, doc in (
+        ("core.entity_registry", ent_doc),
+        ("core.device_registry", dev_doc),
+        ("core.config_entries", cfg_doc),
+    ):
+        atomic_write_json(storage_dir / name, doc)
 
 
 def offline_scan(config_dir: str | Path, sources: Sequence[str] | None = None) -> dict[str, Any]:
@@ -254,10 +204,32 @@ def _find_offline_entity_row(
 
 
 def _get_offline_occupant(rows: list[dict[str, Any]], entity_id: str) -> dict[str, Any] | None:
-    for row in rows:
-        if row.get("entity_id") == entity_id:
-            return row
-    return None
+    return next((row for row in rows if row.get("entity_id") == entity_id), None)
+
+
+def _reassign_entity_id(
+    row: dict[str, Any],
+    old_eid: str,
+    new_eid: str,
+    existing_eids: set[str],
+) -> None:
+    existing_eids.discard(old_eid)
+    existing_eids.add(new_eid)
+    row["entity_id"] = new_eid
+
+
+def _park_entity_row(
+    row: dict[str, Any],
+    orig_eid: str,
+    existing_eids: set[str],
+    *,
+    disable: bool = False,
+) -> str:
+    parked = next_parked_entity_id(orig_eid, existing_eids)
+    _reassign_entity_id(row, orig_eid, parked, existing_eids)
+    if disable:
+        row["disabled_by"] = "user"
+    return parked
 
 
 def offline_apply_migration(
@@ -275,25 +247,20 @@ def offline_apply_migration(
 ) -> dict[str, Any]:
     snap = _load_offline_snapshots(config_dir, sources)
     if plan is None:
-        plan = offline_scan(config_dir, sources)
+        plan = _plan_from_snapshots(snap)
     else:
         validate_plan_sources(plan, sources)
 
     storage_dir = Path(config_dir) / ".storage"
-    ent_doc = snap["ent_doc"]
-    dev_doc = snap["dev_doc"]
-    cfg_doc = snap["cfg_doc"]
+    ent_doc, dev_doc, cfg_doc = snap["ent_doc"], snap["dev_doc"], snap["cfg_doc"]
     ent_rows: list[dict[str, Any]] = ent_doc["data"]["entities"]
     dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
     cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
-
     cfg_by_id = _rows_by(cfg_rows, "entry_id")
 
-    def _entry(cid: str) -> tuple[bool, Any]:
-        row = cfg_by_id.get(cid)
-        return row is not None, (row or {}).get("domain")
-
-    assert_plan_entries_current(plan, _entry)
+    assert_plan_entries_current(
+        plan, lambda cid: ((row := cfg_by_id.get(cid)) is not None, (row or {}).get("domain"))
+    )
 
     _locate = functools.partial(
         locate_match,
@@ -353,34 +320,23 @@ def offline_apply_migration(
         orig_tgt_eid = str(tgt_row["entity_id"])
 
         if copy_metadata:
-            if src_row.get("name") is not None:
-                tgt_row["name"] = src_row["name"]
-            if src_row.get("icon") is not None:
-                tgt_row["icon"] = src_row["icon"]
-            if src_row.get("area_id") is not None:
-                tgt_row["area_id"] = src_row["area_id"]
-            tgt_row["aliases"] = sorted(set(tgt_row.get("aliases") or []) | set(src_row.get("aliases") or []))
-            tgt_row["labels"] = sorted(set(tgt_row.get("labels") or []) | set(src_row.get("labels") or []))
+            for k in ("name", "icon", "area_id"):
+                if src_row.get(k) is not None:
+                    tgt_row[k] = src_row[k]
+            for list_key in ("aliases", "labels"):
+                tgt_row[list_key] = merge_unique_sorted(tgt_row.get(list_key), src_row.get(list_key))
             src_opts = src_row.get("options") or {}
             if src_opts:
                 merged_opts = dict(tgt_row.get("options") or {})
-                for opt_dom, opt_val in src_opts.items():
-                    if isinstance(opt_val, dict):
-                        merged_opts[opt_dom] = dict(opt_val)
+                merged_opts.update({k: dict(v) for k, v in src_opts.items() if isinstance(v, dict)})
                 tgt_row["options"] = merged_opts
             metadata_copied.append(orig_tgt_eid)
 
         if rename_entity_ids and orig_src_eid != orig_tgt_eid:
-            parked = next_parked_entity_id(orig_src_eid, existing_eids)
-            existing_eids.discard(orig_src_eid)
-            existing_eids.add(parked)
-            src_row["entity_id"] = parked
+            parked = _park_entity_row(src_row, orig_src_eid, existing_eids, disable=disable_source_entities)
             if disable_source_entities:
-                src_row["disabled_by"] = "user"
                 disabled_entities.append(parked)
-            existing_eids.discard(orig_tgt_eid)
-            existing_eids.add(orig_src_eid)
-            tgt_row["entity_id"] = orig_src_eid
+            _reassign_entity_id(tgt_row, orig_tgt_eid, orig_src_eid, existing_eids)
             handed_over.append({"from": orig_tgt_eid, "to": orig_src_eid, "parked_source": parked})
         elif disable_source_entities:
             src_row["disabled_by"] = "user"
@@ -389,14 +345,12 @@ def offline_apply_migration(
     if copy_metadata and classified:
         dev_map = _rows_by(dev_rows, "id")
         for dm in plan.get("device_matches") or []:
-            sd = dev_map.get(dm["source_device_id"])
-            td = dev_map.get(dm["target_device_id"])
+            sd, td = dev_map.get(dm["source_device_id"]), dev_map.get(dm["target_device_id"])
             if sd and td:
-                if sd.get("area_id") and not td.get("area_id"):
-                    td["area_id"] = sd["area_id"]
-                if sd.get("name_by_user") and not td.get("name_by_user"):
-                    td["name_by_user"] = sd["name_by_user"]
-                td["labels"] = sorted(set(td.get("labels") or []) | set(sd.get("labels") or []))
+                for k in ("area_id", "name_by_user"):
+                    if sd.get(k) and not td.get(k):
+                        td[k] = sd[k]
+                td["labels"] = merge_unique_sorted(td.get("labels"), sd.get("labels"))
 
     disabled_entries: list[str] = []
     if src_entry_ids_to_disable:
@@ -420,6 +374,30 @@ def offline_apply_migration(
     )
 
 
+_RESTORE_ENT_SCALARS = ("name", "icon", "area_id", "disabled_by", "hidden_by")
+
+
+def _restore_indexed_rows(
+    rows: list[dict[str, Any]],
+    snaps: Sequence[Mapping[str, Any]],
+    id_key: str,
+    scalar_keys: Sequence[str],
+    list_keys: Sequence[str] = (),
+) -> list[str]:
+    by_id = _rows_by(rows, id_key)
+    restored: list[str] = []
+    for snap in snaps:
+        row = by_id.get(str(snap.get(id_key) or ""))
+        if row is None:
+            continue
+        for k in scalar_keys:
+            row[k] = snap.get(k)
+        for k in list_keys:
+            row[k] = list(snap.get(k) or [])
+        restored.append(str(snap[id_key]))
+    return restored
+
+
 def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path) -> dict[str, Any]:
     payload = load_backup_file(config_dir, backup_id_or_path)
     snap_data = payload["snapshot"]
@@ -428,25 +406,12 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
     cfg_snaps = snap_data.get("config_entries") or []
 
     storage_dir = Path(config_dir) / ".storage"
-    ent_doc = _read_storage_doc(storage_dir, "core.entity_registry")
-    dev_doc = _read_storage_doc(storage_dir, "core.device_registry")
-    cfg_doc = _read_storage_doc(storage_dir, "core.config_entries")
-
+    ent_doc, dev_doc, cfg_doc = _read_core_registries(storage_dir)
     ent_rows: list[dict[str, Any]] = ent_doc["data"]["entities"]
     dev_rows: list[dict[str, Any]] = dev_doc["data"]["devices"]
     cfg_rows: list[dict[str, Any]] = cfg_doc["data"]["entries"]
     existing_eids = {str(r.get("entity_id") or "") for r in ent_rows}
     snapshot_identities = build_snapshot_identities(ent_snaps)
-
-    def _restore_row_fields(row: dict[str, Any], s: dict[str, Any]) -> None:
-        row["name"] = s.get("name")
-        row["icon"] = s.get("icon")
-        row["area_id"] = s.get("area_id")
-        row["labels"] = list(s.get("labels") or [])
-        row["aliases"] = list(s.get("aliases") or [])
-        row["disabled_by"] = s.get("disabled_by")
-        row["hidden_by"] = s.get("hidden_by")
-        row["options"] = json.loads(json.dumps(s.get("options") or {}))
 
     restored_entities: list[str] = []
     conflicts: list[dict[str, Any]] = []
@@ -454,11 +419,7 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
     for s in restore_order(ent_snaps):
         orig_eid = str(s["entity_id"])
         row = _find_offline_entity_row(
-            ent_rows,
-            orig_eid,
-            s.get("platform"),
-            s.get("unique_id"),
-            registry_id=s.get("registry_id"),
+            ent_rows, orig_eid, s.get("platform"), s.get("unique_id"), registry_id=s.get("registry_id")
         )
         if row is None:
             continue
@@ -470,37 +431,21 @@ def offline_restore_backup(config_dir: str | Path, backup_id_or_path: str | Path
                 if occ_ident not in snapshot_identities:
                     conflicts.append(occupied_conflict(s, orig_eid, occ_ident))
                     continue
-                parked = next_parked_entity_id(orig_eid, existing_eids)
-                existing_eids.discard(orig_eid)
-                existing_eids.add(parked)
-                occupant["entity_id"] = parked
-                if occupant.get("platform") == TARGET_DOMAIN:
-                    occupant["disabled_by"] = "user"
-            existing_eids.discard(cur_eid)
-            existing_eids.add(orig_eid)
-            row["entity_id"] = orig_eid
-        _restore_row_fields(row, s)
+                _park_entity_row(
+                    occupant, orig_eid, existing_eids, disable=(occupant.get("platform") == TARGET_DOMAIN)
+                )
+            _reassign_entity_id(row, cur_eid, orig_eid, existing_eids)
+        for k in _RESTORE_ENT_SCALARS:
+            row[k] = s.get(k)
+        row["labels"] = list(s.get("labels") or [])
+        row["aliases"] = list(s.get("aliases") or [])
+        row["options"] = json.loads(json.dumps(s.get("options") or {}))
         restored_entities.append(orig_eid)
 
-    dev_map = _rows_by(dev_rows, "id")
-    restored_devices: list[str] = []
-    for ds in dev_snaps:
-        drow = dev_map.get(str(ds.get("id") or ""))
-        if drow is None:
-            continue
-        drow["area_id"] = ds.get("area_id")
-        drow["name_by_user"] = ds.get("name_by_user")
-        drow["labels"] = list(ds.get("labels") or [])
-        restored_devices.append(str(ds["id"]))
-
-    cfg_map = _rows_by(cfg_rows, "entry_id")
-    restored_entries: list[str] = []
-    for cs in cfg_snaps:
-        crow = cfg_map.get(str(cs.get("entry_id") or ""))
-        if crow is None:
-            continue
-        crow["disabled_by"] = cs.get("disabled_by")
-        restored_entries.append(str(cs["entry_id"]))
+    restored_devices = _restore_indexed_rows(
+        dev_rows, dev_snaps, "id", ("area_id", "name_by_user"), ("labels",)
+    )
+    restored_entries = _restore_indexed_rows(cfg_rows, cfg_snaps, "entry_id", ("disabled_by",))
 
     _write_offline_registries(storage_dir, ent_doc, dev_doc, cfg_doc)
 

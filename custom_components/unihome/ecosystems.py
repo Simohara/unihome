@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import re
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from unihome.net.engine import safe_close_writer
 from unihome.platforms.esphome import (
     EspHomeManager,
     EspHomeNodeSpec,
@@ -21,21 +21,21 @@ from unihome.platforms.esphome import (
 )
 
 from .aqara import hub_rows, known_hubs
-from .redact import MASK
-from .eco_config import (
-    _CAMERA_BRANDS, _clean_host, _clean_url, _DOMAIN_LABELS, _HOSTNAME_RE, _MAX_PROTO_DEVICES,
-    _PROBE_TIMEOUT_S, _tri_name, _tri_value, _ZIGBEE_BACKENDS, apply_aqara_update,
-    ECOSYSTEM_DOMAINS, normalize_ecosystems_config, PROTOCOL_DEFAULTS, PROTOCOL_ENTRY_DOMAINS,
-    PROTOCOL_IDS, validate_protocol_config,
-)
 from .eco_collect import (
     _collect_ha_ecosystem_data, _dev_mac, _dev_record, _deviceless_cam_record,
     _entity_entry_to_summary, _entity_summary, _is_z2m_device, _iter_pairs,
+)
+from .eco_config import (
+    _CAMERA_BRANDS, _clean_host, _clean_url, _DOMAIN_LABELS, _HOSTNAME_RE, _MAX_PROTO_DEVICES,
+    _PROBE_TIMEOUT_S, _tri_name, _tri_value, _ZIGBEE_BACKENDS, apply_aqara_update,
+    ECOSYSTEM_DOMAINS, is_protocol_enabled, normalize_ecosystems_config, PROTOCOL_DEFAULTS,
+    PROTOCOL_ENTRY_DOMAINS, PROTOCOL_IDS, split_host_list, validate_protocol_config,
 )
 from .eco_payload import (
     _match_spec_id, build_ecosystems_payload, is_esphome_enabled, redact_haier_devices,
     sync_esphome_specs,
 )
+from .redact import MASK
 
 # Pure parts live in eco_config / eco_collect / eco_payload; this module keeps every old name.
 __all__ = [
@@ -52,21 +52,22 @@ __all__ = [
     "_tri_value", "validate_protocol_config", "_ZIGBEE_BACKENDS",
 ]
 
+
+def _elapsed_ms(t0: float) -> float:
+    return round((time.monotonic() - t0) * 1000.0, 1)
+
+
 async def _tcp_probe(host: str, port: int, timeout: float = _PROBE_TIMEOUT_S) -> tuple[bool, float, str]:
     _clean_host(host, "probe host")
     t0 = time.monotonic()
     writer: asyncio.StreamWriter | None = None
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
-        rtt = round((time.monotonic() - t0) * 1000.0, 1)
-        return True, rtt, ""
+        return True, _elapsed_ms(t0), ""
     except Exception as exc:
-        return False, round((time.monotonic() - t0) * 1000.0, 1), str(exc) or type(exc).__name__
+        return False, _elapsed_ms(t0), str(exc) or type(exc).__name__
     finally:
-        if writer is not None:
-            writer.close()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+        await safe_close_writer(writer, timeout=0.5)
 
 
 async def _http_get_probe(url: str, path_suffix: str = "", timeout: float = _PROBE_TIMEOUT_S) -> dict[str, Any]:
@@ -91,11 +92,9 @@ async def _http_get_probe(url: str, path_suffix: str = "", timeout: float = _PRO
         writer.write(req.encode("ascii"))
         await asyncio.wait_for(writer.drain(), timeout=timeout)
         raw = await asyncio.wait_for(reader.read(4096), timeout=timeout)
-        rtt = round((time.monotonic() - t0) * 1000.0, 1)
-        text = raw.decode("utf-8", errors="replace")
-        head, _, body = text.partition("\r\n\r\n")
-        status_line = head.splitlines()[0] if head else ""
-        parts = status_line.split()
+        rtt = _elapsed_ms(t0)
+        head, _, body = raw.decode("utf-8", errors="replace").partition("\r\n\r\n")
+        parts = (head.splitlines()[0] if head else "").split()
         status = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
         return {
             "reachable": 200 <= status < 500,
@@ -109,14 +108,11 @@ async def _http_get_probe(url: str, path_suffix: str = "", timeout: float = _PRO
             "reachable": False,
             "status": 0,
             "body": "",
-            "rtt_ms": round((time.monotonic() - t0) * 1000.0, 1),
+            "rtt_ms": _elapsed_ms(t0),
             "error": str(exc) or type(exc).__name__,
         }
     finally:
-        if writer is not None:
-            writer.close()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+        await safe_close_writer(writer, timeout=0.5)
 
 
 async def _aqara_udp_whois(host: str, timeout: float = 1.2) -> tuple[bool, float]:
@@ -136,12 +132,49 @@ async def _aqara_udp_whois(host: str, timeout: float = 1.2) -> tuple[bool, float
         transport, _ = await loop.create_datagram_endpoint(lambda: _Proto(fut), remote_addr=(host, 9898))
         transport.sendto(b'{"cmd":"whois"}')
         await asyncio.wait_for(fut, timeout=timeout)
-        return True, round((time.monotonic() - t0) * 1000.0, 1)
+        return True, _elapsed_ms(t0)
     except Exception:
-        return False, round((time.monotonic() - t0) * 1000.0, 1)
+        return False, _elapsed_ms(t0)
     finally:
         if transport is not None:
             transport.close()
+
+
+def _probe_fallback(
+    protocol: str,
+    entries: Sequence[Any],
+    dev_count: int,
+    empty_err: str,
+    *,
+    detail_prefix: str = "HA ",
+    include_rtt: bool = False,
+) -> dict[str, Any]:
+    has_any = bool(entries or dev_count)
+    out: dict[str, Any] = {
+        "protocol": protocol,
+        "reachable": has_any,
+        "detail": f"{detail_prefix}entries={len(entries)}, devices={dev_count}",
+        "error": "" if has_any else empty_err,
+    }
+    if include_rtt:
+        out["rtt_ms"] = 0.0
+    return out
+
+
+def _probe_tcp_result(
+    protocol: str,
+    endpoint: str,
+    dev_count: int,
+    probe: tuple[bool, float, str],
+) -> dict[str, Any]:
+    ok, rtt, err = probe
+    return {
+        "protocol": protocol,
+        "reachable": ok,
+        "rtt_ms": rtt,
+        "detail": f"{endpoint} · devices={dev_count}",
+        "error": err,
+    }
 
 
 async def async_probe_protocol(
@@ -160,8 +193,7 @@ async def async_probe_protocol(
             if v not in (None, ""):
                 cur[k] = v
 
-    is_enabled = (cur.get("enabled") != "off") if protocol == "aqara" else bool(cur.get("enabled", True))
-    if not is_enabled:
+    if not is_protocol_enabled(protocol, cur):
         return {"protocol": protocol, "reachable": False, "error": "protocol_disabled"}
 
     collected = _collect_ha_ecosystem_data(hass, eco_cfg)
@@ -172,19 +204,14 @@ async def async_probe_protocol(
     if protocol == "thread":
         url = str(cur.get("otbr_url") or hints.get("otbr_url") or "").strip()
         if not url:
-            return {
-                "protocol": "thread",
-                "reachable": bool(entries or dev_count),
-                "detail": f"HA entries={len(entries)}, devices={dev_count}",
-                "error": "" if (entries or dev_count) else "no_otbr_url",
-            }
+            return _probe_fallback("thread", entries, dev_count, "no_otbr_url")
         res = await _http_get_probe(url, "/node/state")
         state_val = res["body"].strip().strip('"')
         if res["body"].startswith("{"):
             with contextlib.suppress(Exception):
-                parsed = json.loads(res["body"])
-                if isinstance(parsed, dict):
-                    state_val = str(parsed.get("State") or parsed.get("state") or state_val)
+                parsed_json = json.loads(res["body"])
+                if isinstance(parsed_json, dict):
+                    state_val = str(parsed_json.get("State") or parsed_json.get("state") or state_val)
         return {
             "protocol": "thread",
             "reachable": res["reachable"],
@@ -198,50 +225,28 @@ async def async_probe_protocol(
         url = str(cur.get("z2m_url") or "").strip()
         if url:
             res = await _http_get_probe(url)
-            return {
-                "protocol": "zigbee",
-                "reachable": res["reachable"],
-                "rtt_ms": res["rtt_ms"],
-                "detail": f"Zigbee2MQTT {url} · devices={dev_count}",
-                "error": res["error"],
-            }
-        return {
-            "protocol": "zigbee",
-            "reachable": bool(entries or dev_count),
-            "detail": f"HA backend={cur.get('backend', 'auto')} · entries={len(entries)}, devices={dev_count}",
-            "error": "" if (entries or dev_count) else "no_zigbee_detected",
-        }
+            return _probe_tcp_result(
+                "zigbee", f"Zigbee2MQTT {url}", dev_count, (res["reachable"], res["rtt_ms"], res["error"])
+            )
+        return _probe_fallback(
+            "zigbee", entries, dev_count, "no_zigbee_detected",
+            detail_prefix=f"HA backend={cur.get('backend', 'auto')} · ",
+        )
 
     if protocol == "aqara":
-        hosts = [str(h).strip() for h in (cur.get("hosts") or []) if str(h).strip()]
-        if isinstance(config, Mapping) and isinstance(config.get("hosts"), str):
-            hosts = [h for h in re.split(r"[\s,;]+", config["hosts"].strip()) if h]
+        raw_hosts = config["hosts"] if isinstance(config, Mapping) and isinstance(config.get("hosts"), str) else (cur.get("hosts") or [])
+        hosts = split_host_list(raw_hosts) or [str(h["host"]) for h in known_hubs(options or {}) if h.get("host")]
         if not hosts:
-            hosts = [str(h["host"]) for h in known_hubs(options or {}) if h.get("host")]
-        if not hosts:
-            return {
-                "protocol": "aqara",
-                "reachable": bool(entries or dev_count),
-                "detail": f"HA entries={len(entries)}, devices={dev_count}",
-                "error": "" if (entries or dev_count) else "no_aqara_hub",
-            }
+            return _probe_fallback("aqara", entries, dev_count, "no_aqara_hub")
         target = _clean_host(hosts[0], "aqara host")
         (ok_mqtt, rtt_mqtt, _), (ok_miio, rtt_miio, _), (ok_udp, rtt_udp) = await asyncio.gather(
             _tcp_probe(target, 1883, 1.5),
             _tcp_probe(target, 54321, 1.5),
             _aqara_udp_whois(target, 1.2),
         )
-        open_ports: list[str] = []
-        rtts: list[float] = []
-        if ok_mqtt:
-            open_ports.append("mqtt:1883")
-            rtts.append(rtt_mqtt)
-        if ok_miio:
-            open_ports.append("miio:54321")
-            rtts.append(rtt_miio)
-        if ok_udp:
-            open_ports.append("lumi:9898")
-            rtts.append(rtt_udp)
+        checks = (("mqtt:1883", ok_mqtt, rtt_mqtt), ("miio:54321", ok_miio, rtt_miio), ("lumi:9898", ok_udp, rtt_udp))
+        open_ports = [label for label, ok, _ in checks if ok]
+        rtts = [rtt for _, ok, rtt in checks if ok]
         return {
             "protocol": "aqara",
             "reachable": bool(open_ports),
@@ -254,51 +259,22 @@ async def async_probe_protocol(
     if protocol == "matter":
         url = str(cur.get("server_url") or hints.get("server_url") or "").strip()
         if not url:
-            return {
-                "protocol": "matter",
-                "reachable": bool(entries or dev_count),
-                "detail": f"HA entries={len(entries)}, devices={dev_count}",
-                "error": "" if (entries or dev_count) else "no_matter_server",
-            }
+            return _probe_fallback("matter", entries, dev_count, "no_matter_server")
         parsed = urlsplit(url)
         host = _clean_host(parsed.hostname, "matter server_url")
         port = parsed.port or (443 if parsed.scheme.lower() == "wss" else 5580)
-        ok, rtt, err = await _tcp_probe(host, port)
-        return {
-            "protocol": "matter",
-            "reachable": ok,
-            "rtt_ms": rtt,
-            "detail": f"{host}:{port} · devices={dev_count}",
-            "error": err,
-        }
+        return _probe_tcp_result("matter", f"{host}:{port}", dev_count, await _tcp_probe(host, port))
 
     if protocol in {"homekit", "ble"}:
-        return {
-            "protocol": protocol,
-            "reachable": bool(entries or dev_count),
-            "rtt_ms": 0.0,
-            "detail": f"HA entries={len(entries)}, devices={dev_count}",
-            "error": "" if (entries or dev_count) else f"no_{protocol}_detected",
-        }
+        return _probe_fallback(protocol, entries, dev_count, f"no_{protocol}_detected", include_rtt=True)
 
-    # lan_iot
     mqtt_host = str(cur.get("mqtt_host") or hints.get("mqtt_host") or "").strip()
     mqtt_port = int(cur.get("mqtt_port") or hints.get("mqtt_port") or 1883)
     if mqtt_host:
-        ok, rtt, err = await _tcp_probe(mqtt_host, mqtt_port)
-        return {
-            "protocol": "lan_iot",
-            "reachable": ok,
-            "rtt_ms": rtt,
-            "detail": f"MQTT {mqtt_host}:{mqtt_port} · devices={dev_count}",
-            "error": err,
-        }
-    return {
-        "protocol": "lan_iot",
-        "reachable": bool(entries or dev_count),
-        "detail": f"HA entries={len(entries)}, devices={dev_count}",
-        "error": "" if (entries or dev_count) else "no_lan_iot_detected",
-    }
+        return _probe_tcp_result(
+            "lan_iot", f"MQTT {mqtt_host}:{mqtt_port}", dev_count, await _tcp_probe(mqtt_host, mqtt_port)
+        )
+    return _probe_fallback("lan_iot", entries, dev_count, "no_lan_iot_detected")
 
 
 async def _scan_yaml_offload(hass: Any, yaml_dir: str) -> list[EspHomeNodeSpec]:

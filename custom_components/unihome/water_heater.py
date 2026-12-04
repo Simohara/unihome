@@ -6,13 +6,24 @@ from typing import Any
 from homeassistant.components.water_heater import WaterHeaterEntity, WaterHeaterEntityFeature
 from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import (
+    alias_legacy_temperature_props,
+    const_role_method,
+    make_platform_setup,
+    role_float_prop,
+)
+from .entity import UniHomeEntity
 
 F = WaterHeaterEntityFeature
 DEFAULT_MODE = "on"
 
 
 class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
+    native_target_temperature = role_float_prop("target_temperature")
+    native_current_temperature = role_float_prop("current_temperature")
+    async_turn_on = const_role_method("on", True)
+    async_turn_off = const_role_method("on", False)
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         self.init_temperature_range(WaterHeaterEntity, desc)
@@ -39,14 +50,6 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
             return desc
         return DEFAULT_MODE if self.pv("on") else None
 
-    @property
-    def native_target_temperature(self) -> float | None:
-        return self.pv_float("target_temperature")
-
-    @property
-    def native_current_temperature(self) -> float | None:
-        return self.pv_float("current_temperature")
-
     async def async_set_temperature(self, **kwargs: Any) -> None:
         if ATTR_TEMPERATURE in kwargs:
             await self.async_set_roles({"target_temperature": kwargs[ATTR_TEMPERATURE]})
@@ -60,17 +63,7 @@ class UniHomeWaterHeater(UniHomeEntity, WaterHeaterEntity):
             values["mode"] = self.lookup("mode", operation_mode)
         await self.async_set_roles(values)
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": True})
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": False})
+alias_legacy_temperature_props(UniHomeWaterHeater, WaterHeaterEntity)
 
-
-if not hasattr(WaterHeaterEntity, "native_current_temperature"):
-    UniHomeWaterHeater.target_temperature = UniHomeWaterHeater.native_target_temperature  # type: ignore[assignment]
-    UniHomeWaterHeater.current_temperature = UniHomeWaterHeater.native_current_temperature  # type: ignore[assignment]
-
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "water_heater", UniHomeWaterHeater)
+async_setup_entry = make_platform_setup("water_heater", UniHomeWaterHeater)

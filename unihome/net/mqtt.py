@@ -223,6 +223,21 @@ def ack_reason(body: bytes) -> int:
     return body[2] if len(body) > 2 else 0
 
 
+_FIXED_CONNACK_PROPS: dict[int, tuple[str, int]] = {
+    **dict.fromkeys((0x24, 0x25, 0x28, 0x29, 0x2A), (">B", 1)),
+    **dict.fromkeys((0x13, 0x21, 0x22), (">H", 2)),
+    **dict.fromkeys((0x11, 0x27), (">I", 4)),
+}
+_UTF8_CONNACK_PROPS = frozenset({0x12, 0x15, 0x1A, 0x1C, 0x1F})
+
+
+def _read_u16_slice(buf: bytes, idx: int) -> tuple[bytes, int] | None:
+    if idx + 2 > len(buf):
+        return None
+    end = idx + 2 + struct.unpack_from(">H", buf, idx)[0]
+    return (buf[idx + 2 : end], end) if end <= len(buf) else None
+
+
 def parse_connack_props(body: bytes, version: int = 4) -> dict[int, Any]:
     """Decode MQTT 5 CONNACK properties safely; returns ``{prop_id: value}``."""
     if version != 5 or len(body) <= 2:
@@ -231,57 +246,30 @@ def parse_connack_props(body: bytes, version: int = 4) -> dict[int, Any]:
         plen, off = decode_varint(body, 2)
     except MqttError:
         return {}
-    end = min(len(body), off + plen)
-    props = body[off:end]
+    props = body[off : min(len(body), off + plen)]
     out: dict[int, Any] = {}
     i = 0
     while i < len(props):
         pid = props[i]
         i += 1
-        if pid in (0x24, 0x25, 0x28, 0x29, 0x2A):  # 1-byte u8
-            if i + 1 > len(props):
+        if pid in _FIXED_CONNACK_PROPS:
+            fmt, width = _FIXED_CONNACK_PROPS[pid]
+            if i + width > len(props):
                 break
-            out[pid] = props[i]
-            i += 1
-        elif pid in (0x13, 0x21, 0x22):  # 2-byte u16
-            if i + 2 > len(props):
+            out[pid] = struct.unpack_from(fmt, props, i)[0]
+            i += width
+        elif pid in _UTF8_CONNACK_PROPS or pid == 0x16:
+            part = _read_u16_slice(props, i)
+            if part is None:
                 break
-            out[pid] = struct.unpack_from(">H", props, i)[0]
-            i += 2
-        elif pid in (0x11, 0x27):  # 4-byte u32
-            if i + 4 > len(props):
-                break
-            out[pid] = struct.unpack_from(">I", props, i)[0]
-            i += 4
-        elif pid in (0x12, 0x15, 0x1A, 0x1C, 0x1F):  # UTF-8 string
-            if i + 2 > len(props):
-                break
-            slen = struct.unpack_from(">H", props, i)[0]
-            i += 2
-            if i + slen > len(props):
-                break
-            out[pid] = props[i:i + slen].decode("utf-8", "replace")
-            i += slen
-        elif pid == 0x16:  # Binary data
-            if i + 2 > len(props):
-                break
-            blen = struct.unpack_from(">H", props, i)[0]
-            i += 2
-            if i + blen > len(props):
-                break
-            out[pid] = props[i:i + blen]
-            i += blen
+            raw, i = part
+            out[pid] = raw.decode("utf-8", "replace") if pid in _UTF8_CONNACK_PROPS else raw
         elif pid == 0x26:  # User property: key + value UTF-8 pair
-            if i + 2 > len(props):
+            key_part = _read_u16_slice(props, i)
+            val_part = _read_u16_slice(props, key_part[1]) if key_part is not None else None
+            if val_part is None:
                 break
-            klen = struct.unpack_from(">H", props, i)[0]
-            i += 2 + klen
-            if i + 2 > len(props):
-                break
-            vlen = struct.unpack_from(">H", props, i)[0]
-            i += 2 + vlen
-            if i > len(props):
-                break
+            i = val_part[1]
         else:
             break
     return out
@@ -351,6 +339,33 @@ def topic_matches(flt: str, topic: str) -> bool:
         if part != "+" and part != tp[i]:
             return False
     return len(fp) == len(tp)
+
+
+def _alloc_free_pid(current: int, is_busy: Callable[[int], bool]) -> int:
+    pid = current
+    for _ in range(0xFFFF):
+        pid = pid % 0xFFFF + 1
+        if not is_busy(pid):
+            return pid
+    raise MqttError("no free packet id")
+
+
+async def call_maybe_async(
+    fn: Callable[..., Any],
+    *args: Any,
+    debug_only: bool = False,
+    err_msg: str = "mqtt callback failed",
+) -> None:
+    """Call a hook that may be sync or async; log and swallow its errors."""
+    try:
+        r = fn(*args)
+        if inspect.isawaitable(r):
+            await r
+    except Exception:
+        if debug_only:
+            _LOG.debug(err_msg)
+        else:
+            _LOG.exception(err_msg)
 
 
 # ---------------------------------------------------------------- session
@@ -427,11 +442,8 @@ class MqttSession:
         in-flight id unique, whatever the packet type)."""
         if self._pid_alloc is not None:
             return self._pid_alloc(self.pid_busy)
-        for _ in range(0xFFFF):
-            self._next_id = self._next_id % 0xFFFF + 1
-            if not self.pid_busy(self._next_id):
-                return self._next_id
-        raise MqttError("no free packet id")
+        self._next_id = _alloc_free_pid(self._next_id, self.pid_busy)
+        return self._next_id
 
     # -- open / close
     async def open(self, host: str, port: int, *, ssl: _ssl.SSLContext | None = None,
@@ -660,12 +672,9 @@ class MqttSession:
                     if msg.qos and not await self._ack_inbound(msg):
                         continue
                     if self.on_message is not None:
-                        try:
-                            res = self.on_message(msg)
-                            if res is not None and inspect.isawaitable(res):
-                                await res
-                        except Exception:
-                            _LOG.exception("mqtt message handler failed")
+                        await call_maybe_async(
+                            self.on_message, msg, err_msg="mqtt message handler failed"
+                        )
                 elif kind == PUBREL and len(body) >= 2:
                     pid = struct.unpack_from(">H", body, 0)[0]
                     self._rx_qos2.discard(pid)
@@ -686,12 +695,9 @@ class MqttSession:
                         if pw is not None and not pw.done():
                             pw.set_result(rtt)
                         if self._on_ping is not None:
-                            try:
-                                r = self._on_ping(rtt)
-                                if r is not None and inspect.isawaitable(r):
-                                    await r
-                            except Exception:
-                                _LOG.debug("mqtt ping callback failed")
+                            await call_maybe_async(
+                                self._on_ping, rtt, debug_only=True, err_msg="mqtt ping callback failed"
+                            )
                     elif self._ping_wait is not None and not self._ping_wait.done():
                         pw, self._ping_wait = self._ping_wait, None
                         pw.set_result(self.ping_rtt_ms or 0.0)
@@ -740,16 +746,6 @@ class MqttSession:
 
 # ------------------------------------------------------- reconnecting client
 Credentials = Callable[[], Awaitable[tuple[str | None, str | None]]]
-
-
-async def call_maybe_async(fn: Callable, *args: Any) -> None:
-    """Call a hook that may be sync or async; log and swallow its errors."""
-    try:
-        r = fn(*args)
-        if inspect.isawaitable(r):
-            await r
-    except Exception:
-        _LOG.exception("mqtt callback failed")
 
 
 class MqttClient:
@@ -861,14 +857,11 @@ class MqttClient:
     def _next_pid(self, busy: Callable[[int], bool] | None = None) -> int:
         if busy is None and self.session is not None:
             busy = self.session.pid_busy
-        for _ in range(0xFFFF):
-            self._pid = self._pid % 0xFFFF + 1
-            if self._pid in self._acks or self._pid in self._inflight:
-                continue
-            if busy is not None and busy(self._pid):
-                continue
-            return self._pid
-        raise MqttError("no free packet id")
+        self._pid = _alloc_free_pid(
+            self._pid,
+            lambda pid: pid in self._acks or pid in self._inflight or (busy is not None and busy(pid)),
+        )
+        return self._pid
 
     async def send(self, data: bytes) -> None:
         s = self.session

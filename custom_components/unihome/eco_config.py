@@ -36,14 +36,7 @@ ECOSYSTEM_DOMAINS: dict[str, tuple[str, str]] = {
 }
 
 _CAMERA_BRANDS: dict[str, str] = {
-    "aqara_gateway": "Aqara",
-    "homekit_controller": "HomeKit",
-    "homekit": "HomeKit",
-    "onvif": "ONVIF",
-    "generic": "Generic Camera",
-    "frigate": "Frigate",
-    "reolink": "Reolink",
-    "camera": "Camera",
+    dom: label for dom, (cat, label) in ECOSYSTEM_DOMAINS.items() if cat == "cameras"
 }
 
 PROTOCOL_IDS: tuple[str, ...] = (
@@ -63,7 +56,7 @@ PROTOCOL_DEFAULTS: dict[str, dict[str, Any]] = {
     "matter": {"enabled": True, "server_url": ""},
     "homekit": {"enabled": True, "include_bridges": True},
     "ble": {"enabled": True},
-    "lan_iot": {"enabled": True, "mqtt_host": "", "mqtt_port": 1883},
+    "lan_iot": {"enabled": True, "mqtt_port": 1883, "mqtt_host": ""},
 }
 
 PROTOCOL_ENTRY_DOMAINS: dict[str, str] = {
@@ -158,6 +151,28 @@ def _tri_value(val: Any) -> bool | None:
     return None
 
 
+def is_protocol_enabled(pid: str, proto_cfg: Mapping[str, Any] | None) -> bool:
+    """Return whether protocol *pid* is enabled in *proto_cfg* (handles Aqara tri-state)."""
+    val = (proto_cfg or {}).get("enabled", True)
+    return (_tri_name(val) != "off") if pid == "aqara" else bool(val)
+
+
+def split_host_list(raw_hosts: Any) -> list[str]:
+    """Parse a whitespace/comma/semicolon host string or host sequence into stripped strings."""
+    if isinstance(raw_hosts, str):
+        parts = re.split(r"[\s,;]+", raw_hosts.strip())
+    elif isinstance(raw_hosts, (list, tuple)):
+        parts = [str(x).strip() for x in raw_hosts]
+    else:
+        raise ValueError("invalid aqara hosts")
+    return [item for item in parts if item]
+
+
+def _submap(mapping: Mapping[str, Any] | None, key: str) -> Mapping[str, Any]:
+    val = (mapping or {}).get(key)
+    return val if isinstance(val, Mapping) else {}
+
+
 def _clean_host(raw: Any, label: str = "host") -> str:
     host = str(raw or "").strip()
     if not host:
@@ -189,18 +204,17 @@ def _clean_url(raw: Any, schemes: tuple[str, ...], label: str) -> str:
     return url.rstrip("/")
 
 
+def _proto_entry(raw: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"enabled": bool(raw.get("enabled", True)), **extra}
+
+
 def normalize_ecosystems_config(options: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     """Return normalized, redacted configuration for every supported protocol."""
-    opts = options or {}
-    eco = opts.get("ecosystems") if isinstance(opts.get("ecosystems"), Mapping) else {}
-    aq = opts.get("aqara") if isinstance(opts.get("aqara"), Mapping) else {}
-
-    t_raw = eco.get("thread") if isinstance(eco.get("thread"), Mapping) else {}
-    z_raw = eco.get("zigbee") if isinstance(eco.get("zigbee"), Mapping) else {}
-    m_raw = eco.get("matter") if isinstance(eco.get("matter"), Mapping) else {}
-    h_raw = eco.get("homekit") if isinstance(eco.get("homekit"), Mapping) else {}
-    b_raw = eco.get("ble") if isinstance(eco.get("ble"), Mapping) else {}
-    l_raw = eco.get("lan_iot") if isinstance(eco.get("lan_iot"), Mapping) else {}
+    eco = _submap(options, "ecosystems")
+    aq = _submap(options, "aqara")
+    raw_by_proto = {p: _submap(eco, p) for p in PROTOCOL_IDS if p != "aqara"}
+    z_raw, l_raw = raw_by_proto["zigbee"], raw_by_proto["lan_iot"]
+    t_raw, m_raw = raw_by_proto["thread"], raw_by_proto["matter"]
 
     backend = str(z_raw.get("backend") or "auto").strip().lower()
     if backend not in _ZIGBEE_BACKENDS:
@@ -212,38 +226,33 @@ def normalize_ecosystems_config(options: Mapping[str, Any] | None) -> dict[str, 
         mqtt_port = 1883
 
     return {
-        "thread": {
-            "enabled": bool(t_raw.get("enabled", True)),
-            "otbr_url": str(t_raw.get("otbr_url") or ""),
-            "dataset_name": str(t_raw.get("dataset_name") or ""),
-        },
-        "zigbee": {
-            "enabled": bool(z_raw.get("enabled", True)),
-            "backend": backend,
-            "z2m_url": str(z_raw.get("z2m_url") or ""),
-            "mqtt_topic": str(z_raw.get("mqtt_topic") or "zigbee2mqtt"),
-        },
+        "thread": _proto_entry(
+            t_raw,
+            otbr_url=str(t_raw.get("otbr_url") or ""),
+            dataset_name=str(t_raw.get("dataset_name") or ""),
+        ),
+        "zigbee": _proto_entry(
+            z_raw,
+            backend=backend,
+            z2m_url=str(z_raw.get("z2m_url") or ""),
+            mqtt_topic=str(z_raw.get("mqtt_topic") or "zigbee2mqtt"),
+        ),
         "aqara": {
             "enabled": _tri_name(aq.get("enabled")),
-            "hosts": [str(h).strip() for h in (aq.get("hosts") or []) if str(h).strip()],
+            "hosts": split_host_list(list(aq.get("hosts") or [])),
             "has_password": bool(aq.get("lan_password")),
         },
-        "matter": {
-            "enabled": bool(m_raw.get("enabled", True)),
-            "server_url": str(m_raw.get("server_url") or ""),
-        },
-        "homekit": {
-            "enabled": bool(h_raw.get("enabled", True)),
-            "include_bridges": bool(h_raw.get("include_bridges", True)),
-        },
-        "ble": {
-            "enabled": bool(b_raw.get("enabled", True)),
-        },
-        "lan_iot": {
-            "enabled": bool(l_raw.get("enabled", True)),
-            "mqtt_host": str(l_raw.get("mqtt_host") or ""),
-            "mqtt_port": mqtt_port,
-        },
+        "matter": _proto_entry(m_raw, server_url=str(m_raw.get("server_url") or "")),
+        "homekit": _proto_entry(
+            raw_by_proto["homekit"],
+            include_bridges=bool(raw_by_proto["homekit"].get("include_bridges", True)),
+        ),
+        "ble": _proto_entry(raw_by_proto["ble"]),
+        "lan_iot": _proto_entry(
+            l_raw,
+            mqtt_host=str(l_raw.get("mqtt_host") or ""),
+            mqtt_port=mqtt_port,
+        ),
     }
 
 
@@ -255,8 +264,7 @@ def validate_protocol_config(
     """Validate and sanitize configuration for non-Aqara ecosystem protocols."""
     if protocol not in PROTOCOL_IDS or protocol == "aqara":
         raise ValueError(f"unsupported protocol {protocol!r}")
-    cur = normalize_ecosystems_config(cur_options).get(protocol, {})
-    inp = dict(cur)
+    inp = dict(normalize_ecosystems_config(cur_options).get(protocol, {}))
     if isinstance(raw, Mapping):
         inp.update(raw)
 
@@ -286,13 +294,9 @@ def validate_protocol_config(
             "server_url": _clean_url(inp.get("server_url"), ("ws", "wss", "http", "https"), "server_url"),
         }
     if protocol == "homekit":
-        return {
-            "enabled": enabled,
-            "include_bridges": bool(inp.get("include_bridges", True)),
-        }
+        return {"enabled": enabled, "include_bridges": bool(inp.get("include_bridges", True))}
     if protocol == "ble":
         return {"enabled": enabled}
-    # lan_iot
     try:
         port = int(inp.get("mqtt_port") if inp.get("mqtt_port") not in (None, "") else 1883)
     except (TypeError, ValueError) as exc:
@@ -324,17 +328,8 @@ def apply_aqara_update(
         next_enabled = cur.get("enabled")
 
     if "hosts" in inp:
-        raw_hosts = inp["hosts"]
-        if isinstance(raw_hosts, str):
-            parts = re.split(r"[\s,;]+", raw_hosts.strip())
-        elif isinstance(raw_hosts, list):
-            parts = [str(x).strip() for x in raw_hosts]
-        else:
-            raise ValueError("invalid aqara hosts")
         seen: list[str] = []
-        for item in parts:
-            if not item:
-                continue
+        for item in split_host_list(inp["hosts"]):
             host = _clean_host(item, "aqara host")
             if host and host not in seen:
                 seen.append(host)
@@ -342,7 +337,7 @@ def apply_aqara_update(
                 break
         next_hosts = seen
     else:
-        next_hosts = [str(x).strip() for x in (cur.get("hosts") or []) if str(x).strip()]
+        next_hosts = split_host_list(list(cur.get("hosts") or []))
 
     if "lan_password" in inp:
         pw = str(inp.get("lan_password") or "")
