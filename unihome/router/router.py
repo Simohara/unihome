@@ -94,6 +94,7 @@ _PATH_FAIL_CODES = frozenset({-10006, -704042011, -704083036, -704001})
 #: Operations the router learns separately. ``event`` is observed on the bus, never routed.
 OPS = ("read", "write", "action", "event")
 _OP_OF = {"get_props": "read", "set_props": "write", "call_action": "action"}
+_ALL_KINDS = tuple(TransportKind)
 
 
 class NoRoute(TransportError):
@@ -144,7 +145,10 @@ class TransportRouter:
         self._clock = clock
         self._transports: list[Transport] = []
         self._names: dict[int, str] = {}
+        self._idx: dict[int, int] = {}
+        self._cloud: dict[int, bool] = {}
         self._prio: dict[int, int] = {}       # per-instance priority (add_transport(priority=))
+        self._multi_channels: dict[str, set[str]] = {}
         for t in transports:
             self.add_transport(t)
         self._breakers: dict[tuple[str, str], CircuitBreaker] = {}
@@ -183,10 +187,13 @@ class TransportRouter:
         """Add a path. ``priority`` overrides the kind's priority for this instance only."""
         base = t.kind.value
         n = sum(1 for x in self._transports if x.kind == t.kind)
-        self._names[id(t)] = base if n == 0 else f"{base}#{n + 1}"
+        tid = id(t)
+        self._names[tid] = base if n == 0 else f"{base}#{n + 1}"
+        self._idx[tid] = len(self._transports)
+        self._cloud[tid] = is_cloud(t.kind)
         self._transports.append(t)
         if priority is not None:
-            self._prio[id(t)] = int(priority)
+            self._prio[tid] = int(priority)
 
     def set_priority(self, t: Transport, priority: int | None) -> None:
         """Change (or with None, drop) the per-instance priority of a path already added."""
@@ -217,8 +224,11 @@ class TransportRouter:
         multi-channel path reports one, so link and MQTT of one xiaomihub learn apart.
         Pins, priorities and circuit breakers stay per path (``name_of``)."""
         n = self._names[id(t)]
-        ch = self.channel_of(t)
-        return n if ch is None else f"{n}@{ch}"
+        try:
+            ch = getattr(t, "channel", None)
+        except Exception:
+            return n
+        return f"{n}@{ch}" if isinstance(ch, str) and ch else n
 
     def _resolve_path(self, did: str, which: TransportKind | str) -> Transport:
         reach = [t for t in self._transports if self._reaches(t, did)]
@@ -295,8 +305,8 @@ class TransportRouter:
             del self._path_stats[k]
         for k in [k for k in self._op_stats if k[1] == did]:
             del self._op_stats[k]
-        for k in [k for k in self._push if k[1] == did]:
-            del self._push[k]
+        for kind in _ALL_KINDS:
+            self._push.pop((kind, did), None)
         for k in [k for k in self._recent_events if k[0] == did]:
             del self._recent_events[k]
         for k in [k for k in self._confirmed if k.did == did]:
@@ -390,8 +400,9 @@ class TransportRouter:
             del self._path_stats[k]
         for k in [k for k in self._op_stats if k[1] in evict]:
             del self._op_stats[k]
-        for k in [k for k in self._push if k[1] in evict]:
-            del self._push[k]
+        for did in evict:
+            for kind in _ALL_KINDS:
+                self._push.pop((kind, did), None)
         for k in [k for k in self._recent_events if k[0] in evict]:
             del self._recent_events[k]
         for k in [k for k in self._confirmed if k.did in evict]:
@@ -429,10 +440,13 @@ class TransportRouter:
         return b
 
     def _stats(self, name: str | Transport, did: str) -> PathStats:
-        k = (name if isinstance(name, str) else self.stats_name(name), did)
+        sn = name if isinstance(name, str) else self.stats_name(name)
+        k = (sn, did)
         s = self._path_stats.get(k)
         if s is None:
             s = self._path_stats[k] = PathStats(window=self.config.latency_window)
+            if "@" in sn:
+                self._multi_channels.setdefault(sn.partition("@")[0], set()).add(sn)
             self._touch_did(did)
         return s
 
@@ -472,42 +486,79 @@ class TransportRouter:
         for s in self._all_stats(t, did, op):
             setattr(s, counter, getattr(s, counter) + n)
 
-    def _latency(self, t: Transport, did: str, which: str = "p50", op: str | None = None) -> float | None:
+    @staticmethod
+    def _ps_pct(ps: PathStats, which: str) -> float | None:
+        if which == "p50":
+            return ps.p50()
+        if which == "p95":
+            return ps.p95()
+        if which == "p99":
+            return ps.p99()
+        return getattr(ps, which)()
+
+    def _latency(self, t: Transport, did: str, which: str = "p50", op: str | None = None,
+                 _sname: str | None = None) -> float | None:
         """Measured latency (ms) of ``t`` for ``did``: the most specific window with enough
         samples wins: (path, device, op), (path, op), (path, device), path, then the
         transport's own RTT estimate (p50 only)."""
-        return self._latency_src(t, did, which, op)[0]
+        ms = self.config.min_samples
+        n = _sname if _sname is not None else self.stats_name(t)
+        if op is not None:
+            ps = self._op_stats.get((n, did, op))
+            if ps is not None and len(ps.lat_ms) >= ms:
+                return ps.p50() if which == "p50" else self._ps_pct(ps, which)
+            ps = self._nop_stats.get((n, op))
+            if ps is not None and len(ps.lat_ms) >= ms:
+                return ps.p50() if which == "p50" else self._ps_pct(ps, which)
+        ps = self._path_stats.get((n, did))
+        if ps is not None and len(ps.lat_ms) >= ms:
+            return ps.p50() if which == "p50" else self._ps_pct(ps, which)
+        ps = self._name_stats.get(n)
+        if ps is not None and len(ps.lat_ms) >= ms:
+            return ps.p50() if which == "p50" else self._ps_pct(ps, which)
+        if which == "p50":
+            rtt = t.health.rtt_ms_ewma
+            if rtt is not None:
+                return rtt
+        return None
 
     def _latency_src(self, t: Transport, did: str, which: str = "p50",
-                     op: str | None = None) -> tuple[float | None, str]:
+                     op: str | None = None, _sname: str | None = None) -> tuple[float | None, str]:
         ms = self.config.min_samples
-        n = self.stats_name(t)
-        chain: list[tuple[PathStats | None, str]] = []
+        n = _sname if _sname is not None else self.stats_name(t)
         if op is not None:
-            chain.append((self._op_stats.get((n, did, op)), "device_op"))
-            chain.append((self._nop_stats.get((n, op)), "path_op"))
-        chain.append((self._path_stats.get((n, did)), "device"))
-        chain.append((self._name_stats.get(n), "path"))
-        for ps, src in chain:
-            if ps is not None and ps.samples >= ms:
-                return getattr(ps, which)(), src
-        if which == "p50" and t.health.rtt_ms_ewma is not None:
-            return t.health.rtt_ms_ewma, "transport_rtt"
+            ps = self._op_stats.get((n, did, op))
+            if ps is not None and len(ps.lat_ms) >= ms:
+                return (ps.p50() if which == "p50" else self._ps_pct(ps, which)), "device_op"
+            ps = self._nop_stats.get((n, op))
+            if ps is not None and len(ps.lat_ms) >= ms:
+                return (ps.p50() if which == "p50" else self._ps_pct(ps, which)), "path_op"
+        ps = self._path_stats.get((n, did))
+        if ps is not None and len(ps.lat_ms) >= ms:
+            return (ps.p50() if which == "p50" else self._ps_pct(ps, which)), "device"
+        ps = self._name_stats.get(n)
+        if ps is not None and len(ps.lat_ms) >= ms:
+            return (ps.p50() if which == "p50" else self._ps_pct(ps, which)), "path"
+        if which == "p50":
+            rtt = t.health.rtt_ms_ewma
+            if rtt is not None:
+                return rtt, "transport_rtt"
         return None, "none"
 
-    def _fail_rate(self, t: Transport, did: str, op: str) -> float | None:
-        ps = self._op_stats.get((self.stats_name(t), did, op))
+    def _fail_rate(self, t: Transport, did: str, op: str, _sname: str | None = None) -> float | None:
+        ps = self._op_stats.get((_sname if _sname is not None else self.stats_name(t), did, op))
         if ps is None:
             return None
         c = self.config
         return ps.fail_rate(self._clock(), c.failure_memory, c.demote_min_attempts)
 
-    def _demoted(self, t: Transport, did: str, op: str) -> bool:
-        ps = self._op_stats.get((self.stats_name(t), did, op))
+    def _demoted(self, t: Transport, did: str, op: str, _sname: str | None = None) -> bool:
+        sn = _sname if _sname is not None else self.stats_name(t)
+        ps = self._op_stats.get((sn, did, op))
         if ps is None or ps.last_fail is None or \
                 self._clock() - ps.last_fail > self.config.failure_memory:
             return False                     # cheap common case: no recent failure
-        fr = self._fail_rate(t, did, op)
+        fr = ps.fail_rate(self._clock(), self.config.failure_memory, self.config.demote_min_attempts)
         return fr is not None and fr >= self.config.demote_fail_rate
 
     def _priority(self, t: Transport) -> int:
@@ -529,20 +580,46 @@ class TransportRouter:
         2x latency rule on the op's own latency), then demoted/stalled/guarded paths, then
         open circuits.
         """
+        transports = self._transports
+        if not transports:
+            return []
+        if len(transports) == 1:
+            t0 = transports[0]
+            if not self._reaches(t0, did):
+                return []
+            _ = self._breaker(t0, did).state
+            return [t0]
         return [t for t, _ in self._order(did, op, None)]
 
     def _order(self, did: str, op: str,
                why: dict[int, list[str]] | None) -> list[tuple[Transport, BreakerState]]:
-        reach = [t for t in self._transports if self._reaches(t, did)]
+        transports = self._transports
+        if not transports:
+            return []
+        reach = [t for t in transports if self._reaches(t, did)]
         if not reach:
             return []
         if len(reach) == 1 and why is None:
             t = reach[0]
             return [(t, self._breaker(t, did).state)]
-        idx = {id(t): i for i, t in enumerate(self._transports)}
-        reach.sort(key=lambda t: (is_cloud(t.kind), self._priority(t), idx[id(t)]))
+        idx = self._idx
+        cloud_map = self._cloud
+        if len(reach) == 2:
+            a, b = reach[0], reach[1]
+            ka = (cloud_map[id(a)], self._priority(a), idx[id(a)])
+            kb = (cloud_map[id(b)], self._priority(b), idx[id(b)])
+            if kb < ka:
+                reach[0], reach[1] = b, a
+        elif len(reach) > 2:
+            reach.sort(key=lambda t: (cloud_map[id(t)], self._priority(t), idx[id(t)]))
 
-        sts = {id(t): self._breaker(t, did).state for t in reach}
+        names = self._names
+        sts: dict[int, BreakerState] = {}
+        snames: dict[int, str] = {}
+        for t in reach:
+            tid = id(t)
+            sts[tid] = self._breaker(t, did).state
+            snames[tid] = self.stats_name(t)
         pin = self._pins.get(did)
         pinned: list[Transport] = []
         local_pushy: list[Transport] = []
@@ -555,38 +632,43 @@ class TransportRouter:
         blocked: list[Transport] = []
         guards = self._guards.get(did) if op == "write" else None
         check_stall = bool(self._stall or self._inflight)
+        is_read = op == "read"
+        ratio = self.config.faster_ratio
         for t in reach:
-            st = sts[id(t)]
-            cloud = is_cloud(t.kind)
+            tid = id(t)
+            st = sts[tid]
+            tname = names[tid]
+            cloud = cloud_map[tid]
             if st is BreakerState.OPEN:
-                (blocked.insert(0, t) if pin is not None and self.name_of(t) == pin
+                (blocked.insert(0, t) if pin is not None and tname == pin
                  else blocked.append(t))
                 if why is not None:
-                    why[id(t)].append("circuit_open")
-            elif pin is not None and self.name_of(t) == pin:
+                    why[tid].append("circuit_open")
+            elif pin is not None and tname == pin:
                 pinned.append(t)
                 if why is not None:
-                    why[id(t)].append("pinned")
-            elif guards and self.name_of(t) in guards:
+                    why[tid].append("pinned")
+            elif guards and tname in guards:
                 guarded.append(t)               # writes skip it (``_route``); shown last
                 if why is not None:
-                    why[id(t)].append("write_guard")
+                    why[tid].append("write_guard")
             elif check_stall and self._stalled(t, did):
                 stalled.append(t)
                 if why is not None:
-                    why[id(t)].append("stalled")
-            elif self._demoted(t, did, op):
+                    why[tid].append("stalled")
+            elif self._demoted(t, did, op, snames[tid]):
                 demoted.append(t)
                 if why is not None:
-                    why[id(t)].append("demoted_failures")
-            elif op == "read" and st is BreakerState.CLOSED and self._push_fresh(t, did):
-                lt = self._latency(t, did, "p50", op) if not cloud else None
+                    why[tid].append("demoted_failures")
+            elif is_read and st is BreakerState.CLOSED and self._push_fresh(t, did):
+                lt = self._latency(t, did, "p50", op, snames[tid]) if not cloud else None
                 faster_usable = (
                     not cloud
                     and lt is not None
+                    and bool(local_usable)
                     and any(
-                        (lu := self._latency(u, did, "p50", op)) is not None
-                        and lu * self.config.faster_ratio < lt
+                        (lu := self._latency(u, did, "p50", op, snames[id(u)])) is not None
+                        and lu * ratio < lt
                         for u in local_usable
                     )
                 )
@@ -595,21 +677,23 @@ class TransportRouter:
                 else:
                     (cloud_pushy if cloud else local_pushy).append(t)
                     if why is not None:
-                        why[id(t)].append("push_fresh")
+                        why[tid].append("push_fresh")
             else:
                 (cloud_usable if cloud else local_usable).append(t)
 
-        ordered = (
-            pinned
-            + self._by_latency(local_pushy, did, op, sts, why)
-            + self._by_latency(local_usable, did, op, sts, why)
-            + self._by_latency(cloud_pushy, did, op, sts, why)
-            + self._by_latency(cloud_usable, did, op, sts, why)
-            + self._by_latency(demoted, did, op, sts, why)
-            + self._by_latency(stalled, did, op, sts, why)
-            + guarded
-        )
-        return [(t, sts[id(t)]) for t in ordered + blocked]
+        out: list[Transport] = []
+        if pinned:
+            out.extend(pinned)
+        for grp in (local_pushy, local_usable, cloud_pushy, cloud_usable, demoted, stalled):
+            if len(grp) == 1:
+                out.append(grp[0])
+            elif grp:
+                self._append_by_latency(out, grp, did, op, sts, snames, why)
+        if guarded:
+            out.extend(guarded)
+        if blocked:
+            out.extend(blocked)
+        return [(t, sts[id(t)]) for t in out]
 
     def _stalled(self, t: Transport, did: str) -> bool:
         """True while ``t`` is stalled for ``did``: an attempt for ``did`` itself is pending
@@ -645,6 +729,58 @@ class TransportRouter:
                         healthy.add(d)
         return len(healthy) >= max(1, self.config.stall_min_devices)
 
+    def _append_by_latency(self, out: list[Transport], group: list[Transport], did: str, op: str,
+                           sts: dict[int, BreakerState], snames: dict[int, str] | None,
+                           why: dict[int, list[str]] | None) -> None:
+        ratio = self.config.faster_ratio
+        cloud_map = self._cloud
+        if len(group) == 2:
+            a, b = group[0], group[1]
+            ida, idb = id(a), id(b)
+            la = self._latency(a, did, "p50", op, snames[ida] if snames is not None else None)
+            lb = self._latency(b, did, "p50", op, snames[idb] if snames is not None else None)
+            b_cloud = cloud_map.get(idb, is_cloud(b.kind))
+            a_cloud = cloud_map.get(ida, is_cloud(a.kind))
+            if (
+                la is not None
+                and lb is not None
+                and sts[idb] is BreakerState.CLOSED
+                and not (b_cloud and not a_cloud)
+                and lb * ratio < la
+            ):
+                if why is not None:
+                    why[idb].append("faster")
+                out.append(b)
+                out.append(a)
+            else:
+                out.append(a)
+                out.append(b)
+            return
+        lat = {
+            id(t): self._latency(t, did, "p50", op, snames[id(t)] if snames is not None else None)
+            for t in group
+        }
+        remaining = list(group)
+        while len(remaining) > 1:
+            best = remaining[0]
+            rb = lat[id(best)]
+            saw_local = not cloud_map.get(id(best), is_cloud(best.kind))
+            for c in remaining[1:]:
+                cid = id(c)
+                rc = lat[cid]
+                c_cloud = cloud_map.get(cid, is_cloud(c.kind))
+                if not c_cloud:
+                    saw_local = True
+                if (rb is not None and rc is not None and sts[cid] is BreakerState.CLOSED
+                        and not (c_cloud and saw_local)
+                        and rc * ratio < rb):
+                    best, rb = c, rc
+            if why is not None and best is not remaining[0]:
+                why[id(best)].append("faster")
+            out.append(best)
+            remaining.remove(best)
+        out.extend(remaining)
+
     def _by_latency(self, group: list[Transport], did: str, op: str,
                     sts: dict[int, BreakerState], why: dict[int, list[str]] | None) -> list[Transport]:
         """Priority order; a later path moves ahead only when its circuit is closed and its
@@ -652,28 +788,9 @@ class TransportRouter:
         overtakes any preceding local path on latency."""
         if len(group) < 2:
             return list(group)
-        ratio = self.config.faster_ratio
-        lat = {id(t): self._latency(t, did, "p50", op) for t in group}
-        ordered: list[Transport] = []
-        remaining = list(group)
-        while len(remaining) > 1:
-            best = remaining[0]
-            rb = lat[id(best)]
-            saw_local = not is_cloud(best.kind)
-            for c in remaining[1:]:
-                rc = lat[id(c)]
-                c_cloud = is_cloud(c.kind)
-                if not c_cloud:
-                    saw_local = True
-                if (rb is not None and rc is not None and sts[id(c)] is BreakerState.CLOSED
-                        and not (c_cloud and saw_local)
-                        and rc * ratio < rb):
-                    best, rb = c, rc
-            if why is not None and best is not remaining[0]:
-                why[id(best)].append("faster")
-            ordered.append(best)
-            remaining.remove(best)
-        return ordered + remaining
+        out: list[Transport] = []
+        self._append_by_latency(out, group, did, op, sts, None, why)
+        return out
 
     def _push_fresh(self, t: Transport, did: str) -> bool:
         c = self.config
@@ -693,16 +810,30 @@ class TransportRouter:
     def _is_push_source(self, kind: TransportKind) -> bool:
         """True for a bus source that pushes: a push-capable transport of that kind, or a
         source that is not a router path at all (BLE adapter, cloud push)."""
-        same = [t for t in self._transports if t.kind is kind]
-        return not same or any(self._is_push(t) for t in same)
+        found = False
+        for t in self._transports:
+            if t.kind is kind:
+                found = True
+                if self._is_push(t):
+                    return True
+        return not found
 
     def push_sources(self, did: str) -> list[TransportKind]:
         """Kinds that pushed state or events for ``did`` within ``push_fresh_s``, newest first.
         A poller can skip a device that has one. Sync, I/O-free."""
+        if not self._push:
+            return []
         now = self._clock()
-        fresh = [(ts, k) for (k, d), (ts, _) in self._push.items()
-                 if d == did and now - ts <= self.config.push_fresh_s]
-        return [k for _, k in sorted(fresh, key=lambda x: -x[0])]
+        fresh_s = self.config.push_fresh_s
+        fresh: list[tuple[float, TransportKind]] = []
+        for k in _ALL_KINDS:
+            hit = self._push.get((k, did))
+            if hit is not None and now - hit[0] <= fresh_s:
+                fresh.append((hit[0], k))
+        if len(fresh) <= 1:
+            return [fresh[0][1]] if fresh else []
+        fresh.sort(key=lambda x: -x[0])
+        return [k for _, k in fresh]
 
     def _reaches(self, t: Transport, did: str) -> bool:
         try:
@@ -1094,20 +1225,31 @@ class TransportRouter:
 
     # ------------------------------------------------------------ reads
     async def get_props(self, keys: Iterable[PropKey]) -> list[PropValue]:
-        keys = list(keys)
+        if not isinstance(keys, list):
+            keys = list(keys)
         if not keys:
             return []
-        by_did: dict[str, list[PropKey]] = {}
+        if len(keys) == 1:
+            return await self._get_did(keys[0].did, keys)
+        d0 = keys[0].did
+        if all(k.did == d0 for k in keys):
+            uniq = list(dict.fromkeys(keys))
+            res = await self._get_did(d0, uniq)
+            if len(uniq) == len(keys):
+                return res
+            got0 = {pv.key: pv for pv in res}
+            return [_clone_pv(got0[k]) for k in keys]
+        by_did: dict[str, dict[PropKey, None]] = {}
         for k in keys:
-            lst = by_did.setdefault(k.did, [])
-            if k not in lst:
-                lst.append(k)
+            by_did.setdefault(k.did, {})[k] = None
         dids = list(by_did)
-        res = await asyncio.gather(*(self._get_did(d, by_did[d]) for d in dids), return_exceptions=True)
+        res_all = await asyncio.gather(
+            *(self._get_did(d, list(by_did[d])) for d in dids), return_exceptions=True
+        )
         got: dict[PropKey, PropValue] = {}
         first_err: BaseException | None = None
         failed = 0
-        for d, r in zip(dids, res):
+        for d, r in zip(dids, res_all):
             if isinstance(r, BaseException):
                 if isinstance(r, asyncio.CancelledError):
                     raise r
@@ -1143,13 +1285,14 @@ class TransportRouter:
         return max(1, int(n)) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else default
 
     async def _get_did(self, did: str, keys: list[PropKey]) -> list[PropValue]:
-        await self._wait_writes(did)
+        if self._open_batch or self._last_batch:
+            await self._wait_writes(did)
         if not self.config.dedup_reads:
-            return await self._read(did, keys)
+            return [_clone_pv(pv) for pv in await self._read(did, keys)]
         rk = (did, tuple(keys))
         task = self._reads.get(rk)
         if task is None:
-            task = asyncio.ensure_future(self._read(did, keys))
+            task = asyncio.get_running_loop().create_task(self._read(did, keys))
             self._reads[rk] = task
 
             def _done(t: asyncio.Task, rk=rk) -> None:
@@ -1209,9 +1352,15 @@ class TransportRouter:
 
     # ------------------------------------------------------------ writes
     async def set_props(self, values: Iterable[PropValue], *, force: bool = False) -> list[PropValue]:
-        values = list(values)
+        if not isinstance(values, list):
+            values = list(values)
         if not values:
             return []
+        if len(values) == 1:
+            return await self._enqueue_write(values[0].key.did, values, force=force)
+        d0 = values[0].key.did
+        if all(v.key.did == d0 for v in values):
+            return await self._enqueue_write(d0, values, force=force)
         by_did: dict[str, list[int]] = {}
         for i, v in enumerate(values):
             by_did.setdefault(v.key.did, []).append(i)
@@ -1282,7 +1431,7 @@ class TransportRouter:
             b.handle.cancel()
             b.handle = None
         if b.task is None:
-            b.task = asyncio.ensure_future(self._flush(b))
+            b.task = asyncio.get_running_loop().create_task(self._flush(b))
 
     async def _flush(self, b: _WriteBatch) -> None:
         try:
@@ -1372,8 +1521,9 @@ class TransportRouter:
         finally:
             b.inflight_sent = None
             # reads started before this write must not be shared afterwards
-            for rk in [rk for rk in self._reads if rk[0] == b.did]:
-                del self._reads[rk]
+            if self._reads:
+                for rk in [rk for rk in self._reads if rk[0] == b.did]:
+                    del self._reads[rk]
             if self._last_batch.get(b.did) is b:
                 del self._last_batch[b.did]
             if not b.done.done():
@@ -1655,7 +1805,7 @@ class TransportRouter:
                 self._breaker(t, did).force_open()
 
     def _seen_push(self, kind: Any, did: Any) -> float | None:
-        if not isinstance(kind, TransportKind) or not isinstance(did, str):
+        if (type(kind) is not TransportKind and not isinstance(kind, TransportKind)) or type(did) is not str:
             return None
         if not self._is_push_source(kind):
             return None                      # e.g. a miio poller publishing what it read
@@ -1677,13 +1827,15 @@ class TransportRouter:
                 del self._confirmed[k]
 
     def _on_prop(self, pv: Any) -> None:
-        if isinstance(pv, PropValue):
-            self._seen_push(pv.source, pv.key.did)
+        if type(pv) is PropValue or isinstance(pv, PropValue):
+            src = pv.source
+            if src is not None:
+                self._seen_push(src, pv.key.did)
             if pv.code == 0:
                 if self._guards:
                     self._guard_seen(pv)
                 if self.config.write_noop_window > 0:
-                    self._note_confirmed(pv.key, pv.value, pv.source)
+                    self._note_confirmed(pv.key, pv.value, src)
 
     def _on_event(self, ev: Any) -> None:
         if not isinstance(ev, Event):
@@ -1718,6 +1870,130 @@ class TransportRouter:
         s.add_latency(late)
 
     # ------------------------------------------------------------ web panel
+    def path_summary(self, t: Transport, did: str, name: str | None = None) -> tuple[float | None, bool]:
+        """Fast ``(p50_ms, is_circuit_open)`` lookup for one transport on ``did`` without building
+        full per-op snapshots."""
+        n = name if name is not None else self._names[id(t)]
+        ps = self._path_stats.get((self.stats_name(t), did))
+        br = self._breakers.get((n, did))
+        return (ps.p50() if ps is not None else None), (br is not None and br.state is BreakerState.OPEN)
+
+    def _event_sources(self, did: str, now: float) -> list[dict[str, Any]]:
+        if not self._push:
+            return []
+        fresh_s = self.config.push_fresh_s
+        sources = []
+        for k in _ALL_KINDS:
+            hit = self._push.get((k, did))
+            if hit is None:
+                continue
+            ts, n = hit
+            es = self._op_stats.get((k.value, did, "event"))
+            sources.append({
+                "name": k.value, "kind": k.value, "local": not is_cloud(k), "pushes": n,
+                "events": es.ok if es else 0,
+                "late_p50_ms": _r(es.p50()) if es else None,
+                "late_p95_ms": _r(es.p95()) if es else None,
+                "last_age_s": round(now - ts, 1),
+                "fresh": now - ts <= fresh_s,
+            })
+        if len(sources) > 1:
+            sources.sort(key=lambda r: (not r["fresh"], r["late_p50_ms"] if r["late_p50_ms"] is not None
+                                        else 1e18, r["last_age_s"]))
+        return sources
+
+    def _snapshot_one(self, did: str, custom_explain: bool) -> dict[str, Any]:
+        if custom_explain:
+            cands = self.candidates(did)
+            best = cands[0] if cands else None
+            ps = self._path_stats.get((self.stats_name(best), did)) if best else None
+            br = self._breakers.get((self.name_of(best), did)) if best else None
+            row = {
+                "path": self.name_of(best) if best else None,
+                "kind": best.kind.value if best else None,
+                "channel": self.channel_of(best) if best else None,
+                "p50_ms": ps.p50() if ps else (best.health.rtt_ms_ewma if best else None),
+                "p95_ms": ps.p95() if ps else None,
+                "circuit": (br.state.value if br else BreakerState.CLOSED.value) if best else None,
+                "fallbacks": [self.name_of(t) for t in cands[1:]],
+                "pinned": self._pins.get(did),
+            }
+            ex = self.explain(did)
+            row["badge"] = ex["badge"]
+            row["reason"] = ex["reason"]
+            return row
+
+        read_why: dict[int, list[str]] = defaultdict(list)
+        read_order = self._order(did, "read", read_why)
+        best = read_order[0][0] if read_order else None
+        best_name = self._names[id(best)] if best is not None else None
+        ps = self._path_stats.get((self.stats_name(best), did)) if best is not None else None
+        br = self._breakers.get((best_name, did)) if best_name is not None else None
+        row = {
+            "path": best_name,
+            "kind": best.kind.value if best is not None else None,
+            "channel": self.channel_of(best) if best is not None else None,
+            "p50_ms": ps.p50() if ps is not None else (best.health.rtt_ms_ewma if best is not None else None),
+            "p95_ms": ps.p95() if ps is not None else None,
+            "circuit": (br.state.value if br is not None else BreakerState.CLOSED.value) if best is not None else None,
+            "fallbacks": [self._names[id(t)] for t, _ in read_order[1:]],
+            "pinned": self._pins.get(did),
+        }
+        if read_order:
+            write_why: dict[int, list[str]] = defaultdict(list)
+            write_order = self._order(did, "write", write_why)
+            if write_order:
+                op_used, chosen_order, chosen_why = "write", write_order, write_why
+            else:
+                op_used, chosen_order, chosen_why = "read", read_order, read_why
+            t0, _ = chosen_order[0]
+            tid0 = id(t0)
+            t0_name = self._names[tid0]
+            codes0 = list(chosen_why[tid0])
+            p50_0, src0 = self._latency_src(t0, did, "p50", op_used)
+            if not codes0:
+                codes0.append("priority")
+            if src0 == "none":
+                codes0.append("unmeasured")
+            if (
+                op_used == "write"
+                and best_name == t0_name
+                and "push_fresh" in read_why[id(best)]
+            ):
+                codes0.append("push_fresh")
+            main_local = not self._cloud.get(tid0, is_cloud(t0.kind))
+            rmain = {
+                "name": t0_name,
+                "kind": t0.kind.value,
+                "local": main_local,
+                "why": codes0,
+                "p50_ms": _r(p50_0),
+            }
+            if main_local:
+                rest_paths: list[dict[str, Any]] = []
+            else:
+                rest_paths = [
+                    {
+                        "name": self._names[id(tr)],
+                        "local": not self._cloud.get(id(tr), is_cloud(tr.kind)),
+                        "why": chosen_why[id(tr)],
+                    }
+                    for tr, _ in chosen_order[1:]
+                ]
+            row["badge"] = "local" if main_local else "cloud"
+            row["reason"] = _reason(op_used, rmain, {op_used: {"paths": [rmain, *rest_paths]}})
+            return row
+
+        sources = self._event_sources(did, self._clock())
+        if sources:
+            s0 = sources[0]
+            row["badge"] = "local" if s0["local"] else "cloud"
+            row["reason"] = _reason("event", s0, {"event": {"sources": sources}})
+        else:
+            row["badge"] = None
+            row["reason"] = _reason("no_path", None, None)
+        return row
+
     def snapshot(self, dids: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
         """Per device: the path the router would use now and its latency.
 
@@ -1730,31 +2006,15 @@ class TransportRouter:
         """
         if dids is None:
             seen: dict[str, None] = {}
-            for _, d in list(self._path_stats) + list(self._breakers):
+            for _, d in self._path_stats:
+                seen.setdefault(d, None)
+            for _, d in self._breakers:
                 seen.setdefault(d, None)
             for d in self._pins:
                 seen.setdefault(d, None)
             dids = seen
-        out: dict[str, dict[str, Any]] = {}
-        for did in dids:
-            cands = self.candidates(did)
-            best = cands[0] if cands else None
-            ps = self._path_stats.get((self.stats_name(best), did)) if best else None
-            br = self._breakers.get((self.name_of(best), did)) if best else None
-            out[did] = {
-                "path": self.name_of(best) if best else None,
-                "kind": best.kind.value if best else None,
-                "channel": self.channel_of(best) if best else None,
-                "p50_ms": ps.p50() if ps else (best.health.rtt_ms_ewma if best else None),
-                "p95_ms": ps.p95() if ps else None,
-                "circuit": (br.state.value if br else BreakerState.CLOSED.value) if best else None,
-                "fallbacks": [self.name_of(t) for t in cands[1:]],
-                "pinned": self._pins.get(did),
-            }
-            ex = self.explain(did)
-            out[did]["badge"] = ex["badge"]
-            out[did]["reason"] = ex["reason"]
-        return out
+        custom_explain = "explain" in self.__dict__ or type(self).explain is not TransportRouter.explain
+        return {did: self._snapshot_one(did, custom_explain) for did in dids}
 
     # ------------------------------------------------------------ explain
     def explain(self, did: str) -> dict[str, Any]:
@@ -1809,21 +2069,7 @@ class TransportRouter:
                     "push": self._push_fresh(t, did) if op == "read" else self._is_push(t),
                 })
             ops[op] = {"order": [r["name"] for r in rows], "paths": rows}
-        sources = []
-        for (k, d), (ts, n) in self._push.items():
-            if d != did:
-                continue
-            es = self._op_stats.get((k.value, did, "event"))
-            sources.append({
-                "name": k.value, "kind": k.value, "local": not is_cloud(k), "pushes": n,
-                "events": es.ok if es else 0,
-                "late_p50_ms": _r(es.p50()) if es else None,
-                "late_p95_ms": _r(es.p95()) if es else None,
-                "last_age_s": round(now - ts, 1),
-                "fresh": now - ts <= c.push_fresh_s,
-            })
-        sources.sort(key=lambda r: (not r["fresh"], r["late_p50_ms"] if r["late_p50_ms"] is not None
-                                    else 1e18, r["last_age_s"]))
+        sources = self._event_sources(did, now)
         ops["event"] = {"order": [r["name"] for r in sources], "sources": sources}
 
         main, op_used = None, None
@@ -1944,7 +2190,8 @@ class TransportRouter:
         for t in self._transports:
             n = self.name_of(t)
             b = self._breakers.get((n, did))
-            chans = sorted({k[0] for k in self._path_stats if k[1] == did and k[0].startswith(n + "@")})
+            seen_ch = self._multi_channels.get(n)
+            chans = sorted(ch for ch in seen_ch if (ch, did) in self._path_stats) if seen_ch else []
             sname = self.stats_name(t)
             s = self._path_stats.get((sname, did))
             if s is None and b is None and not chans:

@@ -10,10 +10,10 @@
 """
 from __future__ import annotations
 
-import dataclasses
-
 import asyncio
+import dataclasses
 import logging
+import math
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -23,7 +23,7 @@ from typing import Any, Protocol
 from unihome.core import bus as topics
 from unihome.core.bus import EventBus
 from unihome.core.entities import EntityDesc, Overrides, build_entities
-from unihome.core.spec import _PLACEHOLDER_SPEC_PREFIXES, DeviceSpec, SpecError, SpecLoader
+from unihome.core.spec import _PLACEHOLDER_SPEC_PREFIXES, INT_FORMATS, DeviceSpec, SpecError, SpecLoader
 from unihome.core.types import (
     DEFAULT_PRIORITY,
     ActionCall,
@@ -134,12 +134,13 @@ class Hub:
         self.validate = validate
         self._devices: dict[str, DeviceRecord] = {}
         self._state: dict[PropKey, PropValue] = {}
+        self._did_values: dict[str, dict[tuple[int, int], Any]] = {}
         self._spec_tasks: dict[str, asyncio.Future] = {}
         self._dev_specs: dict[str, DeviceSpec] = {}
         self._virtual_index: dict[int, tuple[DeviceSpec, dict[int, tuple[int, int, Any]]]] = {}
         self.spec_errors: dict[str, str] = {}      # did -> why its spec could not be resolved
         self.refresh_filter: Callable[[str, list[PropKey]], list[PropKey]] | None = None
-        self._device_listeners: list[Callable[[DeviceInfo, bool], None]] = []
+        self._device_listeners: tuple[Callable[[DeviceInfo, bool], None], ...] = ()
         self._unsubs: list[Callable[[], None]] = []
 
     # ------------------------------------------------------------ lifecycle
@@ -173,11 +174,15 @@ class Hub:
 
     def on_device(self, cb: Callable[[DeviceInfo, bool], None]) -> Callable[[], None]:
         """``cb(info, is_new)`` after a device is added or changed."""
-        self._device_listeners.append(cb)
+        self._device_listeners = (*self._device_listeners, cb)
 
         def _unsub() -> None:
-            if cb in self._device_listeners:
-                self._device_listeners.remove(cb)
+            cur = self._device_listeners
+            try:
+                idx = cur.index(cb)
+            except ValueError:
+                return
+            self._device_listeners = cur[:idx] + cur[idx + 1:]
 
         return _unsub
 
@@ -204,9 +209,10 @@ class Hub:
                 continue
             is_new, changed = self._merge_one(source, info, origin=origin)
             if changed:
-                for cb in tuple(self._device_listeners):
+                merged_info = self._devices[info.did].info
+                for cb in self._device_listeners:
                     try:
-                        cb(self._devices[info.did].info, is_new)
+                        cb(merged_info, is_new)
                     except Exception:
                         _LOG.exception("device listener failed")
 
@@ -300,16 +306,15 @@ class Hub:
         if rec is None:
             return
         if self._set_avail(rec, source, bool(online), origin=origin):
-            for cb in tuple(self._device_listeners):
+            for cb in self._device_listeners:
                 try:
                     cb(rec.info, False)
                 except Exception:
                     _LOG.exception("device listener failed")
 
     def _on_prop(self, pv: Any) -> None:
-        if isinstance(pv, PropValue):
-            stored = self._store(pv)
-            if stored and pv.key.siid == _VIRTUAL_SENSOR_SIID:
+        if type(pv) is PropValue or isinstance(pv, PropValue):
+            if self._store(pv) and pv.key.siid == _VIRTUAL_SENSOR_SIID:
                 self._bridge_virtual_prop(pv)
 
     def _virtual_target(self, spec: DeviceSpec, vpiid: int) -> tuple[int, int, Any] | None:
@@ -357,30 +362,50 @@ class Hub:
         self.bus.publish(topics.PROP, bridged)
 
     def _replay_virtual_props(self, did: str) -> None:
-        vprops = [
-            pv for k, pv in list(self._state.items())
-            if k.did == did and k.siid == _VIRTUAL_SENSOR_SIID and pv.code == 0
-        ]
-        for pv in vprops:
-            self._bridge_virtual_prop(pv)
+        dmap = self._did_values.get(did)
+        if not dmap:
+            return
+        vkeys = [PropKey(did, s, p) for (s, p) in dmap if s == _VIRTUAL_SENSOR_SIID]
+        for vk in vkeys:
+            pv = self._state.get(vk)
+            if pv is not None and pv.code == 0:
+                self._bridge_virtual_prop(pv)
 
     def _store(self, pv: PropValue) -> bool:
         if pv.code != 0:
             return False
-        cur = self._state.get(pv.key)
+        key = pv.key
+        cur = self._state.get(key)
         if cur is not None and cur.ts > pv.ts:
             return False  # out of order: keep the newer value
-        spec = self._dev_specs.get(pv.key.did)
+        val = pv.value
+        spec = self._dev_specs.get(key.did)
         if spec is not None:
-            p = spec.prop(pv.key.siid, pv.key.piid)
+            svc = spec.services.get(key.siid)
+            p = svc.properties.get(key.piid) if svc is not None else None
             if p is not None:
-                # copy: the same object reaches every bus subscriber (R1 H1)
-                decoded = decode_value(p, pv.value)
-                if type(pv) is PropValue:
-                    pv = PropValue(key=pv.key, value=decoded, code=pv.code, ts=pv.ts, source=pv.source)
+                fmt = p.format
+                if not p.transform and (
+                    (fmt == "bool" and type(val) is bool)
+                    or (fmt == "string" and type(val) is str)
+                    or (fmt in INT_FORMATS and type(val) is int and -9007199254740992 < val < 9007199254740992)
+                    or (fmt == "float" and type(val) is float and math.isfinite(val))
+                ):
+                    decoded = val
                 else:
-                    pv = dataclasses.replace(pv, value=decoded)
-        self._state[pv.key] = pv
+                    decoded = decode_value(p, val)
+                if type(decoded) is not type(val) or (decoded is not val and decoded != val):
+                    # copy: the same object reaches every bus subscriber (R1 H1)
+                    if type(pv) is PropValue:
+                        pv = PropValue(key=key, value=decoded, code=0, ts=pv.ts, source=pv.source)
+                    else:
+                        pv = dataclasses.replace(pv, value=decoded)
+                    val = decoded
+        self._state[key] = pv
+        dmap = self._did_values.get(key.did)
+        if dmap is None:
+            dmap = self._did_values[key.did] = {}
+        dmap[(key.siid, key.piid)] = val
         return True
 
     # ---------------------------------------------------------------- state
@@ -388,8 +413,13 @@ class Hub:
     def cached(self, key: PropKey) -> PropValue | None:
         return self._state.get(key)
 
+    def cached_value(self, did: str, siid: int, piid: int) -> Any:
+        dmap = self._did_values.get(did)
+        return None if dmap is None else dmap.get((siid, piid))
+
     def state(self, did: str) -> dict[tuple[int, int], Any]:
-        return {(k.siid, k.piid): v.value for k, v in self._state.items() if k.did == did}
+        dmap = self._did_values.get(did)
+        return dict(dmap) if dmap else {}
 
     # ----------------------------------------------------------------- spec
 
@@ -453,16 +483,20 @@ class Hub:
         self, keys: Iterable[PropKey], *, max_age: float | None = None
     ) -> list[PropValue]:
         """Read props. With ``max_age`` fresh enough cache entries skip the router."""
-        keys = list(keys)
-        now = time.monotonic()
+        if not isinstance(keys, list):
+            keys = list(keys)
         result: dict[PropKey, PropValue] = {}
-        need: list[PropKey] = []
-        for k in keys:
-            cur = self._state.get(k)
-            if max_age is not None and cur is not None and now - cur.ts <= max_age:
-                result[k] = cur
-            else:
-                need.append(k)
+        if max_age is None:
+            need = keys
+        else:
+            now = time.monotonic()
+            need = []
+            for k in keys:
+                cur = self._state.get(k)
+                if cur is not None and now - cur.ts <= max_age:
+                    result[k] = cur
+                else:
+                    need.append(k)
         if need:
             if self.validate:
                 specs_by_did: dict[str, DeviceSpec | None] = {}
