@@ -110,7 +110,7 @@ async def test_issue_57_cloud_stale_updatetime_filtered_and_motion_timer_resets(
     def _on_prop(pv: PropValue) -> None:
         state_map[(pv.key.siid, pv.key.piid)] = pv.value
         for cb in list(listeners):
-            cb((pv.key.siid, pv.key.piid))
+            cb("prop", (pv.key.siid, pv.key.piid))
 
     bus.subscribe(PROP, _on_prop)
 

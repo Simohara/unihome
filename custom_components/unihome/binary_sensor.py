@@ -74,16 +74,16 @@ class UniHomeBinarySensor(UniHomeEntity, RestoreEntity, BinarySensorEntity):
             self.async_write_ha_state()
 
     @callback
-    def _on_push(self, key: tuple[int, int] | None) -> None:
-        if self._motion_timeout and key is not None:
+    def _on_push(self, kind: str, payload: Any = None) -> None:
+        if self._motion_timeout and kind == "prop" and payload is not None:
             ref = role_ref(self.desc, "value")
-            if key == ref:
+            if payload == ref:
                 v = self.pv()
                 if bool(v) and not self._invert:
                     self._arm_motion_timer()
                 elif v is False:
                     self._cancel_motion_timer()
-        super()._on_push(key)
+        super()._on_push(kind, payload)
 
     def _on_bus_event(self, ev: Any) -> None:
         if getattr(ev, "did", None) != self.did:

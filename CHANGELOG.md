@@ -5,6 +5,12 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.18] - 2026-12-04
+
+### Fixed
+
+* **`UniHomeBinarySensor._on_push` Signature (`binary_sensor.py`)**: Aligned `UniHomeBinarySensor._on_push(kind, payload)` with `UniHomeEntity._on_push(kind, payload)` so live BLE/MIoT binary-sensor property pushes dispatch without `TypeError`.
+
 ## [0.1.17] - 2026-12-04
 
 ### Added
