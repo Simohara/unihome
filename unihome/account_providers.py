@@ -197,7 +197,13 @@ async def fetch_peer_ca(host: str, port: int, bundle: Any, timeout: float = 5.0)
         chain = chain_fn() if callable(chain_fn) else None
         if chain:
             top = chain[-1]
-            der = top if isinstance(top, bytes) else top.public_bytes(getattr(ssl, "ENCODING_DER", 2))
+            top_der = top if isinstance(top, bytes) else top.public_bytes(getattr(ssl, "ENCODING_DER", 2))
+            top_pem = ssl.DER_cert_to_PEM_cert(top_der).encode("ascii")
+            if len(chain) == 1 or mijia_root_from(top_pem):
+                der = top_der
+            else:
+                leaf = chain[0]
+                der = leaf if isinstance(leaf, bytes) else leaf.public_bytes(getattr(ssl, "ENCODING_DER", 2))
         else:
             der = sslobj.getpeercert(binary_form=True)
     finally:

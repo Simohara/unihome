@@ -111,6 +111,7 @@ class CentralMipsTransport(Transport):
         self._ssh_bridge_factory = ssh_bridge_factory
         self._ssh_bridge: CentralSshBridge | None = None
         self._starting_bridge: CentralSshBridge | None = None
+        self._ssh_warned: bool = False
         self.channel: str | None = None
         self._host, self._port = cfg.host, cfg.port
         self._home_mid = bytes.fromhex(cfg.home_mid_hex) if cfg.home_mid_hex else None
@@ -378,7 +379,11 @@ class CentralMipsTransport(Transport):
                 channel = bridge.active_mode or "ssh_tunnel"
             except (CentralSshError, ValueError, OSError) as exc:
                 ssh_err = str(exc) or type(exc).__name__
-                _LOG.warning("central_mips SSH fast-link failed (%s); falling back to LAN mTLS", ssh_err)
+                if not self._ssh_warned:
+                    self._ssh_warned = True
+                    _LOG.warning("central_mips SSH fast-link failed (%s); falling back to LAN mTLS", ssh_err)
+                else:
+                    _LOG.debug("central_mips SSH fast-link failed (%s); falling back to LAN mTLS", ssh_err)
                 if bridge is not None:
                     await bridge.stop()
                     bridge = None

@@ -217,6 +217,7 @@ def build_ssl_context_with_pin(bundle: CertBundle) -> tuple[ssl.SSLContext, str 
     pin_sha256: str | None = None
     if is_ca_cert(bundle.ca_pem):
         ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
         ctx.load_verify_locations(cadata=bundle.ca_pem.decode("ascii"))
     else:
         pin_sha256 = cert_der_sha256(bundle.ca_pem)

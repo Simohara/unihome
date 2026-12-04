@@ -33,6 +33,10 @@ def _motion_timeout_for(info: Any, dc: str | None) -> float | None:
 
 
 class UniHomeBinarySensor(UniHomeEntity, RestoreEntity, BinarySensorEntity):
+    _restored: bool | None = None
+    _motion_timeout: float | None = None
+    _clear_handle: asyncio.TimerHandle | None = None
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         dc = desc.device_class

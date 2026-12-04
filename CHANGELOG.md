@@ -5,6 +5,15 @@ All notable changes are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the section
 that matches the tag as the GitHub release notes.
 
+## [0.1.19] - 2026-12-04
+
+### Fixed
+
+* **Router Central Hub (BE6500Pro) Intermediate-CA TLS Verification (`certs.py`, `account_providers.py`, `central_mips/transport.py`)**:
+  - Enabled `ssl.VERIFY_X509_PARTIAL_CHAIN` when verifying pinned CA certificates so router central hubs (such as Xiaomi BE6500Pro on Python 3.13/3.14) whose stored TOFU pin is an intermediate CA no longer fail with `SSLCertVerificationError`.
+  - Updated `fetch_peer_ca` on Python 3.13+ (`get_unverified_chain`) to pin the exact leaf certificate whenever the hub omits `Mijia Root`, and deduplicated repeated `SSH fast-link failed` warnings on stock non-SSH routers.
+* **Binary Sensor Class Defaults (`binary_sensor.py`)**: Added class-level defaults for `_motion_timeout` and `_clear_handle` on `UniHomeBinarySensor` so `__new__`-based restore tests pass cleanly in release CI.
+
 ## [0.1.18] - 2026-12-04
 
 ### Fixed
