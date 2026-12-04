@@ -103,6 +103,7 @@ const L = {
       energy_today: "今日用电", energy_total: "累计用电",
       free_mem: "可用内存", mem_frag: "内存碎片", rssi: "信号", uptime: "运行", protection: "保护",
     },
+    loading: "加载中…",
   },
   en: {
     zero_banner: "Zero-overhead architecture: reuses HA registries with zero background polling, zero persistent sockets, and instant stack-free config saves. Probes only run on explicit click (<=2.5s).",
@@ -206,8 +207,65 @@ const L = {
       energy_today: "Today", energy_total: "Total",
       free_mem: "Free RAM", mem_frag: "Frag", rssi: "RSSI", uptime: "Uptime", protection: "Protection",
     },
+    loading: "Loading…",
   },
 };
+
+const ECO_STATE_ZH = {
+  online: "在线",
+  offline: "离线",
+  on: "开启",
+  off: "关闭",
+  idle: "空闲",
+  standby: "待机",
+  running: "运行中",
+  active: "运行中",
+  streaming: "推流中",
+  recording: "录像中",
+  playing: "播放中",
+  paused: "已暂停",
+  buffering: "缓冲中",
+  connected: "已连接",
+  disconnected: "未连接",
+  available: "可用",
+  unavailable: "不可用",
+  unknown: "未知",
+  cached: "已缓存",
+  open: "已打开",
+  closed: "已关闭",
+  opening: "正在打开",
+  closing: "正在关闭",
+  locked: "已上锁",
+  unlocked: "已解锁",
+  cool: "制冷",
+  cooling: "制冷中",
+  heat: "制热",
+  heating: "制热中",
+  dry: "除湿",
+  drying: "除湿中",
+  fan_only: "送风",
+  auto: "自动",
+  cleaning: "清扫中",
+  docked: "回充待命",
+  returning: "回充中",
+  normal: "正常",
+  ok: "正常",
+  "no faults": "正常",
+  problem: "异常",
+  error: "异常",
+  detected: "检测到",
+  clear: "正常",
+  home: "在家",
+  not_home: "离家",
+};
+
+const ECO_CSS = `
+.eco-page{font-variant-numeric:tabular-nums}
+.eco-page .proto-grid>.card{background:color-mix(in oklab,var(--uh-s2) 34%,var(--uh-s1));border-color:color-mix(in oklab,var(--uh-div) 92%,rgba(255,255,255,.06));padding:16px 18px}
+.eco-page .proto-grid>.card.is-off{opacity:.78;background:color-mix(in oklab,var(--uh-s2) 55%,var(--uh-s1))}
+.eco-page .kv-rows .kv{padding:7px 0;gap:10px}
+.eco-page .meta-line{gap:6px;font-variant-numeric:tabular-nums}
+`;
 
 const PROTO_ICONS = {
   thread: "access-point-network",
@@ -226,13 +284,36 @@ function loc(lang) {
   return L.en;
 }
 
-function fmtUptime(sec) {
+export function fmtEcoState(val, isZh) {
+  if (val == null) return "–";
+  const s = String(val);
+  if (!isZh || !s) return s;
+  const low = s.trim().toLowerCase();
+  return ECO_STATE_ZH[low] || s;
+}
+
+function ecoPillCls(val) {
+  const low = String(val ?? "").trim().toLowerCase();
+  if (["online", "on", "streaming", "recording", "playing", "connected", "running", "active", "normal", "ok"].includes(low)) return "ok";
+  if (["offline", "unavailable", "error", "problem", "disconnected"].includes(low)) return "err";
+  if (["buffering", "opening", "closing", "returning"].includes(low)) return "warn";
+  return "";
+}
+
+function fmtUptime(sec, isZh = false) {
   if (sec == null) return "–";
   const s = Number(sec);
   if (!Number.isFinite(s)) return String(sec);
-  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
-  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-  return `${Math.round(s)}s`;
+  if (s >= 86400) return isZh ? `${Math.floor(s / 86400)}天 ${Math.floor((s % 86400) / 3600)}小时` : `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+  if (s >= 3600) return isZh ? `${Math.floor(s / 3600)}小时 ${Math.floor((s % 3600) / 60)}分` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return isZh ? `${Math.round(s)}秒` : `${Math.round(s)}s`;
+}
+
+const UNIT_ZH = { min: "分钟", mins: "分钟", s: "秒", sec: "秒", h: "小时", hr: "小时", d: "天" };
+function fmtEcoUnit(u, isZh) {
+  const s = String(u ?? "").trim();
+  if (!isZh || !s) return s;
+  return UNIT_ZH[s.toLowerCase()] || s;
 }
 
 function renderEntityControl(e, s, esc, icon) {
@@ -249,15 +330,16 @@ function renderEntityControl(e, s, esc, icon) {
   return "";
 }
 
-function renderEntityRow(e, s, esc, icon) {
+function renderEntityRow(e, s, esc, icon, isZh) {
   const ctl = renderEntityControl(e, s, esc, icon);
-  return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span>${ctl}</span></div>`;
+  const unit = fmtEcoUnit(e.unit, isZh);
+  return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="acts" style="justify-content:flex-end;gap:6px"><span class="num">${esc(fmtEcoState(e.state, isZh))}${unit ? ` ${esc(unit)}` : ""}</span>${ctl}</span></div>`;
 }
 
-function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
+function renderHaCards(items, emptyMsg, iconName, s, { esc, icon, isZh }) {
   if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(emptyMsg)}</p>`;
   return `<div class="grid gd">${items.map((d) => {
-    const ents = (d.entities || []).slice(0, 6).map((e) => renderEntityRow(e, s, esc, icon)).join("");
+    const ents = (d.entities || []).slice(0, 6).map((e) => renderEntityRow(e, s, esc, icon, isZh)).join("");
     const meta = [
       d.manufacturer ? esc(d.manufacturer) : "",
       d.model ? `<code>${esc(d.model)}</code>` : "",
@@ -271,7 +353,7 @@ function renderHaCards(items, emptyMsg, iconName, s, { esc, icon }) {
   }).join("")}</div>`;
 }
 
-function renderCameraCards(items, s, { esc, icon }) {
+function renderCameraCards(items, s, { esc, icon, isZh }) {
   if (!items.length) return `<p class="muted" style="margin:6px 0">${esc(s.no_cameras)}</p>`;
   return `<div class="grid gd">${items.map((d) => {
     const streams = Array.isArray(d.streams) && d.streams.length
@@ -282,11 +364,11 @@ function renderCameraCards(items, s, { esc, icon }) {
       <div class="kv">
         <span>${esc(st.name || st.entity_id || "–")} ${st.entity_id ? `<code>${esc(st.entity_id)}</code>` : ""}</span>
         <span class="acts" style="justify-content:flex-end;gap:6px">
-          <span class="num muted">${esc(st.state ?? "–")}</span>
+          <span class="pill ${ecoPillCls(st.state)}"><span class="dot" aria-hidden="true"></span>${esc(fmtEcoState(st.state, isZh))}</span>
           ${st.entity_id ? `<button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="open_entity" data-eid="${esc(st.entity_id)}">${icon("play", 14)}${esc(s.cam_open)}</button>` : ""}
         </span>
       </div>`).join("");
-    const otherEnts = (d.entities || []).filter((e) => e && e.domain !== "camera").slice(0, 4).map((e) => renderEntityRow(e, s, esc, icon)).join("");
+    const otherEnts = (d.entities || []).filter((e) => e && e.domain !== "camera").slice(0, 4).map((e) => renderEntityRow(e, s, esc, icon, isZh)).join("");
     const subs = Array.isArray(d.subdevices) ? d.subdevices : [];
     const subCard = subs.length ? `<details class="sub-card" style="margin:6px 0 0"><summary><span>${esc(s.cam_subdevices)} (${subs.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div class="kv-rows">${subs.map((c) => `<div class="kv"><span>${esc(c.name || c.id || "–")}${c.model ? ` <code>${esc(c.model)}</code>` : ""}</span><span class="num muted">${esc(c.entity_count ?? 0)} ${esc(s.entities)}</span></div>`).join("")}</div></div></details>` : "";
     const meta = [
@@ -394,14 +476,14 @@ function renderProtocolCard(pid, proto, s, { busy, draft, protoProbe, esc, icon 
   const headList = devs.slice(0, 4).map(devRow).join("");
   const tailList = devs.slice(4);
   const hubPills = hubs.length
-    ? `<div class="meta-line" style="margin-top:2px"><span>${esc(s.hubs_discovered)}:</span>${hubs.map((h) => `<span class="pill ${h.running ? "ok" : ""}"><code>${esc(h.host)}</code>${h.name ? ` · ${esc(h.name)}` : ""}${h.running ? ` (${esc(s.running)})` : ""}</span>`).join("")}</div>`
+    ? `<div class="meta-line" style="margin-top:2px"><span>${esc(s.hubs_discovered)}:</span>${hubs.map((h) => `<span class="pill ${h.running ? "ok" : ""}"><span class="dot" aria-hidden="true"></span><code>${esc(h.host)}</code>${h.name ? ` · ${esc(h.name)}` : ""} (${esc(h.running ? s.running : s.idle)})</span>`).join("")}</div>`
     : "";
   const entryPills = entries.length
     ? `<div class="meta-line" style="margin-top:2px">${entries.slice(0, 4).map((e) => `<span class="pill">${esc(e.label || e.domain)}: ${esc(e.title)}</span>`).join("")}</div>`
     : "";
 
   const fieldsHtml = protoFields(pid, cfg, hints, draft || {}, s, esc);
-  return `<article class="card" style="display:flex;flex-direction:column;gap:8px">
+  return `<article class="card${isOn ? "" : " is-off"}" style="display:flex;flex-direction:column;gap:8px">
     <h2>${icon(PROTO_ICONS[pid] || "hub", 20)}<span>${esc(tProto.name)}</span>
       <span class="sp"></span>
       <span class="pill ${isOn ? (proto.ha_detected ? "ok" : "pri") : ""}"><span class="dot" aria-hidden="true"></span>${esc(isOn ? (proto.ha_detected ? s.ha_detected : s.enabled_on) : s.enabled_off)}</span>
@@ -410,7 +492,7 @@ function renderProtocolCard(pid, proto, s, { busy, draft, protoProbe, esc, icon 
     </h2>
     <p class="muted" style="margin:0;font-size:12.5px">${esc(isOn ? tProto.desc : s.proto_disabled_msg)}</p>
     ${isOn ? `${entryPills}${hubPills}${headList ? `<div class="kv-rows">${headList}</div>` : ""}${tailList.length ? `<details class="sub-card" style="margin:0"><summary><span>${esc(s.more_devices)} (${tailList.length})</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div class="kv-rows">${tailList.map(devRow).join("")}</div></div></details>` : ""}` : ""}
-    ${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:2px 0 0">${icon(pr.reachable ? "check" : "alert-circle-outline", 16)}<div><b>${esc(pr.reachable ? s.probe_ok : s.probe_fail)}</b>${pr.rtt_ms != null ? ` · <span class="num">${esc(pr.rtt_ms)} ms</span>` : ""}${pr.detail ? ` · ${esc(pr.detail)}` : ""}${!pr.reachable && pr.error ? ` (${esc(pr.error)})` : ""}</div></div>` : ""}
+    ${pr ? `<div class="banner ${pr.reachable ? "ok" : "err"}" style="margin:2px 0 0">${icon(pr.reachable ? "check" : "alert-circle-outline", 16)}<div><b>${esc(pr.reachable ? s.probe_ok : s.probe_fail)}</b>${pr.rtt_ms != null ? ` · <span class="num">${esc(pr.rtt_ms)} ${s === L.zh ? "毫秒" : "ms"}</span>` : ""}${pr.detail ? ` · ${esc(pr.detail)}` : ""}${!pr.reachable && pr.error ? ` (${esc(pr.error)})` : ""}</div></div>` : ""}
     <div style="margin-top:auto">
       <details class="sub-card" style="margin:0" data-bind="lazy.ecosystems.${openKey}" ${isOpen ? "open" : ""}>
         <summary>${icon("shield-key-outline", 15)}<span>${esc(s.config_btn)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary>
@@ -428,8 +510,9 @@ function renderProtocolCard(pid, proto, s, { busy, draft, protoProbe, esc, icon 
 
 export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft, haierProbe, protoProbe, ecoTab }) {
   const s = loc(lang);
+  const isZh = !!(lang && lang.startsWith("zh"));
   if (!data) {
-    return `<div class="empty">${icon("refresh", 40, "spin")}<p>Loading…</p></div>`;
+    return `<div class="empty">${icon("refresh", 40, "spin")}<p>${esc(s.loading)}</p></div>`;
   }
   const esp = data.esphome || { enabled: true, yaml_dir: "", idle_ttl_s: 120, persistent: true, versions: {}, nodes: [] };
   const nodes = esp.nodes || [];
@@ -459,7 +542,7 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
 <article class="card">
   <h2>${icon("hub", 20)}<span>${esc(s.proto_title)}</span><span class="sp"></span><span class="pill pri num">${esc(protoTotal)} ${esc(s.devices)}</span></h2>
   <p class="muted" style="margin:0 0 12px;font-size:13px">${esc(s.proto_hint)}</p>
-  <div class="grid g2">${PROTO_ORDER.filter((pid) => protos[pid]).map((pid) => renderProtocolCard(pid, protos[pid], s, { busy, draft: hd, protoProbe, esc, icon })).join("")}</div>
+  <div class="grid g2 proto-grid">${PROTO_ORDER.filter((pid) => protos[pid]).map((pid) => renderProtocolCard(pid, protos[pid], s, { busy, draft: hd, protoProbe, esc, icon })).join("")}</div>
 </article>` : "";
 
   const nodeCards = nodes.length ? `<div class="grid gd">${nodes.map((n) => {
@@ -467,14 +550,18 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
     const ms = Object.entries(n.metrics || {}).map(([k, m]) => {
       const label = s.metrics[k] || (m && m.name) || k;
       const raw = m && m.value !== undefined ? m.value : null;
-      const val = k === "uptime" ? fmtUptime(raw) : `${raw ?? "–"}${m && m.unit ? ` ${m.unit}` : ""}`;
+      const unit = fmtEcoUnit(m && m.unit, isZh);
+      const val = k === "uptime" ? fmtUptime(raw, isZh) : `${raw ?? "–"}${unit ? ` ${unit}` : ""}`;
       return `<div class="kv"><span>${esc(label)}</span><span class="num">${esc(val)}</span></div>`;
     }).join("");
     const sws = (n.switches || []).map((sw) =>
       `<button type="button" class="btn sm ${sw.state ? "pri" : ""}" data-a="esp_switch" data-node="${esc(n.node_id)}" data-ent="${esc(sw.name)}" data-next="${sw.state ? "0" : "1"}" ${isBusy ? "disabled" : ""}>${icon("power-socket-eu", 15)}${esc(sw.state ? s.turn_off : s.turn_on)}</button>`
     ).join("");
     const haFallback = !ms && (n.ha_entities || []).length
-      ? n.ha_entities.slice(0, 6).map((e) => `<div class="kv"><span>${esc(e.name || "–")}</span><span class="num">${esc(e.state ?? "–")}${e.unit ? ` ${esc(e.unit)}` : ""}</span></div>`).join("")
+      ? n.ha_entities.slice(0, 6).map((e) => {
+        const unit = fmtEcoUnit(e.unit, isZh);
+        return `<div class="kv"><span>${esc(e.name || "–")}</span><span class="num">${esc(fmtEcoState(e.state, isZh))}${unit ? ` ${unit}` : ""}</span></div>`;
+      }).join("")
       : "";
     const meta = [
       n.host ? `<code>${esc(n.host)}${n.port != null ? `:${esc(n.port)}` : ""}</code>` : "",
@@ -531,7 +618,7 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
   const appCard = show("appliances") ? `
 <article class="card mt">
   <h2>${icon("home-automation", 20)}<span>${esc(s.appliances_title)}</span><span class="sp"></span><span class="pill pri num">${(data.appliances || []).length}</span></h2>
-  ${renderHaCards(data.appliances || [], s.no_appliances, "home-automation", s, { esc, icon })}
+  ${renderHaCards(data.appliances || [], s.no_appliances, "home-automation", s, { esc, icon, isZh })}
   <fieldset class="fg-fs" style="margin:16px 0 0;padding-top:14px;border-top:1px solid var(--uh-div)">
     <legend style="display:flex;align-items:center;gap:8px;width:100%;font-size:14px;color:var(--primary-text-color)">${icon("lan-connect", 16)}<span>${esc(s.haier_lan_title)}</span><span class="sp"></span>
       ${savedHaier.host ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span><code>${esc(savedHaier.host)}:${esc(savedHaier.port ?? 56800)}</code>${savedHaier.has_key ? " · 🔐" : ""}</span>` : ""}</legend>
@@ -542,7 +629,7 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
       <label class="field"><span>${esc(s.haier_mac)}</span><input data-bind="lazy.ecosystems.h_mac" value="${esc(hMac)}" placeholder="001122334455" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
       <label class="field span2"><span>${esc(s.haier_key)}</span><input type="password" data-bind="lazy.ecosystems.h_key" value="${esc(hKey)}" autocomplete="new-password"></label>
     </div>
-    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "ok" : "err"}" style="margin:0 0 10px">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model || "–")}</code>` : esc(haierProbe.error || "failed")}</div></div>` : ""}
+    ${haierProbe ? `<div class="banner ${haierProbe.reachable ? "ok" : "err"}" style="margin:0 0 10px">${icon(haierProbe.reachable ? "check" : "alert-circle-outline", 16)}<div>${haierProbe.reachable ? `${esc(s.haier_ok)}: <code>${esc(haierProbe.model || "–")}</code>` : esc(haierProbe.error || s.probe_fail)}</div></div>` : ""}
     <div class="card-foot">
       <button type="button" class="btn sm" data-a="lazy" data-mod="ecosystems" data-fn="haier_probe" ${hBusy || !hHost ? "disabled" : ""}>${hBusy ? icon("refresh", 14, "spin") : icon("magnify", 15)}${esc(s.haier_probe)}</button>
       <button type="button" class="btn sm pri" data-a="lazy" data-mod="ecosystems" data-fn="haier_save" ${hBusy || !hHost ? "disabled" : ""}>${icon("check", 15)}${esc(s.haier_save)}</button>
@@ -558,20 +645,20 @@ export function renderEcosystems({ data, busy, esc, icon, lang, espDraft, draft,
   const camCard = show("cameras") ? `
 <article class="card mt">
   <h2>${icon("camera-outline", 20)}<span>${esc(s.cameras_title)}</span><span class="sp"></span><span class="pill pri num">${(data.cameras || []).length}</span></h2>
-  ${renderCameraCards(data.cameras || [], s, { esc, icon })}
+  ${renderCameraCards(data.cameras || [], s, { esc, icon, isZh })}
   ${hkGuide}
 </article>${!Object.keys(protos).length && (data.ble || []).length ? `
 <article class="card mt">
   <h2>${icon("bluetooth", 20)}<span>${esc(s.ble_title)}</span><span class="sp"></span><span class="pill pri num">${data.ble.length}</span></h2>
-  ${renderHaCards(data.ble, s.no_ble, "bluetooth", s, { esc, icon })}
+  ${renderHaCards(data.ble, s.no_ble, "bluetooth", s, { esc, icon, isZh })}
 </article>` : ""}` : "";
 
-  return `<div class="banner">${icon("information-outline")}<div>${esc(s.zero_banner)}</div></div>
+  return `<style>${ECO_CSS}</style><div class="eco-page"><div class="banner">${icon("information-outline")}<div>${esc(s.zero_banner)}</div></div>
 <div class="chips rooms">${tabBtn("", s.tab_all, null)}${protoCards ? tabBtn("protocols", s.tab_protocols, protoTotal) : ""}${tabBtn("esphome", s.tab_esphome, counts.esphome || 0)}${tabBtn("appliances", s.tab_appliances, counts.appliances || 0)}${tabBtn("cameras", s.tab_cameras, counts.cameras || 0)}</div>
 ${show("protocols") ? protoCards : ""}
 ${espCard}
 ${appCard}
-${camCard}`;
+${camCard}</div>`;
 }
 
 function collectProtoConfig(pid, panel) {
