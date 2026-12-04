@@ -184,9 +184,9 @@ return CLOUD_KINDS.has(d.kind) ? "cloud" : "local";
 }
 const REGIONS = ["cn", "de", "i2", "ru", "sg", "us"];
 const REG_ZH = { cn: "中国大陆 (cn)", de: "欧洲德国 (de)", i2: "印度 (i2)", ru: "俄罗斯 (ru)", sg: "新加坡 (sg)", us: "美国 (us)" };
-const PATH_ZH = { xiaomihub: "本地中枢服务", central_mips: "米家中枢网关", miio_lan: "局域网直连", cloud_mqtt: "米家云端推送", cloud_http: "米家云端轮询", ble: "蓝牙直连", gateway_root: "多模网关本地" };
-const lsGet = (k) => { try { return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function" ? localStorage.getItem(k) : null; } catch (e) { return null; } };
-const lsSet = (k, v) => { try { if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") localStorage.setItem(k, v); } catch (e) {} };
+const PATH_ZH = { xiaomihub: "本地中枢服务", central_mips: "米家中枢网关", miio_lan: "局域网直连", cloud_mqtt: "米家云端推送", cloud_http: "米家云端轮询", ble: "蓝牙直连", gateway_root: "多模网关本地", zhonghong: "中弘空调网关" };
+const lsGet = (k) => { try { return localStorage?.getItem?.(k) ?? null; } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage?.setItem?.(k, v); } catch {} };
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
 const HISTORY = 60;
 const leaf = (k, h, sig = h) => ({ k, h, sig });
@@ -273,7 +273,7 @@ page: "devices", sub: "paths", status: null, devices: null, rooms: [], err: "",
 q: "", room: "", online: "", loc: "", cat: "", expanded: new Set(), devDid: "", devTab: "",
 hist: {}, logs: [], logLevel: "INFO", logQ: "", follow: true,
 settings: null, schema: [], draft: {},
-wiz: null, cloud: null, keyDraft: {}, cssh: null, csshProbe: null, csshAdv: null, csshShowPwd: false, eco: null, espDraft: null, toast: "",
+wiz: null, cloud: null, keyDraft: {}, cssh: null, csshProbe: null, csshAdv: null, csshShowPwd: false, zhDraft: null, eco: null, espDraft: null, toast: "",
 langPref: lsGet("unihome.lang") || "auto",
 };
 let favs = [];
@@ -298,7 +298,7 @@ this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
 this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
 this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
 this.shadowRoot.addEventListener("toggle", (e) => {
-const b = e.target && e.target.dataset && e.target.dataset.bind;
+const b = e.target?.dataset?.bind;
 if (b === "cssh.adv") this._s.csshAdv = !!e.target.open;
 else if (b && b.startsWith("lazy.")) this._setLazy(b, !!e.target.open);
 }, true);
@@ -413,7 +413,7 @@ try {
 const unsub = await this._hass.connection.subscribeMessage((m) => this._onPush(m), { type: WS.SUBSCRIBE });
 if (seq !== this._initSeq) { try { Promise.resolve(unsub()).catch(() => {}); } catch (e) {} return; }
 this._unsub = unsub;
-} catch (e) { /* panel still works without live updates */ }
+} catch {}
 this._render();
 if (this._view !== "devices") this._loadPage(this._view);
 }
@@ -588,7 +588,8 @@ else if (k.startsWith("chost.")) { (this._s.chost = this._s.chost || { host: "",
 else if (k.startsWith("wiz.")) { this._s.wiz[k.slice(4)] = el.value; this._render(); }
 else if (k.startsWith("key.")) { this._s.keyDraft[k.slice(4)] = el.value; this._render(); }
 else if (k.startsWith("cssh.")) { if (el.type === "checkbox" || el.type === "radio") return; this._ensureCssh()[k.slice(5)] = el.value; this._render(); }
-else if (k.startsWith("esp.")) { if (el.type === "checkbox") return; (this._s.espDraft = this._s.espDraft || {})[k.slice(4)] = el.value; }
+else if (k.startsWith("zh.")) (this._s.zhDraft ||= {})[k.slice(3)] = el.value;
+else if (k.startsWith("esp.")) { if (el.type === "checkbox") return; (this._s.espDraft ||= {})[k.slice(4)] = el.value; }
 else if (k.startsWith("lazy.")) { if (el.type === "checkbox") return; this._setLazy(k, el.value); this._render(); }
 else if (k.startsWith("set.")) { this._setDraft(k.slice(4), el); }
 }
@@ -614,7 +615,8 @@ if (f === "mode") this._s.csshAdv = c.mode !== "lan_direct" || !(this._s.status?
 this._render();
 }
 else if (k.startsWith("flt.")) this._fltChange(k.slice(4), el);
-else if (k.startsWith("esp.") && el.type === "checkbox") { (this._s.espDraft = this._s.espDraft || {})[k.slice(4)] = !!el.checked; this._render(); }
+else if (k.startsWith("zh.")) { (this._s.zhDraft ||= {})[k.slice(3)] = el.value; this._render(); }
+else if (k.startsWith("esp.") && el.type === "checkbox") { (this._s.espDraft ||= {})[k.slice(4)] = !!el.checked; this._render(); }
 else if (k.startsWith("lazy.")) { this._setLazy(k, el.type === "checkbox" ? el.checked : el.value); this._render(); }
 else if (k.startsWith("set.")) this._setDraft(k.slice(4), el);
 }
@@ -804,8 +806,16 @@ this._toast(this.t.saved);
 return this._loadPage("hubs");
 }
 case "set_toggle": {
-const r = await this._ws(WS.SETTINGS_SET, { options: { [ds.key]: !(s.settings && s.settings[ds.key]) } });
-s.settings = (r && r.options) || s.settings; this._toast(this.t.saved);
+const cur = ds.key in (s.settings || {}) ? !!s.settings[ds.key] : (ds.key === "zhonghong_enabled" ? s.status?.hubs?.zhonghong?.enabled !== false : false);
+const r = await this._ws(WS.SETTINGS_SET, { options: { [ds.key]: !cur } });
+s.settings = r?.options || s.settings; if (ds.key === "zhonghong_enabled") s.zhDraft = null;
+this._toast(this.t.saved);
+return this._loadPage("hubs");
+}
+case "zh_save": {
+const z = this._zhCfg();
+const r = await this._withBusy("zh", () => this._ws(WS.SETTINGS_SET, { options: { zhonghong_enabled: z.en, zhonghong_host: z.host.trim(), zhonghong_transport: z.tr, zhonghong_port: z.port, zhonghong_gateway_addr: z.gw } }));
+s.settings = r?.options || s.settings; s.zhDraft = null; this._toast(this.t.saved);
 return this._loadPage("hubs");
 }
 case "set_default": {
@@ -852,13 +862,13 @@ await navigator.clipboard.writeText(txt); return this._toast(this.t.copied);
 case "log_reload": return this._loadPage("logs");
 case "esp_refresh": return this._loadPage("ecosystems");
 case "esp_save": {
-const d = s.espDraft || {}, eco = (s.eco && s.eco.esphome) || {};
+const d = s.espDraft || {}, eco = s.eco?.esphome || {};
 s.eco = await this._ws(WS.ESPHOME_ACTION, {
 action: "save_config",
-enabled: d.enabled !== undefined ? !!d.enabled : (eco.enabled !== undefined ? !!eco.enabled : true),
-yaml_dir: d.yaml_dir !== undefined ? d.yaml_dir : (eco.yaml_dir || ""),
-idle_ttl_s: Number(d.idle_ttl_s !== undefined ? d.idle_ttl_s : (eco.idle_ttl_s || 120)),
-persistent: d.persistent !== undefined ? !!d.persistent : (eco.persistent !== undefined ? !!eco.persistent : true),
+enabled: !!(d.enabled ?? eco.enabled ?? true),
+yaml_dir: d.yaml_dir ?? eco.yaml_dir ?? "",
+idle_ttl_s: Number(d.idle_ttl_s ?? eco.idle_ttl_s ?? 120),
+persistent: !!(d.persistent ?? eco.persistent ?? true),
 });
 s.espDraft = null; this._toast(this.t.saved); return this._render();
 }
@@ -874,7 +884,7 @@ if (this._busy.has(bk)) return;
 const args = { action: a.slice(4), node_id: id };
 if (a === "esp_switch") { args.entity = ds.ent; args.state = ds.next === "1"; }
 const r = await this._withBusy(bk, () => this._ws(WS.ESPHOME_ACTION, args));
-const list = s.eco && s.eco.esphome && s.eco.esphome.nodes;
+const list = s.eco?.esphome?.nodes;
 if (r && r.node && Array.isArray(list)) {
 const i = list.findIndex((n) => n.node_id === id);
 if (i >= 0) list[i] = { ...list[i], ...r.node };
@@ -992,7 +1002,7 @@ const nl = root.querySelector(".logs");
 if (nl) nl.scrollTop = s.follow ? nl.scrollHeight : logScroll;
 }
 _paintDlg() {
-const dlg = this._dlg, s = this._s, mod = this._mods && this._mods.device;
+const dlg = this._dlg, s = this._s, mod = this._mods?.device;
 if (!dlg) return;
 const dev = s.devDid && this._devs.find((x) => x.did === s.devDid);
 if (!dev || !mod) {
@@ -1004,7 +1014,7 @@ if (mod.ensureDeviceStyle) mod.ensureDeviceStyle(this.shadowRoot);
 if (mod.initDialog) mod.initDialog(dlg, this);
 const dhtml = mod.renderDeviceDialog({
 dev, panel: this, esc, icon, sparkline, localityOf, deviceType, deviceIcon, KIND_ICONS,
-lang: this._effLang(), tab: s.devTab, draft: s.lazyDraft && s.lazyDraft.device, busy: this._busy,
+lang: this._effLang(), tab: s.devTab, draft: s.lazyDraft?.device, busy: this._busy,
 });
 if (dlg.open && dhtml === dlg._lastHtml) return;
 const body = dlg.querySelector(".dlg-body"), tabs = dlg.querySelector(".dev-tabs");
@@ -1053,12 +1063,12 @@ return `<div class="card mt"><h2>${icon("swap-horizontal")}${t.dev_paths}<span c
 <button class="btn sm" data-a="spec_refresh" title="${t.spec_refresh_all}" ${this._busy.has("spec:") ? "disabled" : ""}>${icon("refresh", 16, this._busy.has("spec:") ? "spin" : "")}${t.spec_refresh_all}</button></h2>
 <div class="toolbar"><div class="search">${icon("magnify")}<input type="search" data-bind="q" placeholder="${t.search}" value="${esc(s.q)}"></div>
 <select data-bind="room"><option value="">${t.all_rooms}</option>${s.rooms.map((r) => `<option ${s.room === r ? "selected" : ""} value="${esc(r)}">${esc(r)}</option>`).join("")}<option value="-" ${s.room === "-" ? "selected" : ""}>${t.no_room}</option></select>
-<select data-bind="online"><option value="">${t.all_status}</option><option value="on" ${s.online === "on" ? "selected" : ""}>${t.only_online}</option><option value="off" ${s.online === "off" ? "selected" : ""}>${t.only_offline}</option></select>
+<select data-bind="online">${[["", t.all_status], ["on", t.only_online], ["off", t.only_offline]].map(([v, l]) => `<option value="${v}" ${s.online === v ? "selected" : ""}>${l}</option>`).join("")}</select>
 <span class="muted num">${list.length} / ${this._devs.length}</span></div>
 ${list.length ? list.map((d) => this._pathRow(d)).join("") : `<div class="empty">${t.no_devices}</div>`}</div>`;
 }
 _mergedHistory() {
-const s = this._s, trs = (s.status && s.status.transports) || [];
+const s = this._s, trs = s.status?.transports || [];
 const w = {}; for (const d of this._devs) if (d.path) w[d.path] = (w[d.path] || 0) + 1;
 const series = trs.filter((x) => s.hist[x.name] && s.hist[x.name].length && w[x.name]);
 const len = Math.max(0, ...series.map((x) => s.hist[x.name].length));
@@ -1071,7 +1081,7 @@ out.push(ws ? sum / ws : null);
 return out;
 }
 _pathLabel(name) {
-const tr = ((this._s.status && this._s.status.transports) || []).find((x) => x.name === name);
+const tr = (this._s.status?.transports || []).find((x) => x.name === name);
 if (this._effLang().startsWith("zh") && name) {
 const m = String(name).match(/^([^:#]+)(?:([:#])(.+))?$/);
 const zh = (m && PATH_ZH[m[1]]) || (tr && PATH_ZH[tr.kind]);
@@ -1121,7 +1131,6 @@ if (scenes.length >= 12) break;
 }
 const chip = (act, cur, v, label) => `<button class="chip ${cur === v ? "on" : ""}" aria-pressed="${cur === v}" data-a="${act}" data-v="${esc(v)}">${esc(label)}</button>`;
 const lchip = (v, label, n) => `<button class="chip ${s.loc === v ? "on" : ""}" aria-pressed="${s.loc === v}" data-a="loc" data-v="${v}">${esc(label)} <span class="num">${n}</span></button>`;
-// the search box is compared without its value: what the user typed is already in the element
 const searchBox = (v) => `<div class="search">${icon("magnify")}<input type="search" data-bind="q" placeholder="${t.search_simple}" value="${v}" aria-label="${esc(t.search_simple)}"></div>`;
 const search = leaf("search", searchBox(esc(s.q)), searchBox(""));
 search.apply = (el) => { const i = el.querySelector("input"); if (i && i.value !== s.q) i.value = s.q; };
@@ -1204,7 +1213,7 @@ let subLabel = /\.router\.|minet/.test((d.model || "").toLowerCase()) ? (zh ? "�
 if (d.online && p) {
 if (p.platform === "vacuum" && a.battery_level != null) subLabel += ` · ${a.battery_level}%`;
 else if (p.platform === "cover" && a.current_position != null) subLabel += ` · ${a.current_position}%`;
-else if (p.platform === "climate" && a.temperature != null) subLabel += ` · ${a.temperature}°`;
+else if (p.platform === "climate" && !["off", "unavailable", "unknown"].includes(st.state) && a.temperature != null) subLabel += ` · ${Math.round(a.temperature)}°`;
 }
 const subBody = br != null
 ? `${this._badge(d)}<input class="br" type="range" min="1" max="100" value="${br}" data-ch="bright" data-eid="${esc(p.entity_id || "")}" aria-label="${esc(t.brightness)}" title="${esc(t.brightness)} ${br}%"><span class="num">${br}%</span>${specHoverLink}`
@@ -1292,56 +1301,65 @@ const t = this.t;
 return ch === "ssh_tunnel" ? t.ch_ssh_tunnel : ch === "lan_direct" ? t.ch_lan_direct : t.ch_mtls;
 }
 _p_hubs() {
-const t = this.t, s = this._s, h = (s.status && s.status.hubs) || {}, xh = h.xiaomihub || {}, so = s.settings || {};
+const t = this.t, s = this._s, h = s.status?.hubs || {}, xh = h.xiaomihub || {}, so = s.settings || {};
 const hubRow = (ic, name, sub, st, right = "") => `<div class="row">${icon(ic, 22, "muted")}<div class="name"><b>${esc(name)}</b><small>${sub}</small></div>${right}<span class="pill ${this._stateCls(st)}"><span class="dot" aria-hidden="true"></span>${this._stateLabel(st)}</span></div>`;
 const togKey = (key) => key in so ? `<button class="tog ${so[key] ? "on" : ""}" aria-pressed="${!!so[key]}" data-a="set_toggle" data-key="${key}" title="${t.enabled}"></button>` : "";
+const rttDev = (r) => `${r.rtt_ms != null ? ` · <span class="num ${this._latCls(r.rtt_ms)}">${fmtMs(r.rtt_ms)} ${t.ms}</span>` : ""}${r.devices != null ? ` · ${r.devices} ${t.devices}` : ""}`;
 return `<div class="banner">${icon("information-outline")}<div>${t.hubs_hint}</div></div>
 <div class="grid g2">
 <div class="card"><h2>${icon("home-import-outline")}${t.hubs_xiaomihub}</h2>
-${hubRow("home-import-outline", xh.name || "xiaomihub", xh.found ? `${t.hub_host}: <code>${esc(xh.host)}</code>${xh.channel ? ` · <span class="pill pri">${esc(xh.channel)}</span>` : ""}${xh.rtt_ms != null ? ` · <span class="num ${this._latCls(xh.rtt_ms)}">${fmtMs(xh.rtt_ms)} ${t.ms}</span>` : ""}${xh.devices != null ? ` · ${xh.devices} ${t.devices}` : ""}` : t.hub_not_found, xh.state || (xh.found ? "idle" : "searching"), togKey("xiaomihub_enabled"))}
+${hubRow("home-import-outline", xh.name || "xiaomihub", xh.found ? `${t.hub_host}: <code>${esc(xh.host)}</code>${xh.channel ? ` · <span class="pill pri">${esc(xh.channel)}</span>` : ""}${rttDev(xh)}` : t.hub_not_found, xh.state || (xh.found ? "idle" : "searching"), togKey("xiaomihub_enabled"))}
 </div>
 <div class="card"><h2>${icon("hub")}${t.hubs_central}</h2>
-${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.channel ? ` · <span class="pill pri">${esc(this._chLabel(c.channel))}</span>` : ""}${c.rtt_ms != null ? ` · <span class="num ${this._latCls(c.rtt_ms)}">${fmtMs(c.rtt_ms)} ${t.ms}</span>` : ""}${c.devices != null ? ` · ${c.devices} ${t.devices}` : ""}${c.cert_expires ? ` · ${t.cert_expires} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
+${(h.central || []).length ? h.central.map((c) => hubRow("hub", c.name || c.did || c.host, `${t.hub_host}: <code>${esc(c.host)}</code>${c.channel ? ` · <span class="pill pri">${esc(this._chLabel(c.channel))}</span>` : ""}${rttDev(c)}${c.cert_expires ? ` · ${t.cert_expires} ${esc(new Date(c.cert_expires * 1000).toLocaleDateString())}` : ""}`, c.state)).join("") + `<div style="margin-top:6px">${togKey("central_enabled")}</div>` : `<div class="empty" style="padding:20px">${t.hub_not_found}</div>`}
 ${(h.central_hosts || []).length ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${h.central_hosts.map((x) => `<span class="pill"><code>${esc(x.host)}:${esc(x.port)}</code> <button class="ib" data-a="chost_clear" data-host="${esc(x.host)}" title="${t.close}">${icon("close", 14)}</button></span>`).join("")}</div>` : ""}
-<details class="sub-card" style="margin-top:10px"><summary><span>${esc(t.central_add_ip)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div style="display:flex;gap:8px;flex-wrap:wrap"><input style="flex:2;min-width:140px" data-bind="chost.host" value="${esc((s.chost && s.chost.host) || "")}" placeholder="10.0.0.1" inputmode="decimal"><input style="flex:1;min-width:80px" data-bind="chost.port" value="${esc((s.chost && s.chost.port) || 18883)}" placeholder="18883" inputmode="numeric"><button class="btn pri sm" data-a="chost_save" ${this._busy.has("chost") ? "disabled" : ""}>${t.save}</button></div></div></details>
+<details class="sub-card" style="margin-top:10px"><summary><span>${esc(t.central_add_ip)}</span><span class="sp"></span>${icon("chevron-down", 16, "chev")}</summary><div class="sub-card-body"><div style="display:flex;gap:8px;flex-wrap:wrap"><input style="flex:2;min-width:140px" data-bind="chost.host" value="${esc(s.chost?.host || "")}" placeholder="10.0.0.1" inputmode="decimal"><input style="flex:1;min-width:80px" data-bind="chost.port" value="${esc(s.chost?.port || 18883)}" placeholder="18883" inputmode="numeric"><button class="btn pri sm" data-a="chost_save" ${this._busy.has("chost") ? "disabled" : ""}>${t.save}</button></div></div></details>
 </div></div>
 ${this._centralSshCard(h)}
 <div class="card mt"><h2>${icon("router-wireless")}${t.hubs_gateways}<span class="sp"></span><button class="btn pri sm" data-a="nav" data-p="root">${icon("plus", 16)}${t.add_gateway}</button></h2>
-${(h.gateways || []).length ? h.gateways.map((g) => hubRow("router-wireless", g.name || g.model || g.host, `<code>${esc(g.host)}</code> · ${esc(g.model || "")} · ${g.rooted ? `<span class="ok">${t.rooted}</span>` : t.not_rooted}${g.devices != null ? ` · ${g.devices} ${t.devices}` : ""}`, g.state, g.rooted ? `<span class="acts" style="gap:4px"><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="pair">${t.gw_pair}</button><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="force_pair">${t.gw_force_pair}</button><button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="parent_scan">${t.gw_parent_scan}</button></span>` : "")).join("") : `<div class="empty" style="padding:20px">${icon("router-wireless", 36)}<p>${t.hub_not_found}</p></div>`}
+${(h.gateways || []).length ? h.gateways.map((g) => hubRow("router-wireless", g.name || g.model || g.host, `<code>${esc(g.host)}</code> · ${esc(g.model || "")} · ${g.rooted ? `<span class="ok">${t.rooted}</span>` : t.not_rooted}${g.devices != null ? ` · ${g.devices} ${t.devices}` : ""}`, g.state, g.rooted ? `<span class="acts" style="gap:4px">${["pair", "force_pair", "parent_scan"].map((a) => `<button class="btn sm" data-a="gw_ctl" data-host="${esc(g.host)}" data-act="${a}">${t["gw_" + a]}</button>`).join("")}</span>` : "")).join("") : `<div class="empty" style="padding:20px">${icon("router-wireless", 36)}<p>${t.hub_not_found}</p></div>`}
 ${s.gwCtl ? `<div class="banner" style="margin-top:12px;align-items:flex-start">${icon("information-outline")}<div style="flex:1"><b>${esc(s.gwCtl.host)} · ${esc(t["gw_" + s.gwCtl.action] || s.gwCtl.action)}</b>${s.gwCtl.plan?.warning ? `<p class="muted" style="margin:4px 0">${esc(s.gwCtl.plan.warning)}</p>` : ""}<ul style="margin:6px 0;padding-left:18px">${(s.gwCtl.plan?.steps || []).map((st) => `<li>${esc(st.summary)}</li>`).join("")}</ul><div class="acts" style="margin-top:8px"><button class="btn pri sm" data-a="gw_ctl_run">${t.gw_confirm_run}</button><button class="btn sm" data-a="gw_ctl_close">${t.cancel}</button></div></div></div>` : ""}
 </div>
-${(h.aqara || []).length ? `<div class="card mt"><h2>${icon("router-wireless")}Aqara</h2>${h.aqara.map((a) => hubRow("router-wireless", a.name || a.model || a.host, `<code>${esc(a.host)}</code> · ${esc(a.model || "")} · ${esc(a.source)}${a.paths.length ? ` · ${esc(a.paths.join(", "))}` : ` · ${esc(a.needs === "root" ? t.not_rooted : "cloud")}`}`, a.running ? "connected" : "idle")).join("")}</div>` : ""}`;
+${(h.aqara || []).length ? `<div class="card mt"><h2>${icon("router-wireless")}Aqara</h2>${h.aqara.map((a) => hubRow("router-wireless", a.name || a.model || a.host, `<code>${esc(a.host)}</code> · ${esc(a.model || "")} · ${esc(a.source)}${a.paths.length ? ` · ${esc(a.paths.join(", "))}` : ` · ${esc(a.needs === "root" ? t.not_rooted : "cloud")}`}`, a.running ? "connected" : "idle")).join("")}</div>` : ""}
+${this._zhonghongCard()}`;
+}
+_zhCfg() {
+const s = this._s, hz = s.status?.hubs?.zhonghong || {}, so = s.settings || {}, d = s.zhDraft || {}, g = (k, v) => d[k] ?? hz[k] ?? so["zhonghong_" + k] ?? v;
+return { hz, en: g("enabled", true) !== false, saved: String(hz.host ?? so.zhonghong_host ?? ""), host: String(g("host", "")), tr: g("transport", "udp"), port: Math.max(0, +g("port", 0) || 0), gw: Math.max(0, +g("gateway_addr", 0) || 0) };
+}
+_zhonghongCard() {
+const t = this.t, zh = this._effLang().startsWith("zh"), z = this._zhCfg(), hz = z.hz, busy = this._busy.has("zh");
+const zt = (this._s.status?.transports || []).find((x) => String(x.name || "").startsWith("zhonghong:"));
+const ep = z.port || (z.tr === (hz.transport || "udp") && hz.eff_port) || (z.tr === "tcp" ? 9999 : 43708), raw = hz.state || zt?.state || "connecting";
+const conn = z.en && !!(hz.connected || hz.state === "connected" || zt?.state === "connected"), rtt = hz.rtt_ms ?? zt?.rtt_ms, units = hz.units ?? zt?.devices;
+const [cls, txt] = !z.en ? ["", zh ? "已禁用" : t.state_disabled] : !z.saved ? ["", zh ? "未配置" : "Unconfigured"] : conn ? ["ok", t.state_connected] : [this._stateCls(raw), this._stateLabel(raw)];
+const fld = (l, b) => `<label class="field"><span>${l}</span>${b}</label>`;
+return `<article class="card mt"><h2>${icon("air-conditioner")}${zh ? "中弘/中宏中央空调网关" : "ZhongHong VRF Gateway"}<span class="sp"></span><span class="pill"><code>${z.tr === "tcp" ? "TCP" : "UDP"} :${ep}</code></span>${rtt != null ? `<span class="pill num ${this._latCls(rtt)}">${fmtMs(rtt)} ${t.ms}</span>` : ""}${units ? `<span class="pill num">${units} ${t.devices}</span>` : ""}<span class="pill ${cls}"><span class="dot"></span>${esc(txt)}</span><button class="tog ${z.en ? "on" : ""}" aria-pressed="${z.en}" data-a="set_toggle" data-key="zhonghong_enabled" title="${t.enabled}"></button></h2><div class="form-grid">${fld(esc(t.hub_host), `<input data-bind="zh.host" data-enter="zh_save" value="${esc(z.host)}" placeholder="10.0.0.9">`)}${fld(esc(t.protocol), `<select data-bind="zh.transport"><option value="udp" ${z.tr === "udp" ? "selected" : ""}>UDP :43708</option><option value="tcp" ${z.tr === "tcp" ? "selected" : ""}>TCP :9999</option></select>`)}${fld(zh ? "端口 (0 = 默认)" : "Port (0 = default)", `<input type="number" min="0" max="65535" data-bind="zh.port" value="${z.port}">`)}${fld(zh ? "网关编号 (0 = 自动)" : "Gateway (0 = auto)", `<input type="number" min="0" max="255" data-bind="zh.gateway_addr" value="${z.gw}">`)}</div><div class="card-foot"><span class="sp"></span><button class="btn pri sm" data-a="zh_save" ${busy ? "disabled" : ""}>${busy ? icon("refresh", 16, "spin") : ""}${esc(t.save)}</button></div></article>`;
 }
   _centralSshCard(h) {
-    const t = this.t, s = this._s, c = this._ensureCssh(), busy = this._busy.has("cssh"), pr = s.csshProbe;
-    const saved = (h && h.central_ssh) || {};
-    const spin = busy ? icon("refresh", 16, "spin") : "";
-    const hostOk = !!String(c.host || "").trim();
-    const advOpen = s.csshAdv != null ? s.csshAdv : (c.mode !== "lan_direct" || !saved.enabled);
-    const activePort = saved.mode === "lan_direct" ? (saved.lan_port || 18889) : (saved.port || 22);
-    return `<article class="card mt">
-<h2>${icon("flash")}${esc(t.ssh_title)}<span class="sp"></span>
-${saved.enabled ? `<span class="pill ok"><span class="dot" aria-hidden="true"></span>${esc(this._chLabel(saved.mode))}</span>` : `<span class="pill"><span class="dot" aria-hidden="true"></span>${esc(t.state_disabled)}</span>`}
+const t = this.t, s = this._s, c = this._ensureCssh(), busy = this._busy.has("cssh"), pr = s.csshProbe, saved = h?.central_ssh || {};
+const spin = busy ? icon("refresh", 16, "spin") : "", hostOk = !!String(c.host || "").trim();
+const advOpen = s.csshAdv ?? (c.mode !== "lan_direct" || !saved.enabled), activePort = saved.mode === "lan_direct" ? (saved.lan_port || 18889) : (saved.port || 22);
+const noAuto = 'autocorrect="off" autocapitalize="none" spellcheck="false"';
+return `<article class="card mt"><h2>${icon("flash")}${esc(t.ssh_title)}<span class="sp"></span>
+${saved.enabled ? `<span class="pill ok"><span class="dot"></span>${esc(this._chLabel(saved.mode))}</span>` : `<span class="pill"><span class="dot"></span>${esc(t.state_disabled)}</span>`}
 ${saved.host ? `<span class="pill"><code>${esc(saved.host)}:${esc(activePort)}</code></span>` : ""}</h2>
 <p class="muted" style="margin:0 0 14px;font-size:13px">${esc(t.ssh_hint)}</p>
-<fieldset class="mode-fs"><legend>${esc(t.ssh_mode)}</legend>
-<div class="mode-grid">
+<fieldset class="mode-fs"><legend>${esc(t.ssh_mode)}</legend><div class="mode-grid">
 <label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="lan_direct" ${c.mode === "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_lan_direct)}<span class="pill pri">${esc(t.ssh_rec)}</span></b><small>${esc(t.ssh_mode_direct)}</small></div></label>
 <label class="mode-card"><input type="radio" name="cssh-mode" data-bind="cssh.mode" value="ssh_tunnel" ${c.mode !== "lan_direct" ? "checked" : ""}><div class="mc-body"><b>${esc(t.ch_ssh_tunnel)}</b><small>${esc(t.ssh_mode_tunnel)}</small></div></label>
 </div></fieldset>
-<fieldset class="fg-fs"><legend>${esc(t.ssh_target)}</legend>
-<div class="form-grid">
-<label class="field span2"><span>${esc(t.hub_host)}</span><input data-bind="cssh.host" data-enter="cssh_probe" value="${esc(c.host)}" placeholder="10.0.0.1" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="decimal"></label>
+<fieldset class="fg-fs"><legend>${esc(t.ssh_target)}</legend><div class="form-grid">
+<label class="field span2"><span>${esc(t.hub_host)}</span><input data-bind="cssh.host" data-enter="cssh_probe" value="${esc(c.host)}" placeholder="10.0.0.1" autocomplete="off" ${noAuto} inputmode="decimal"></label>
 <label class="field"><span>${esc(t.ssh_lan_port)}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.lan_port" value="${esc(c.lan_port ?? 18889)}" placeholder="18889"></label>
 <label class="field"><span>${esc(t.ssh_port)}</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-bind="cssh.port" value="${esc(c.port ?? 22)}" placeholder="22"></label>
 </div></fieldset>
 <details class="sub-card" data-bind="cssh.adv" ${advOpen ? "open" : ""}>
 <summary>${icon("shield-key-outline", 16)}<span>${esc(t.ssh_adv)}</span>${c.has_password ? `<span class="pill ok">${esc(t.ssh_pwd_saved)}</span>` : ""}<span class="sp"></span>${icon("chevron-down", 18, "chev")}</summary>
-<div class="sub-card-body">
-<div class="form-grid">
-<label class="field"><span>${esc(t.ssh_user)}</span><input data-bind="cssh.user" value="${esc(c.user)}" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+<div class="sub-card-body"><div class="form-grid">
+<label class="field"><span>${esc(t.ssh_user)}</span><input data-bind="cssh.user" value="${esc(c.user)}" autocomplete="username" ${noAuto}></label>
 <label class="field"><span>${esc(t.ssh_pass)}</span><div class="pwd-wrap"><input type="${s.csshShowPwd ? "text" : "password"}" data-bind="cssh.password" value="${esc(c.password)}" placeholder="${c.has_password ? "***" : ""}" autocomplete="new-password"><button type="button" class="btn sm pwd-btn" data-a="cssh_pwd_vis" aria-pressed="${!!s.csshShowPwd}">${esc(s.csshShowPwd ? t.hide : t.show)}</button></div></label>
-<label class="field span2"><span>${esc(t.ssh_key)}</span><input data-bind="cssh.key_path" value="${esc(c.key_path)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+<label class="field span2"><span>${esc(t.ssh_key)}</span><input data-bind="cssh.key_path" value="${esc(c.key_path)}" placeholder="~/.ssh/id_ed25519" autocomplete="off" ${noAuto}></label>
 </div>
 <label class="tog-row"><input type="checkbox" switch role="switch" class="sw" data-bind="cssh.plaintext" ${c.plaintext !== false ? "checked" : ""}><span>${esc(t.ssh_plaintext)}</span></label>
 </div></details>
@@ -1392,29 +1410,29 @@ if (sec < 3600) return `${Math.round(sec / 60)} ${t.ago_m}`;
 return `${Math.round(sec / 3600)} ${t.ago_h}`;
 }
 _p_ecosystems() {
-const s = this._s, m = this._mods && this._mods.ecosystems;
+const s = this._s, m = this._mods?.ecosystems;
 if (!m || !s.eco) return this._loading();
 return m.renderEcosystems({
 data: s.eco, busy: this._busy, esc, icon, espDraft: s.espDraft,
-draft: s.lazyDraft && s.lazyDraft.ecosystems, haierProbe: s.haierProbe,
+draft: s.lazyDraft?.ecosystems, haierProbe: s.haierProbe,
 protoProbe: s.protoProbe || {}, ecoTab: s.ecoTab || "",
 lang: this._effLang(),
 });
 }
 _lazyView(mod, key) {
-const s = this._s, m = this._mods && this._mods[mod];
+const s = this._s, m = this._mods?.[mod];
 if (!m || !s[key]) return this._loading();
-return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft[mod], lang: this._effLang() });
+return m.render({ data: s[key], busy: this._busy, esc, icon, draft: s.lazyDraft?.[mod], lang: this._effLang() });
 }
 _p_energy() { return this._lazyView("energy", "energy"); }
 _p_customizes() { return this._lazyView("customizes", "customizes"); }
 _p_migrate() { return this._lazyView("migration", "migration"); }
 _p_ai() {
-const s = this._s, m = this._mods && this._mods.ai;
-if (!m || !s.ai || !s.ai.st) return this._loading();
+const s = this._s, m = this._mods?.ai;
+if (!m || !s.ai?.st) return this._loading();
 const rooms = {};
 for (const d of s.devices || []) if (d.room) rooms[d.did] = d.room;
-return m.render({ data: s.ai, busy: this._busy, esc, icon, draft: s.lazyDraft && s.lazyDraft.ai, lang: this._effLang(), rooms });
+return m.render({ data: s.ai, busy: this._busy, esc, icon, draft: s.lazyDraft?.ai, lang: this._effLang(), rooms });
 }
 _p_keys() {
 const t = this.t, s = this._s;
@@ -1444,22 +1462,20 @@ return `<div class="toolbar"><select data-bind="logLevel" title="${t.logs_level}
 _p_settings() {
 const t = this.t, s = this._s, so = s.settings, lang = this._effLang();
 if (!so) return this._loading();
-const sections = {};
-for (const f of s.schema) (sections[f.section || "general"] = sections[f.section || "general"] || []).push(f);
-const dirty = Object.keys(s.draft).length;
+const sections = {}, dirty = Object.keys(s.draft).length;
+for (const f of s.schema) (sections[f.section || "general"] ||= []).push(f);
 const field = (f) => {
 const v = f.key in s.draft ? s.draft[f.key] : so[f.key] ?? f.default;
-const label = (f.label && (f.label[lang] || f.label.en || f.label.zh)) || f.key;
-const help = f.help && (f.help[lang] || f.help.en || f.help.zh);
+const label = f.label?.[lang] || f.label?.en || f.label?.zh || f.key, help = f.help?.[lang] || f.help?.en || f.help?.zh;
 let input;
 if (f.type === "bool") input = `<input type="checkbox" data-bind="set.${f.key}" ${v ? "checked" : ""} style="width:20px;height:20px;min-height:0;accent-color:var(--uh-pri)">`;
-else if (f.type === "select") input = `<select data-bind="set.${f.key}">${(f.options || []).map((o) => { const ov = typeof o === "object" ? o.value : o, ol = typeof o === "object" ? (o.label && (o.label[lang] || o.label.en)) || o.value : o; return `<option value="${esc(ov)}" ${String(ov) === String(v) ? "selected" : ""}>${esc(ol)}</option>`; }).join("")}</select>`;
+else if (f.type === "select") input = `<select data-bind="set.${f.key}">${(f.options || []).map((o) => { const ov = typeof o === "object" ? o.value : o, ol = typeof o === "object" ? o.label?.[lang] || o.label?.en || o.value : o; return `<option value="${esc(ov)}" ${String(ov) === String(v) ? "selected" : ""}>${esc(ol)}</option>`; }).join("")}</select>`;
 else input = `<input type="${f.type === "int" || f.type === "float" ? "number" : f.secret ? "password" : "text"}" data-bind="set.${f.key}" value="${esc(v ?? "")}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.type === "float" ? 'step="any"' : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""} autocomplete="off">`;
 const isDef = JSON.stringify(v) === JSON.stringify(f.default);
 return `<div class="set"><div><b>${esc(label)}${f.key in s.draft ? ' <span class="dirty">●</span>' : ""}</b>${help ? `<small>${esc(help)}</small>` : ""}</div><div>${input}</div>
 <button class="ib" data-a="set_default" data-key="${f.key}" title="${t.reset_default}: ${esc(JSON.stringify(f.default))}" ${isDef ? 'style="visibility:hidden"' : ""}>${icon("refresh", 18)}</button></div>`;
 };
-const secTitle = (k) => { const f = s.schema.find((x) => (x.section || "general") === k && x.section_label); return (f && (f.section_label[lang] || f.section_label.en)) || k; };
+const secTitle = (k) => { const f = s.schema.find((x) => (x.section || "general") === k && x.section_label); return f?.section_label[lang] || f?.section_label.en || k; };
 return `<div class="banner">${icon("information-outline")}<div>${t.settings_hint}</div></div>
 <div class="grid" style="grid-template-columns:1fr">
 ${Object.entries(sections).map(([k, fs]) => `<div class="card"><h2>${esc(secTitle(k))}</h2>${fs.map(field).join("")}</div>`).join("")}

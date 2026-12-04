@@ -114,16 +114,40 @@ def parse_did(did: str) -> tuple[str, int, int] | None:
     return key, out, ind
 
 
+_ROOM_SUFFIXES = ("中央空调", "风管机", "内机", "空调")
+_GENERIC_PREFIXES = ("中弘", "中宏", "zhonghong", "空调")
+
+
 def unit_name(outdoor: int, indoor: int) -> str:
     return f"空调 {outdoor}-{indoor}"
 
 
+def _infer_room(name: str) -> str:
+    """Extract room prefix from unit names like ``餐厅空调`` or ``客厅中央空调``."""
+    s = (name or "").strip()
+    for suf in _ROOM_SUFFIXES:
+        if s.endswith(suf):
+            pre = s[: -len(suf)].strip(" -_·/")
+            if not pre or pre.lower().startswith(_GENERIC_PREFIXES):
+                return ""
+            if all(c.isdigit() or c in " -_" for c in pre):
+                return ""
+            return pre
+    return ""
+
+
 def device_info(gateway_key: str, outdoor: int, indoor: int, *, host: str = "",
-                parent: str | None = None, name: str = "") -> DeviceInfo:
+                parent: str | None = None, name: str = "", room: str = "") -> DeviceInfo:
+    rm = (room or "").strip() or _infer_room(name)
+    extra: dict[str, Any] = {
+        "zhonghong_addr": f"{outdoor}-{indoor}",
+        "manufacturer": "ZhongHong",
+    }
+    if rm:
+        extra["room"] = rm
     return DeviceInfo(did=make_did(gateway_key, outdoor, indoor), model=MODEL,
                       name=name or unit_name(outdoor, indoor), urn=URN, ip=host or None,
-                      parent_did=parent, protocol="zhonghong",
-                      extra={"zhonghong_addr": f"{outdoor}-{indoor}"})
+                      parent_did=parent, protocol="zhonghong", extra=extra)
 
 
 # ------------------------------------------------------------------ values

@@ -45,6 +45,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 const TRANSPORTS = [
   { name: "xiaomihub", label: "xiaomihub", kind: "xiaomihub", state: "connected", connected: true, rtt_ms: 6.2, errors: 0, base: 6 },
+  { name: "zhonghong:10.0.0.9:43708", label: "ZhongHong VRF", kind: "miio_lan", state: "connected", connected: true, rtt_ms: 0.8, errors: 0, base: 0.8 },
   { name: "gateway_root:10.0.0.20", label: "多模网关 (root)", kind: "gateway_root", state: "connected", connected: true, rtt_ms: 11.5, errors: 0, base: 11 },
   { name: "central_mips", label: "米家中枢网关", kind: "central_mips", state: "connected", connected: true, rtt_ms: 18.4, errors: 1, base: 18 },
   { name: "miio_lan", label: "miio LAN", kind: "miio_lan", state: "connected", connected: true, rtt_ms: 24.0, errors: 3, base: 24, last_error: "timeout 10.0.0.57" },
@@ -98,6 +99,8 @@ const DEVICES = [
   D("100013", "书房台灯", "philips.light.lite", "书房", "mesh", "xiaomihub", 6.5, [ent("light", "台灯", "on", { brightness: 90 })], { mac: "50:EC:00:00:00:03", bindkey: "set", bindkey_source: "cloud" }),
   D("100014", "花园温度计", "cgllc.sensor_ht.qpg1", null, "ble", null, null, [ent("sensor", "温度", "unknown", { unit_of_measurement: "°C" }, { device_class: "temperature" })], { online: false, mac: "58:2D:00:00:00:04", bindkey: "missing" }),
   D("100015", "多模网关", "lumi.gateway.mcn001", "书房", "wifi", "gateway_root:10.0.0.20", 9.1, [ent("sensor", "子设备", "6")], { ip: "10.0.0.20" }),
+  D("zhonghong:10.0.0.9_0:1-1", "餐厅空调", "zhonghong.vrf.indoor", "餐厅", "zhonghong", "zhonghong:10.0.0.9:43708", 0.8, [ent("climate", "餐厅空调", "cool", { current_temperature: 26, temperature: 24, fan_mode: "Auto" })], { ip: "10.0.0.9" }),
+  D("zhonghong:10.0.0.9_0:1-2", "主卧空调", "zhonghong.vrf.indoor", "卧室", "zhonghong", "zhonghong:10.0.0.9:43708", 0.8, [ent("climate", "主卧空调", "off", { current_temperature: 25, temperature: 26, fan_mode: "Auto" })], { ip: "10.0.0.9" }),
 ];
 
 // demo.html?devices=500 adds copies of the sample devices (new ids, names, rooms and entities) for load tests
@@ -117,6 +120,7 @@ for (const d of DEVICES) for (const e of d.entities) { states[e.entity_id] = { e
 let options = {
   xiaomihub_enabled: true, central_enabled: true, cloud_enabled: true, miio_lan_enabled: true, ble_enabled: true,
   xiaomihub_host: "", poll_interval: 30, hedge_after_ms: 150, prefer_local: true, log_level: "INFO", ble_bindkeys: {},
+  zhonghong_enabled: true, zhonghong_host: "10.0.0.9", zhonghong_transport: "udp", zhonghong_port: 0, zhonghong_gateway_addr: 0,
 };
 const L = (zh, en) => ({ zh, en });
 const SCHEMA = [
@@ -147,6 +151,7 @@ const status = () => ({
     central: [{ did: "central-1", name: "米家中枢网关", host: "10.0.0.8", state: options.central_enabled ? "connected" : "disabled", channel: centralSsh.enabled ? centralSsh.mode : "mtls", rtt_ms: 18.4, devices: 2 }],
     central_ssh: { ...centralSsh },
     gateways: [{ host: "10.0.0.20", name: "多模网关", model: "lumi.gateway.mcn001", rooted: true, state: "connected", devices: 4 }],
+    zhonghong: { enabled: options.zhonghong_enabled !== false, host: options.zhonghong_host || "", transport: options.zhonghong_transport || "udp", port: options.zhonghong_port || 0, eff_port: (options.zhonghong_port || 0) || (options.zhonghong_transport === "tcp" ? 9999 : 43708), gateway_addr: options.zhonghong_gateway_addr || 0, state: options.zhonghong_enabled === false ? "disabled" : options.zhonghong_host ? "connected" : "idle", connected: options.zhonghong_enabled !== false && !!options.zhonghong_host, rtt_ms: options.zhonghong_host ? 0.8 : null, units: options.zhonghong_host ? 2 : 0 },
   },
 });
 let cloudState = { logged_in: qs.get("cloud") !== "0", user: "demo-user (1234****)", region: "cn", devices: 15, last_sync: now() - 420, methods: ["qr", "oauth"] };
@@ -305,7 +310,7 @@ const HANDLERS = {
   "unihome/filters_preview": (m) => fltPreview(m.filters),
   "unihome/filters_set": (m) => { filters = JSON.parse(JSON.stringify(m.filters)); return { filters, preview: fltPreview(filters) }; },
   "unihome/status": () => status(),
-  "unihome/devices": () => ({ devices: JSON.parse(JSON.stringify(DEVICES)), rooms: ["客厅", "卧室", "书房", "走廊", "玄关"] }),
+  "unihome/devices": () => ({ devices: JSON.parse(JSON.stringify(DEVICES)), rooms: ["客厅", "餐厅", "卧室", "书房", "走廊", "玄关"] }),
   "unihome/settings_get": () => ({ options: { ...options }, schema: SCHEMA }),
   "unihome/settings_set": (m) => { options = { ...options, ...m.options }; return { options: { ...options } }; },
   "unihome/logs": (m) => ({ lines: logs.slice(-(m.limit || 500)) }),

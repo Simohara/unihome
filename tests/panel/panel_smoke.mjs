@@ -660,6 +660,64 @@ try {
   assert.match(delaySensZh, /15 分钟/);
   const delaySetEn = Dev.renderDeviceDialog({ dev: delayDev, panel: el, esc: P.esc, icon: P.icon, sparkline: P.sparkline, localityOf: P.localityOf, deviceType: P.deviceType, deviceIcon: P.deviceIcon, KIND_ICONS: P.KIND_ICONS, lang: "en", tab: "settings", draft: {}, busy: new Set() });
   assert.match(delaySetEn, /15 min/);
+
+  // r14-zhonghong-hub-rooms: PATH_ZH.zhonghong, climate off-card subtitle, ZhongHong VRF Gateway card in _p_hubs()
+  el._s.langPref = "zh";
+  assert.equal(el._pathLabel("zhonghong:10.0.0.9:43708"), "中弘空调网关 · 10.0.0.9:43708");
+  const acDev = {
+    did: "zh_1_1", name: "餐厅空调", model: "zhonghong.vrf.indoor", room: "餐厅", protocol: "zhonghong",
+    online: true, path: "zhonghong:10.0.0.9:43708", kind: "miio_lan",
+    entities: [{ key: "climate_2", platform: "climate", name: "餐厅空调", primary: true, entity_id: "climate.zh_1_1" }],
+  };
+  hass.states["climate.zh_1_1"] = { state: "off", attributes: { temperature: 26, current_temperature: 25 } };
+  const acOffCard = el._devCard(acDev);
+  assert.match(acOffCard, /<span>空调<\/span><span class="badge local"/);
+  assert.doesNotMatch(acOffCard, /26°/);
+  hass.states["climate.zh_1_1"] = { state: "cool", attributes: { temperature: 24.4, current_temperature: 26 } };
+  const acOnCard = el._devCard(acDev);
+  assert.match(acOnCard, /<span>空调 · 24°<\/span><span class="badge local"/);
+
+  // _p_hubs() ZhongHong card: unconfigured -> settings fallback -> connected -> disabled -> zh_save
+  el._s.status.hubs = { xiaomihub: { found: true, host: "10.0.0.5", state: "connected" }, central: [], gateways: [] };
+  el._s.settings = { zhonghong_enabled: true, zhonghong_host: "", zhonghong_transport: "udp", zhonghong_port: 0, zhonghong_gateway_addr: 0 };
+  el._s.zhDraft = null;
+  let zhHubHtml = el._p_hubs();
+  assert.match(zhHubHtml, /中弘\/中宏中央空调网关/);
+  assert.match(zhHubHtml, /未配置/);
+  assert.match(zhHubHtml, /UDP :43708/);
+  assert.match(zhHubHtml, /placeholder="10\.0\.0\.9"/);
+
+  el._s.settings.zhonghong_enabled = false;
+  assert.match(el._p_hubs(), /已禁用/);
+
+  el._s.status.hubs.zhonghong = {
+    enabled: true, host: "10.0.0.9", transport: "udp", port: 0, eff_port: 43708, gateway_addr: 0,
+    state: "connected", connected: true, rtt_ms: 0.8, units: 6,
+  };
+  zhHubHtml = el._p_hubs();
+  assert.match(zhHubHtml, /已连接/);
+  assert.match(zhHubHtml, /0\.8 毫秒/);
+  assert.match(zhHubHtml, /6 设备/);
+  el._s.langPref = "en";
+  assert.match(el._p_hubs(), /ZhongHong VRF Gateway/);
+
+  el._onInput({ target: { dataset: { bind: "zh.host" }, value: " 10.0.0.19 " } });
+  el._onChange({ target: { dataset: { bind: "zh.transport" }, value: "tcp" } });
+  el._onInput({ target: { dataset: { bind: "zh.port" }, value: "9999" } });
+  el._onInput({ target: { dataset: { bind: "zh.gateway_addr" }, value: "1" } });
+  assert.match(el._p_hubs(), /TCP :9999/);
+  sentMsgs.length = 0;
+  await el._act("zh_save", { dataset: {} });
+  const zhSaveMsg = sentMsgs.find((m) => m.type === "unihome/settings_set");
+  assert.deepEqual(zhSaveMsg.options, {
+    zhonghong_enabled: true,
+    zhonghong_host: "10.0.0.19",
+    zhonghong_transport: "tcp",
+    zhonghong_port: 9999,
+    zhonghong_gateway_addr: 1,
+  });
+  assert.ok(sentMsgs.some((m) => m.type === "unihome/settings_get"), "zh_save refreshes settings");
+  assert.ok(sentMsgs.some((m) => m.type === "unihome/status"), "zh_save refreshes status");
 }
 
 console.log("panel smoke ok");

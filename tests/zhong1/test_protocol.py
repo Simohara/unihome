@@ -196,3 +196,49 @@ def test_converter_decode_and_encode() -> None:
         conv.encode_get("x", [])
     with pytest.raises(ValueError):
         conv.encode_action(None)  # type: ignore[arg-type]
+
+
+def test_infer_room_and_device_info_metadata() -> None:
+    for raw, want in (
+        ("餐厅空调", "餐厅"),
+        ("书房空调", "书房"),
+        ("客厅空调", "客厅"),
+        ("客厅中央空调", "客厅"),
+        ("主卧空调", "主卧"),
+        ("儿童房空调", "儿童房"),
+        ("次卧空调", "次卧"),
+        ("主卧风管机", "主卧"),
+        ("次卧内机", "次卧"),
+        ("2楼空调", "2楼"),
+    ):
+        assert C._infer_room(raw) == want
+    for generic in (
+        "",
+        "空调",
+        "中央空调",
+        "空调 1-2",
+        "1-2空调",
+        "中弘空调",
+        "中宏中央空调",
+        "ZhongHong 空调",
+        "zhonghong内机",
+        "空调内机",
+    ):
+        assert C._infer_room(generic) == ""
+
+    plain = C.device_info("gw", 1, 2)
+    assert plain.extra == {"zhonghong_addr": "1-2", "manufacturer": "ZhongHong"}
+
+    inferred = C.device_info("gw", 1, 3, name="餐厅空调")
+    assert inferred.extra == {
+        "zhonghong_addr": "1-3",
+        "manufacturer": "ZhongHong",
+        "room": "餐厅",
+    }
+
+    explicit = C.device_info("gw", 1, 4, name="餐厅空调", room="客餐厅")
+    assert explicit.extra == {
+        "zhonghong_addr": "1-4",
+        "manufacturer": "ZhongHong",
+        "room": "客餐厅",
+    }

@@ -57,7 +57,9 @@ def test_builder_needs_a_host_and_validates() -> None:
     rep = build_platform_transports(
         reg, {"zhonghong": {"transports": {"tcp": [{"host": " 192.0.2.9 ", "gateway_addr": 2,
                                                    "units": ["1-1", {"outdoor": 1, "indoor": 2,
-                                                                     "name": "卧室"},
+                                                                     "name": "卧室空调"},
+                                                             {"outdoor": 1, "indoor": 3,
+                                                              "name": "Unit 3", "room": "书房"},
                                                              "x", {"outdoor": "a"}],
                                                    "probe_interval": 90}]}}},
         EventBus(), {"spec_loader": loader})
@@ -66,7 +68,10 @@ def test_builder_needs_a_host_and_validates() -> None:
     assert isinstance(t, ZhongHongTransport)
     assert (t.cfg.host, t.cfg.port, t.cfg.gateway_addr, t.cfg.transport, t.cfg.probe_interval) == (
         "192.0.2.9", 9999, 2, "tcp", 90.0)
-    assert sorted(t._units) == [(1, 1), (1, 2)] and t._units[(1, 2)].info.name == "卧室"
+    assert sorted(t._units) == [(1, 1), (1, 2), (1, 3)]
+    assert t._units[(1, 1)].info.extra == {"zhonghong_addr": "1-1", "manufacturer": "ZhongHong"}
+    assert t._units[(1, 2)].info.name == "卧室空调" and t._units[(1, 2)].info.extra.get("room") == "卧室"
+    assert t._units[(1, 3)].info.extra.get("room") == "书房"
     assert t._spec_loader is loader
 
     rep_udp = build_platform_transports(
@@ -122,8 +127,8 @@ def test_panel_settings_section_round_trip_and_validation() -> None:
         "zhonghong_port",
         "zhonghong_gateway_addr",
     ]
-    assert fields[0]["section_label"]["zh"] == "ZhongHong 空调网关"
-    assert fields[0]["label"]["zh"] == "启用 ZhongHong 空调网关"
+    assert fields[0]["section_label"]["zh"] == "中弘/中宏中央空调网关"
+    assert fields[0]["label"]["zh"] == "启用中弘/中宏中央空调网关"
     assert {f["key"]: f["default"] for f in fields} == {
         "zhonghong_enabled": True,
         "zhonghong_host": "",
@@ -151,6 +156,79 @@ def test_panel_settings_section_round_trip_and_validation() -> None:
                 {"zhonghong_transport": "serial"}, {"zhonghong_enabled": "yes"}):
         with pytest.raises(S.SettingsError):
             S.apply_flat(bad, {})
+
+
+def test_zhonghong_hub_row_merges_options_and_live_transport() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.unihome.aqara import zhonghong_hub_row
+    from unihome.platforms.zhonghong import ZhongHongConfig
+
+    assert zhonghong_hub_row({}, []) == {
+        "enabled": True,
+        "host": "",
+        "transport": "udp",
+        "port": 0,
+        "eff_port": 43708,
+        "gateway_addr": 0,
+        "state": "idle",
+        "connected": False,
+        "rtt_ms": None,
+        "units": 0,
+    }
+    assert zhonghong_hub_row(
+        {"zhonghong": {"enabled": False, "host": "192.0.2.9", "transport": "tcp"}}, []
+    ) == {
+        "enabled": False,
+        "host": "192.0.2.9",
+        "transport": "tcp",
+        "port": 0,
+        "eff_port": 9999,
+        "gateway_addr": 0,
+        "state": "disabled",
+        "connected": False,
+        "rtt_ms": None,
+        "units": 0,
+    }
+
+    bus = EventBus()
+    tr = ZhongHongTransport(
+        bus,
+        ZhongHongConfig(host="192.0.2.9", port=43708, gateway_addr=0, transport="udp"),
+        units=[(1, 1, "客厅空调"), (1, 2, "主卧空调", "主卧")],
+    )
+    tr.health.state = "connected"
+    tr.health.connected = True
+    tr.health.rtt_ms_ewma = 0.84
+    row = zhonghong_hub_row(
+        {"zhonghong": {"host": "192.0.2.9", "transport": "udp"}},
+        [{"platform": "zhonghong", "transport": "udp", "host": "192.0.2.9"}],
+        [tr],
+    )
+    assert row == {
+        "enabled": True,
+        "host": "192.0.2.9",
+        "transport": "udp",
+        "port": 0,
+        "eff_port": 43708,
+        "gateway_addr": 0,
+        "state": "connected",
+        "connected": True,
+        "rtt_ms": 0.84,
+        "units": 2,
+    }
+
+    stub = SimpleNamespace(
+        snapshot=lambda: {
+            "host": "192.0.2.10",
+            "port": 9998,
+            "transport": "tcp",
+            "connected": True,
+            "rtt_ms": 1.25,
+            "units": 5,
+        }
+    )
+    assert zhonghong_hub_row({}, [], [("zhonghong:192.0.2.10:9998", stub)])["units"] == 5
 
 
 def test_package_has_no_lan_address_or_scanner() -> None:

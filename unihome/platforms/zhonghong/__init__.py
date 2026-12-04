@@ -54,20 +54,36 @@ _TIMING_KEYS = (
 )
 
 
-def _units(raw: Any) -> list[tuple[int, int, str]]:
-    """Optional pre-declared units ``[{"outdoor": 1, "indoor": 2, "name": ".."}, "1-3"]``."""
-    out: list[tuple[int, int, str]] = []
+def _units(raw: Any) -> list[tuple[int, int, str, str]]:
+    """Optional pre-declared units ``[{"outdoor": 1, "indoor": 2, "name": "..", "room": ".."}, "1-3"]``."""
+    out: list[tuple[int, int, str, str]] = []
     for item in raw or ():
         if isinstance(item, str):
             a, _, b = item.partition("-")
             if a.isdigit() and b.isdigit():
-                out.append((int(a), int(b), ""))
+                out.append((int(a), int(b), "", ""))
         elif isinstance(item, Mapping):
             try:
                 o, i = int(item["outdoor"]), int(item["indoor"])
             except (KeyError, TypeError, ValueError):
                 continue
-            out.append((o, i, str(item.get("name") or "")))
+            out.append((
+                o,
+                i,
+                str(item.get("name") or ""),
+                str(item.get("room") or ""),
+            ))
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            try:
+                o, i = int(item[0]), int(item[1])
+            except (TypeError, ValueError):
+                continue
+            out.append((
+                o,
+                i,
+                str(item[2] or "") if len(item) > 2 else "",
+                str(item[3] or "") if len(item) > 3 else "",
+            ))
     return [u for u in out if 0 <= u[0] <= 255 and 0 <= u[1] <= 255]
 
 

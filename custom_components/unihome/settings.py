@@ -54,7 +54,7 @@ _SECTIONS = {
     "entities": _all(_l("实体", "Entities"), "section.entities"),
     "general": _all(_l("常规", "General"), "section.general"),
     "ai": _all(_l("AI 控制", "AI control"), "section.ai"),
-    "zhonghong": _all(_l("ZhongHong 空调网关", "ZhongHong AC gateway"), "section.zhonghong"),
+    "zhonghong": _all(_l("中弘/中宏中央空调网关", "ZhongHong AC gateway"), "section.zhonghong"),
 }
 
 ZH_PORT, ZH_GW = 0, 0             # 0 = protocol default (UDP 43708 / TCP 9999), gw 0 on B17
@@ -182,7 +182,7 @@ SCHEMA: list[dict[str, Any]] = [
     _field("ai_steward_interval", "int", 900, "ai", _l("AI 管家间隔(秒)", "AI steward interval (s)"),
            _l("至少 300 秒", "At least 300 s"), min=300, max=86400),
     _field("zhonghong_enabled", "bool", True, "zhonghong",
-           _l("启用 ZhongHong 空调网关", "Use the ZhongHong gateway"),
+           _l("启用中弘/中宏中央空调网关", "Use the ZhongHong gateway"),
            _l("填写网关地址后生效;不扫描局域网", "Takes effect once an address is set; the LAN is never scanned")),
     _field("zhonghong_host", "str", "", "zhonghong", _l("网关地址", "Gateway address"),
            _l("手动填写网关 IP;留空 = 关闭", "Type the gateway IP; empty = off"), placeholder="10.0.0.9"),

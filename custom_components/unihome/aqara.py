@@ -16,7 +16,7 @@ offer the Aqara cloud are listed in the panel but build nothing.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 #: service types HA browses for us (also in manifest.json). ``_hap`` is left to HomeKit.
@@ -152,3 +152,115 @@ def hub_rows(options: Mapping[str, Any], built: list[Mapping[str, Any]]) -> list
              "paths": h["paths"], "running": h["host"] in running,
              "needs": "" if h["paths"] else ("root" if "rooted" in h["caps"] else "cloud")}
             for h in known_hubs(options)]
+
+
+def zhonghong_hub_row(
+    options: Mapping[str, Any],
+    built: list[Mapping[str, Any]],
+    transports: Iterable[Any] = (),
+) -> dict[str, Any]:
+    """Panel ``hubs.zhonghong``: configured VRF gateway options merged with any live transport."""
+    zh = options.get("zhonghong") if isinstance(options.get("zhonghong"), Mapping) else {}
+    enabled = zh.get("enabled") is not False
+    b_row = next(
+        (b for b in (built or ()) if isinstance(b, Mapping) and b.get("platform") == "zhonghong"),
+        None,
+    )
+    live: Any = None
+    snap: dict[str, Any] = {}
+    for item in transports or ():
+        t = item[1] if isinstance(item, tuple) and len(item) == 2 else item
+        iid = str(getattr(getattr(t, "health", None), "instance_id", "") or "")
+        snap_fn = getattr(t, "snapshot", None)
+        if iid.startswith("zhonghong:") or callable(snap_fn):
+            if callable(snap_fn):
+                try:
+                    res = snap_fn()
+                    if isinstance(res, Mapping):
+                        snap = dict(res)
+                except Exception:
+                    snap = {}
+            live = t
+            break
+    host = str(
+        zh.get("host")
+        or snap.get("host")
+        or (b_row.get("host") if b_row else "")
+        or ""
+    ).strip()
+    mode = str(
+        zh.get("transport")
+        or snap.get("transport")
+        or (b_row.get("transport") if b_row else "")
+        or "udp"
+    ).strip().lower()
+    if mode not in ("udp", "tcp"):
+        mode = "udp"
+    raw_port = zh.get("port")
+    try:
+        port = 0 if raw_port is None or isinstance(raw_port, bool) else int(raw_port)
+        if not 0 <= port <= 65535:
+            port = 0
+    except (TypeError, ValueError):
+        port = 0
+    default_port = 43708 if mode == "udp" else 9999
+    snap_port = snap.get("port")
+    eff_port = port or (
+        int(snap_port)
+        if isinstance(snap_port, int) and not isinstance(snap_port, bool) and snap_port > 0
+        else default_port
+    )
+    gw_raw = zh.get("gateway_addr")
+    try:
+        gateway_addr = 0 if gw_raw is None or isinstance(gw_raw, bool) else int(gw_raw)
+        if not 0 <= gateway_addr <= 255:
+            gateway_addr = 0
+    except (TypeError, ValueError):
+        gateway_addr = 0
+    health = getattr(live, "health", None) if live is not None else None
+    connected = bool(
+        enabled and (getattr(health, "connected", False) or snap.get("connected", False))
+    )
+    if not enabled:
+        state = "disabled"
+    elif not host:
+        state = "idle"
+    elif live is not None:
+        state = str(getattr(health, "state", "") or ("connected" if connected else "idle"))
+    elif b_row is not None:
+        state = str(b_row.get("state") or "connecting")
+    else:
+        state = "idle"
+    rtt_raw = getattr(health, "rtt_ms_ewma", None) if health is not None else None
+    if rtt_raw is None and live is not None:
+        rtt_raw = getattr(getattr(live, "client", None), "last_probe_rtt_ms", None)
+    if rtt_raw is None:
+        rtt_raw = snap.get("rtt_ms")
+    rtt_ms = (
+        round(float(rtt_raw), 2)
+        if isinstance(rtt_raw, (int, float)) and not isinstance(rtt_raw, bool)
+        else None
+    )
+    snap_units = snap.get("units")
+    if isinstance(snap_units, int) and not isinstance(snap_units, bool):
+        units = snap_units
+    elif live is not None and isinstance(getattr(live, "_units", None), Mapping):
+        units = len(live._units)
+    elif isinstance(zh.get("units"), (list, tuple)):
+        from unihome.platforms.zhonghong import _units
+
+        units = len(_units(zh.get("units")))
+    else:
+        units = 0
+    return {
+        "enabled": enabled,
+        "host": host,
+        "transport": mode,
+        "port": port,
+        "eff_port": eff_port,
+        "gateway_addr": gateway_addr,
+        "state": state,
+        "connected": connected,
+        "rtt_ms": rtt_ms,
+        "units": units,
+    }

@@ -48,7 +48,7 @@ class ZhongHongTransport(Transport):
     kind = TransportKind.MIIO_LAN
 
     def __init__(self, bus: EventBus, cfg: ZhongHongConfig, *,
-                 units: Sequence[tuple[int, int, str]] = (),
+                 units: Sequence[tuple[int, int, str] | tuple[int, int, str, str]] = (),
                  spec_loader: Any = None,
                  confirm_window: float = 8.0,
                  offline_grace: float = 30.0,
@@ -77,8 +77,10 @@ class ZhongHongTransport(Transport):
                 on_rtt=self._on_probe_rtt, clock=clock,
                 open_connection=open_connection,
             )
-        for out, ind, name in units:
-            self._unit(out, ind, name=name, announce=False)
+        for item in units:
+            out, ind, name = item[0], item[1], item[2]
+            room = item[3] if len(item) > 3 else ""
+            self._unit(out, ind, name=name, room=room, announce=False)
 
     # -------------------------------------------------------------- contract
 
@@ -297,12 +299,13 @@ class ZhongHongTransport(Transport):
 
     # -------------------------------------------------------------- units
 
-    def _unit(self, outdoor: int, indoor: int, *, name: str = "", announce: bool = True) -> _Unit:
+    def _unit(self, outdoor: int, indoor: int, *, name: str = "", room: str = "",
+              announce: bool = True) -> _Unit:
         addr = (outdoor, indoor)
         unit = self._units.get(addr)
         if unit is None:
             info = C.device_info(self.cfg.gateway_key, outdoor, indoor, host=self.cfg.host,
-                                 name=name)
+                                 name=name, room=room)
             unit = self._units[addr] = _Unit(info=info)
             self._by_did[info.did] = addr
             if announce:
