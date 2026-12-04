@@ -6,7 +6,13 @@ from typing import Any
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import (
+    const_role_method,
+    make_platform_setup,
+    role_bool_prop,
+    set_role_arg_method,
+)
+from .entity import UniHomeEntity
 
 
 def pct_from_speed(v: Any, lo: int, hi: int) -> int | None:
@@ -24,6 +30,11 @@ def speed_from_pct(pct: int, lo: int, hi: int) -> int:
 
 class UniHomeFan(UniHomeEntity, FanEntity):
     _enable_turn_on_off_backwards_compatibility = False
+
+    is_on = role_bool_prop("on")
+    oscillating = role_bool_prop("swing")
+    async_turn_off = const_role_method("on", False)
+    async_oscillate = set_role_arg_method("swing", "oscillating")
 
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
@@ -45,10 +56,6 @@ class UniHomeFan(UniHomeEntity, FanEntity):
         self._attr_supported_features = f
 
     @property
-    def is_on(self) -> bool | None:
-        return self.pv_bool("on")
-
-    @property
     def percentage(self) -> int | None:
         if not self._speed:
             return None
@@ -64,10 +71,6 @@ class UniHomeFan(UniHomeEntity, FanEntity):
     def preset_mode(self) -> str | None:
         return self.pv_describe(self._preset_role) if self._preset_role else None
 
-    @property
-    def oscillating(self) -> bool | None:
-        return self.pv_bool("swing")
-
     async def async_turn_on(self, percentage: int | None = None, preset_mode: str | None = None,
                             **kwargs: Any) -> None:
         values: dict[str, Any] = {"on": True}
@@ -80,18 +83,11 @@ class UniHomeFan(UniHomeEntity, FanEntity):
             values[self._preset_role] = self.lookup(self._preset_role, preset_mode)
         await self.async_set_roles(values)
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": False})
-
     async def async_set_percentage(self, percentage: int) -> None:
         await self.async_turn_on(percentage=percentage)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         await self.async_turn_on(preset_mode=preset_mode)
 
-    async def async_oscillate(self, oscillating: bool) -> None:
-        await self.async_set_roles({"swing": oscillating})
 
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "fan", UniHomeFan)
+async_setup_entry = make_platform_setup("fan", UniHomeFan)

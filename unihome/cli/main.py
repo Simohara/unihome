@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 import aiohttp
 
 from unihome.cli import migrate_cmd
-from unihome.cli._common import format_table
+from unihome.cli._common import emit_output, format_table
 from unihome.core.types import is_write_ok
 from unihome.daemon.config import ConfigError, default_path, load_config
 from unihome.daemon.http_api import is_loopback
@@ -107,7 +107,7 @@ async def _call(args: argparse.Namespace, method: str, path: str, *,
 
 
 def _print(args: argparse.Namespace, data: Any, table: str | None = None) -> None:
-    print(table if (table is not None and not args.json) else json.dumps(data, indent=2, ensure_ascii=False))
+    emit_output(args.json, data, table)
 
 
 def _fmt_devices(devs: list[dict[str, Any]]) -> str:

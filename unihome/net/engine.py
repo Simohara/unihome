@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 import re
 import socket
-import ssl
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from typing import Any, TypeVar
@@ -127,9 +126,9 @@ async def safe_close_writer(writer: asyncio.StreamWriter | None, *, timeout: flo
     """Close an ``asyncio.StreamWriter`` and wait for close, ignoring transport errors."""
     if writer is None:
         return
-    with contextlib.suppress(OSError, RuntimeError):
+    with contextlib.suppress(Exception):
         writer.close()
-    with contextlib.suppress(TimeoutError, OSError, ssl.SSLError, ConnectionError, RuntimeError):
+    with contextlib.suppress(Exception):
         await asyncio.wait_for(writer.wait_closed(), timeout)
 
 

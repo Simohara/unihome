@@ -1,12 +1,14 @@
-"""Shared CLI formatting and safe JSON file I/O helpers."""
+"""Shared CLI formatting, JSON output, collection, and safe JSON file I/O helpers."""
 from __future__ import annotations
 
 import json
 import os
 import secrets
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+_T = TypeVar("_T")
 
 
 def format_table(rows: Sequence[Sequence[str]]) -> str:
@@ -19,6 +21,41 @@ def format_table(rows: Sequence[Sequence[str]]) -> str:
         "  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip()
         for r in rows
     )
+
+
+def emit_output(as_json: bool, data: Any, text: str | None = None) -> None:
+    """Print *text* in human mode when provided, otherwise pretty UTF-8 JSON of *data*."""
+    print(text if (text is not None and not as_json) else json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def pick_attrs(obj: Any, fields: Sequence[str]) -> dict[str, Any]:
+    """Build a ``{field: getattr(obj, field)}`` dict for *fields*."""
+    return {name: getattr(obj, name) for name in fields}
+
+
+def dedup_lookup(ids: Iterable[str], table: Mapping[str, _T]) -> list[_T]:
+    """Return values from *table* in first-seen order of non-empty *ids*."""
+    seen: set[str] = set()
+    out: list[_T] = []
+    for item_id in ids:
+        if item_id and item_id not in seen and item_id in table:
+            seen.add(item_id)
+            out.append(table[item_id])
+    return out
+
+
+def merge_unique_sorted(left: Iterable[str] | None, right: Iterable[str] | None) -> list[str]:
+    """Return sorted union of two optional string iterables."""
+    return sorted(set(left or ()) | set(right or ()))
+
+
+def str_pairs(items: Any) -> list[tuple[str, str]]:
+    """Extract ``(str(a), str(b))`` pairs from registry list/tuple entries."""
+    return [
+        (str(pair[0]), str(pair[1]))
+        for pair in (items or ())
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2
+    ]
 
 
 def atomic_write_json(path: Path, data: Any, *, indent: int = 2, mode: int = 0o600) -> None:

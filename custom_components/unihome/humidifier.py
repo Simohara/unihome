@@ -1,18 +1,36 @@
 """Humidifier platform: humidifiers and dehumidifiers."""
 from __future__ import annotations
 
-from typing import Any
-
 from homeassistant.components.humidifier import (
     HumidifierDeviceClass,
     HumidifierEntity,
     HumidifierEntityFeature,
 )
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import (
+    const_role_method,
+    lookup_role_method,
+    make_platform_setup,
+    role_bool_prop,
+    role_describe_prop,
+    role_float_prop,
+    role_vlist_prop,
+    set_role_arg_method,
+)
+from .entity import UniHomeEntity
 
 
 class UniHomeHumidifier(UniHomeEntity, HumidifierEntity):
+    is_on = role_bool_prop("on")
+    target_humidity = role_float_prop("target_humidity")
+    current_humidity = role_float_prop("current_humidity")
+    available_modes = role_vlist_prop("mode")
+    mode = role_describe_prop("mode")
+    async_turn_on = const_role_method("on", True)
+    async_turn_off = const_role_method("on", False)
+    async_set_humidity = set_role_arg_method("target_humidity", "humidity", int)
+    async_set_mode = lookup_role_method("mode", "mode")
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         self._attr_device_class = (HumidifierDeviceClass.DEHUMIDIFIER if desc.device_class == "dehumidifier"
@@ -23,38 +41,5 @@ class UniHomeHumidifier(UniHomeEntity, HumidifierEntity):
         if self.vlist("mode"):
             self._attr_supported_features = HumidifierEntityFeature.MODES
 
-    @property
-    def is_on(self) -> bool | None:
-        return self.pv_bool("on")
 
-    @property
-    def target_humidity(self) -> float | None:
-        return self.pv_float("target_humidity")
-
-    @property
-    def current_humidity(self) -> float | None:
-        return self.pv_float("current_humidity")
-
-    @property
-    def available_modes(self) -> list[str] | None:
-        return self.vlist_descriptions("mode") or None
-
-    @property
-    def mode(self) -> str | None:
-        return self.pv_describe("mode")
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": True})
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": False})
-
-    async def async_set_humidity(self, humidity: int) -> None:
-        await self.async_set_roles({"target_humidity": int(humidity)})
-
-    async def async_set_mode(self, mode: str) -> None:
-        await self.async_set_roles({"mode": self.lookup("mode", mode)})
-
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "humidifier", UniHomeHumidifier)
+async_setup_entry = make_platform_setup("humidifier", UniHomeHumidifier)

@@ -1,0 +1,161 @@
+"""Shared declarative helpers for Home Assistant entity platform modules."""
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine, Iterable
+from typing import Any, TypeVar
+
+from .entity import EntityFactory, async_setup_platform_entities
+
+_F = TypeVar("_F")
+AsyncMethod = Callable[..., Coroutine[Any, Any, None]]
+
+
+def make_platform_setup(
+    platform: str,
+    factory: EntityFactory,
+    *,
+    esphome: bool = False,
+) -> Callable[[Any, Any, Any], Coroutine[Any, Any, None]]:
+    """Build the standard ``async_setup_entry`` coroutine function for *platform*."""
+
+    async def async_setup_entry(hass: Any, entry: Any, async_add_entities: Any) -> None:
+        await async_setup_platform_entities(
+            hass, entry, async_add_entities, platform, factory, esphome=esphome
+        )
+
+    return async_setup_entry
+
+
+def alias_legacy_temperature_props(entity_cls: type[Any], base_cls: type[Any]) -> None:
+    """Expose ``target_temperature`` / ``current_temperature`` on older HA releases."""
+    if not hasattr(base_cls, "native_current_temperature"):
+        entity_cls.target_temperature = entity_cls.native_target_temperature  # type: ignore[attr-defined]
+        entity_cls.current_temperature = entity_cls.native_current_temperature  # type: ignore[attr-defined]
+
+
+def action_feature_flags(entity: Any, base: _F, pairs: Iterable[tuple[str, _F]]) -> _F:
+    """OR feature flags for every ``(action_role, flag)`` supported by *entity*."""
+    flags: Any = base
+    for role, flag in pairs:
+        if entity.has_action(role):
+            flags |= flag
+    return flags
+
+
+def linear_scale(
+    v: Any,
+    src_lo: float,
+    src_hi: float,
+    dst_lo: float,
+    dst_hi: float,
+    *,
+    degenerate: float | None = None,
+) -> float | None:
+    """Linearly map *v* from ``[src_lo, src_hi]`` into ``[dst_lo, dst_hi]`` with clamping."""
+    if v is None:
+        return None
+    if src_hi <= src_lo:
+        return degenerate
+    clamped = max(src_lo, min(src_hi, float(v)))
+    out = dst_lo + (clamped - src_lo) * (dst_hi - dst_lo) / (src_hi - src_lo)
+    lo, hi = (dst_lo, dst_hi) if dst_lo <= dst_hi else (dst_hi, dst_lo)
+    return max(lo, min(hi, out))
+
+
+def role_float_prop(role: str = "value") -> property:
+    """Entity property reading *role* as ``float | None``."""
+    return property(lambda self: self.pv_float(role))
+
+
+def role_bool_prop(role: str = "value") -> property:
+    """Entity property reading *role* as ``bool | None``."""
+    return property(lambda self: self.pv_bool(role))
+
+
+def role_int_prop(role: str = "value") -> property:
+    """Entity property reading *role* as ``int | None``."""
+    return property(lambda self: None if (v := self.pv(role)) is None else int(v))
+
+
+def role_str_prop(role: str = "value") -> property:
+    """Entity property reading *role* as ``str | None``."""
+    return property(lambda self: None if (v := self.pv(role)) is None else str(v))
+
+
+def role_describe_prop(role: str = "value") -> property:
+    """Entity property describing the current value of *role* via its value list."""
+    return property(lambda self: self.pv_describe(role))
+
+
+def role_vlist_prop(role: str = "value", *, empty_none: bool = True) -> property:
+    """Entity property returning value-list descriptions for *role*."""
+    if empty_none:
+        return property(lambda self: self.vlist_descriptions(role) or None)
+    return property(lambda self: self.vlist_descriptions(role))
+
+
+def const_role_method(role: str, value: Any) -> AsyncMethod:
+    """Async entity method writing a constant *value* to *role*."""
+
+    async def _method(self: Any, **_kwargs: Any) -> None:
+        await self.async_set_roles({role: value})
+
+    return _method
+
+
+def _role_arg_setter(
+    role: str,
+    arg_name: str,
+    transform: Callable[[Any, Any], Any],
+) -> AsyncMethod:
+    async def _method(self: Any, *args: Any, **kwargs: Any) -> None:
+        raw_arg = args[0] if args else kwargs[arg_name]
+        await self.async_set_roles({role: transform(self, raw_arg)})
+
+    return _method
+
+
+def set_role_arg_method(
+    role: str,
+    arg_name: str,
+    cast: Callable[[Any], Any] | None = None,
+) -> AsyncMethod:
+    """Async entity method writing its first positional (or *arg_name* keyword) argument to *role*."""
+    mapper = (lambda _self, val: val) if cast is None else (lambda _self, val: cast(val))
+    return _role_arg_setter(role, arg_name, mapper)
+
+
+def lookup_role_method(
+    role: str,
+    arg_name: str = "value",
+    *,
+    use_labels: bool = False,
+) -> AsyncMethod:
+    """Async entity method resolving an option description/label and writing it to *role*."""
+    resolver = (
+        (lambda ent, opt: ent.lookup_label(role, opt))
+        if use_labels
+        else (lambda ent, opt: ent.lookup(role, opt))
+    )
+    return _role_arg_setter(role, arg_name, resolver)
+
+
+def run_action_method(action_role: str) -> AsyncMethod:
+    """Async entity method invoking *action_role*."""
+
+    async def _method(self: Any, **_kwargs: Any) -> None:
+        await self.async_run_action(action_role)
+
+    return _method
+
+
+def action_or_role_method(action_role: str, prop_role: str, value: Any) -> AsyncMethod:
+    """Async entity method preferring *action_role* when present, else setting *prop_role*."""
+
+    async def _method(self: Any, **_kwargs: Any) -> None:
+        if self.has_action(action_role):
+            await self.async_run_action(action_role)
+        else:
+            await self.async_set_roles({prop_role: value})
+
+    return _method

@@ -21,10 +21,6 @@ _YAML_INCLUDE_RE = re.compile(
 _MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024
 
 
-# ---------------------------------------------------------------------------
-# Read-only reference scanner (automations, scripts, scenes, dashboards)
-# ---------------------------------------------------------------------------
-
 def _read_text_checked(
     path: Path,
     base_resolved: Path,
@@ -71,13 +67,17 @@ def _read_text_checked(
             pass
 
 
+_SCAN_KIND_PREFIXES: tuple[tuple[str, str, str], ...] = (
+    ("automations.yaml", "automations/", "automation"),
+    ("scripts.yaml", "scripts/", "script"),
+    ("scenes.yaml", "scenes/", "scene"),
+)
+
+
 def _infer_scan_kind(rel: str, fallback: str = "config") -> str:
-    if rel == "automations.yaml" or rel.startswith("automations/"):
-        return "automation"
-    if rel == "scripts.yaml" or rel.startswith("scripts/"):
-        return "script"
-    if rel == "scenes.yaml" or rel.startswith("scenes/"):
-        return "scene"
+    for exact, prefix, kind in _SCAN_KIND_PREFIXES:
+        if rel == exact or rel.startswith(prefix):
+            return kind
     if rel.startswith("packages/"):
         return "package"
     if rel.startswith(".storage/lovelace"):
@@ -101,25 +101,36 @@ def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[di
             unscanned.append({"file": rel_path, "reason": reason})
 
     def rel_label(p: Path) -> str:
-        try:
-            return p.relative_to(base).as_posix()
-        except ValueError:
+        for root, target in ((base, p), (base_resolved, p.resolve(strict=False))):
             try:
-                return p.resolve(strict=False).relative_to(base_resolved).as_posix()
+                return target.relative_to(root).as_posix()
             except ValueError:
-                return str(p)
+                pass
+        return str(p)
 
-    def enqueue_yaml(p: Path, kind_hint: str, *, required: bool = False) -> None:
+    def resolve_contained(
+        p: Path,
+        *,
+        outside_label: str | None = None,
+        check_symlink: bool = True,
+    ) -> Path | None:
         try:
             resolved = p.resolve(strict=False)
         except OSError:
-            add_unscanned(str(p), "unreadable")
-            return
+            add_unscanned(outside_label or str(p), "unreadable")
+            return None
         if not resolved.is_relative_to(base_resolved):
-            add_unscanned(p.name if p.is_symlink() else str(p), "outside_config_dir")
-            return
-        if p.is_symlink():
+            label = outside_label or (p.name if p.is_symlink() else str(p))
+            add_unscanned(label, "outside_config_dir")
+            return None
+        if check_symlink and p.is_symlink():
             add_unscanned(rel_label(p), "symlink_skipped")
+            return None
+        return resolved
+
+    def enqueue_yaml(p: Path, kind_hint: str, *, required: bool = False) -> None:
+        resolved = resolve_contained(p)
+        if resolved is None:
             return
         if not p.exists():
             if required:
@@ -129,31 +140,23 @@ def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[di
             queue.append((p, kind_hint))
 
     def enqueue_dir_yaml(d: Path, kind_hint: str, *, required: bool = False) -> None:
-        try:
-            resolved = d.resolve(strict=False)
-        except OSError:
-            add_unscanned(str(d), "unreadable")
-            return
-        if not resolved.is_relative_to(base_resolved):
-            add_unscanned(str(d), "outside_config_dir")
-            return
-        if d.is_symlink():
-            add_unscanned(rel_label(d), "symlink_skipped")
+        if resolve_contained(d, outside_label=str(d)) is None:
             return
         if not d.is_dir():
             if required:
                 add_unscanned(rel_label(d), "missing_dir")
             return
         for child in sorted(d.rglob("*")):
-            if child.suffix.lower() not in (".yaml", ".yml"):
-                continue
-            if child.is_file() or child.is_symlink():
+            if child.suffix.lower() in (".yaml", ".yml") and (child.is_file() or child.is_symlink()):
                 enqueue_yaml(child, kind_hint)
 
-    enqueue_yaml(base / "configuration.yaml", "config")
-    enqueue_yaml(base / "automations.yaml", "automation")
-    enqueue_yaml(base / "scripts.yaml", "script")
-    enqueue_yaml(base / "scenes.yaml", "scene")
+    for filename, kind_hint in (
+        ("configuration.yaml", "config"),
+        ("automations.yaml", "automation"),
+        ("scripts.yaml", "script"),
+        ("scenes.yaml", "scene"),
+    ):
+        enqueue_yaml(base / filename, kind_hint)
     for folder, kind_hint in (
         ("automations", "automation"),
         ("scripts", "script"),
@@ -187,13 +190,7 @@ def _collect_scan_files(base: Path) -> tuple[list[tuple[str, str, str]], list[di
                 if not raw_target:
                     continue
                 cand = path.parent / raw_target
-                try:
-                    cand_resolved = cand.resolve(strict=False)
-                except OSError:
-                    add_unscanned(raw_target, "unreadable")
-                    continue
-                if not cand_resolved.is_relative_to(base_resolved):
-                    add_unscanned(raw_target, "outside_config_dir")
+                if resolve_contained(cand, outside_label=raw_target, check_symlink=False) is None:
                     continue
                 if directive == "include":
                     enqueue_yaml(cand, kind, required=True)
@@ -226,6 +223,8 @@ def evaluate_references_for_options(
     evaluated: list[dict[str, Any]] = []
     preserved: list[dict[str, Any]] = []
     needs_manual_update: list[dict[str, Any]] = []
+    will_disable = disable_source_entities or disable_source_entries
+    disabled_note = " and source will be disabled" if will_disable else ""
 
     for raw in references:
         item = dict(raw)
@@ -246,19 +245,17 @@ def evaluate_references_for_options(
             else:
                 match_kind = "unmatched"
 
+        category = "needs_manual_update"
+        status = "rename_warning"
+        warning: str | None = None
         if ref_type == "device_id":
-            category = "needs_manual_update"
-            status = "rename_warning"
             did = item.get("device_id") or ""
             tdid = item.get("target_device_id") or ""
-            suffix = " and source will be disabled" if (disable_source_entities or disable_source_entries) else ""
             warning = (
-                f"Device ID {did} belongs to source integration{suffix}; "
+                f"Device ID {did} belongs to source integration{disabled_note}; "
                 f"update device triggers/actions to UniHome device {tdid}."
             )
         elif ref_type == "entity_registry_id":
-            category = "needs_manual_update"
-            status = "rename_warning"
             rid = item.get("registry_id") or ""
             warning = (
                 f"Entity registry ID {rid} ({eid}) will not transfer to UniHome; "
@@ -267,37 +264,21 @@ def evaluate_references_for_options(
         elif match_kind == "exact" and rename_entity_ids:
             category = "preserved"
             status = "preserved"
-            warning = None
         elif match_kind == "cross_domain":
-            category = "needs_manual_update"
-            status = "rename_warning"
             warning = f"{eid} matched cross-domain target {target_eid}; update references manually."
         elif match_kind == "exact":
-            category = "needs_manual_update"
-            status = "rename_warning"
-            disabled_note = " and source will be disabled" if (disable_source_entities or disable_source_entries) else ""
             warning = (
                 f"{eid} will not be renamed (rename_entity_ids=False){disabled_note}; "
                 f"update references to {target_eid}."
             )
+        elif will_disable:
+            warning = f"{eid} has no UniHome match and source will be disabled; automations/dashboards may break."
         else:
-            category = "needs_manual_update"
-            status = "rename_warning"
-            if disable_source_entries or disable_source_entities:
-                warning = f"{eid} has no UniHome match and source will be disabled; automations/dashboards may break."
-            else:
-                warning = f"{eid} has no UniHome match; automations/dashboards may break if disabled."
+            warning = f"{eid} has no UniHome match; automations/dashboards may break if disabled."
 
-        item["ref_type"] = ref_type
-        item["match_kind"] = match_kind
-        item["category"] = category
-        item["status"] = status
-        item["warning"] = warning
+        item.update(ref_type=ref_type, match_kind=match_kind, category=category, status=status, warning=warning)
         evaluated.append(item)
-        if category == "preserved":
-            preserved.append(item)
-        else:
-            needs_manual_update.append(item)
+        (preserved if category == "preserved" else needs_manual_update).append(item)
 
     return evaluated, preserved, needs_manual_update
 
@@ -434,25 +415,8 @@ def scan_references_report(
 def scan_references(
     config_dir: str | Path,
     source_entity_ids: Iterable[str],
-    *,
-    matches_by_source: Mapping[str, Mapping[str, Any]] | None = None,
-    cross_by_source: Mapping[str, Mapping[str, Any]] | None = None,
-    source_entities: Sequence[EntitySnapshot] | None = None,
-    device_matches: Mapping[str, Any] | None = None,
-    rename_entity_ids: bool = True,
-    disable_source_entities: bool = True,
-    disable_source_entries: bool = False,
+    **kwargs: Any,
 ) -> list[dict[str, Any]]:
     """Read-only scan of HA automations, scripts, scenes, packages, and Lovelace dashboards."""
-    refs, _ = scan_references_report(
-        config_dir,
-        source_entity_ids,
-        matches_by_source=matches_by_source,
-        cross_by_source=cross_by_source,
-        source_entities=source_entities,
-        device_matches=device_matches,
-        rename_entity_ids=rename_entity_ids,
-        disable_source_entities=disable_source_entities,
-        disable_source_entries=disable_source_entries,
-    )
+    refs, _ = scan_references_report(config_dir, source_entity_ids, **kwargs)
     return refs

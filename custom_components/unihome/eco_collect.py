@@ -8,8 +8,8 @@ from typing import Any
 
 
 from .eco_config import (
-    _CAMERA_BRANDS, _DOMAIN_LABELS, _tri_name, ECOSYSTEM_DOMAINS, PROTOCOL_ENTRY_DOMAINS,
-    PROTOCOL_IDS,
+    _CAMERA_BRANDS, _DOMAIN_LABELS, ECOSYSTEM_DOMAINS, is_protocol_enabled,
+    PROTOCOL_ENTRY_DOMAINS, PROTOCOL_IDS,
 )
 
 
@@ -136,10 +136,7 @@ def _collect_ha_ecosystem_data(
         return {"groups": groups, "ha_entries": ha_entries, "proto_devices": proto_devices, "hints": hints}
 
     def _proto_enabled(pid: str) -> bool:
-        val = (cfg.get(pid) or {}).get("enabled", True)
-        if pid == "aqara":
-            return _tri_name(val) != "off"
-        return bool(val)
+        return is_protocol_enabled(pid, cfg.get(pid))
 
     entry_domain: dict[str, str] = {}
     for entry in hass.config_entries.async_entries():

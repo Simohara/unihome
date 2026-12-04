@@ -5,11 +5,13 @@ from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import make_platform_setup, role_float_prop
+from .entity import UniHomeEntity
 
 
 class UniHomeNumber(UniHomeEntity, NumberEntity):
     _attr_mode = NumberMode.AUTO
+    native_value = role_float_prop()
 
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
@@ -20,14 +22,9 @@ class UniHomeNumber(UniHomeEntity, NumberEntity):
         self._attr_native_unit_of_measurement = desc.unit
         self._int = float(self._attr_native_step).is_integer() and float(o.get("min", 0)).is_integer()
 
-    @property
-    def native_value(self) -> float | None:
-        return self.pv_float()
-
     async def async_set_native_value(self, value: float) -> None:
         out: Any = int(round(value)) if self._int else value
         await self.async_set_roles({"value": out})
 
 
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "number", UniHomeNumber, esphome=True)
+async_setup_entry = make_platform_setup("number", UniHomeNumber, esphome=True)

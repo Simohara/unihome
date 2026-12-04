@@ -46,6 +46,15 @@ def _add_did_token(token: str, dids: set[str], ble_ids: set[str]) -> None:
             ble_ids.add(token)
 
 
+def _record_mac(raw: str | None, macs: set[str], ble_ids: set[str], *, as_ble: bool = True) -> str | None:
+    nm = normalize_mac(raw)
+    if nm:
+        macs.add(nm)
+        if as_ble:
+            ble_ids.add(nm)
+    return nm
+
+
 def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
     """Extract (dids, ble_ids, macs) from one identifier string."""
     dids: set[str] = set()
@@ -55,10 +64,7 @@ def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
     if not raw:
         return dids, ble_ids, macs
 
-    mac = normalize_mac(raw)
-    if mac:
-        macs.add(mac)
-        ble_ids.add(mac)
+    _record_mac(raw, macs, ble_ids)
 
     # Strip @region suffix if present
     base = raw.split("@", 1)[0]
@@ -81,20 +87,13 @@ def _extract_dids_from_token(token: str) -> tuple[set[str], set[str], set[str]]:
             dids.add(candidate)
         elif "_" in candidate:
             # e.g. <uid>_<did> in xiaomi_home
-            tail = candidate.rsplit("_", 1)[-1]
-            _add_did_token(tail, dids, ble_ids)
+            _add_did_token(candidate.rsplit("_", 1)[-1], dids, ble_ids)
         elif "-" in candidate:
             # e.g. <mac_no_colon>-<did> in xiaomi_miot
             left, right = candidate.split("-", 1)
-            lmac = normalize_mac(left)
-            if lmac:
-                macs.add(lmac)
-                ble_ids.add(lmac)
+            _record_mac(left, macs, ble_ids)
             _add_did_token(right, dids, ble_ids)
-            rmac = normalize_mac(right)
-            if rmac:
-                macs.add(rmac)
-                ble_ids.add(rmac)
+            _record_mac(right, macs, ble_ids)
         elif candidate not in macs:
             # Keep opaque did if non-empty and not purely punctuation
             dids.add(candidate)
@@ -108,10 +107,7 @@ def extract_device_keys(dev: DeviceSnapshot) -> dict[str, Any]:
     macs: set[str] = set()
 
     for m in dev.extra_macs:
-        nm = normalize_mac(m)
-        if nm:
-            macs.add(nm)
-            ble_ids.add(nm)
+        _record_mac(m, macs, ble_ids)
 
     for _dom, val in dev.identifiers:
         d, b, m = _extract_dids_from_token(val)
@@ -120,12 +116,10 @@ def extract_device_keys(dev: DeviceSnapshot) -> dict[str, Any]:
         macs.update(m)
 
     for ctype, cval in dev.connections:
-        nm = normalize_mac(cval)
-        if nm:
-            macs.add(nm)
-            if str(ctype).lower() in ("bluetooth", "ble"):
-                ble_ids.add(nm)
-        elif str(ctype).lower() == "zigbee":
+        low_type = str(ctype).lower()
+        if _record_mac(cval, macs, ble_ids, as_ble=(low_type in ("bluetooth", "ble"))):
+            continue
+        if low_type == "zigbee":
             cleaned = str(cval).strip().lower().removeprefix("0x")
             if cleaned:
                 dids.add(cleaned)
@@ -157,15 +151,13 @@ def match_devices(
     by_ble: dict[str, list[DeviceSnapshot]] = {}
     by_mac: dict[str, list[DeviceSnapshot]] = {}
     by_model_name: dict[tuple[str, str], list[DeviceSnapshot]] = {}
+    key_indices = (("dids", by_did, "did", 1.0), ("ble_ids", by_ble, "ble_id", 0.98), ("macs", by_mac, "mac", 0.95))
 
     for td in target_devices:
         k = tgt_keys[td.id]
-        for did in k["dids"]:
-            by_did.setdefault(did, []).append(td)
-        for bid in k["ble_ids"]:
-            by_ble.setdefault(bid, []).append(td)
-        for mac in k["macs"]:
-            by_mac.setdefault(mac, []).append(td)
+        for field_name, idx_map, _, _ in key_indices:
+            for item in k[field_name]:
+                idx_map.setdefault(item, []).append(td)
         if k["model"] and k["name"]:
             by_model_name.setdefault((k["model"], k["name"]), []).append(td)
 
@@ -175,24 +167,14 @@ def match_devices(
     for sd in source_devices:
         sk = extract_device_keys(sd)
         hit: tuple[DeviceSnapshot, str, float] | None = None
-
-        for did in sorted(sk["dids"]):
-            cands = by_did.get(did)
-            if cands:
-                hit = (cands[0], "did", 1.0)
+        for field_name, idx_map, label, conf in key_indices:
+            for key in sorted(sk[field_name]):
+                cands = idx_map.get(key)
+                if cands:
+                    hit = (cands[0], label, conf)
+                    break
+            if hit is not None:
                 break
-        if hit is None:
-            for bid in sorted(sk["ble_ids"]):
-                cands = by_ble.get(bid)
-                if cands:
-                    hit = (cands[0], "ble_id", 0.98)
-                    break
-        if hit is None:
-            for mac in sorted(sk["macs"]):
-                cands = by_mac.get(mac)
-                if cands:
-                    hit = (cands[0], "mac", 0.95)
-                    break
         if hit is None and sk["model"] and sk["name"]:
             cands = by_model_name.get((sk["model"], sk["name"]))
             if cands and len(cands) == 1:
@@ -508,26 +490,24 @@ def _match_entities_for_devices(
             )
             cross_domain.append(record)
 
-    unmatched: list[dict[str, Any]] = []
-    for se in no_device_sources:
-        unmatched.append({
-            "entity_id": se.entity_id,
-            "unique_id": se.unique_id,
-            "platform": se.platform,
-            "domain": se.domain,
-            "device_id": se.device_id,
-            "reason": "device_not_matched",
-        })
-    for se, td, _ in device_matched_sources:
-        if se.entity_id not in used_src:
-            unmatched.append({
-                "entity_id": se.entity_id,
-                "unique_id": se.unique_id,
-                "platform": se.platform,
-                "domain": se.domain,
-                "device_id": se.device_id,
-                "target_device_id": td.id,
-                "reason": "no_target_entity_match",
-            })
+    def _unmatched_item(se_item: EntitySnapshot, reason_code: str, target_dev: str | None = None) -> dict[str, Any]:
+        rec: dict[str, Any] = {
+            "entity_id": se_item.entity_id,
+            "unique_id": se_item.unique_id,
+            "platform": se_item.platform,
+            "domain": se_item.domain,
+            "device_id": se_item.device_id,
+            "reason": reason_code,
+        }
+        if target_dev is not None:
+            rec["target_device_id"] = target_dev
+        return rec
+
+    unmatched = [_unmatched_item(se, "device_not_matched") for se in no_device_sources]
+    unmatched.extend(
+        _unmatched_item(se, "no_target_entity_match", td.id)
+        for se, td, _ in device_matched_sources
+        if se.entity_id not in used_src
+    )
 
     return matches, cross_domain, unmatched

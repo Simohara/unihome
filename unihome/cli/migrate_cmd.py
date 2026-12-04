@@ -9,35 +9,36 @@ HA integration), ``migrate_offline`` (``.storage`` scan/backup/apply/restore) an
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ._common import atomic_write_json, format_table, read_json_file
+from ._common import atomic_write_json, emit_output, format_table, read_json_file
 from .migrate_backup import (
     BACKUP_SCHEMA_VERSION, BACKUP_SUBDIR, MigrationError, MigrationIntegrityError,
     MigrationStalePlanError, backup_dir_for, build_backup_payload, compute_backup_sha256,
     delete_backup_file, export_backup_file, import_backup_file, list_backup_files,
     load_backup_file, save_backup_file, validate_backup_id, verify_backup_payload,
 )
-from .migrate_model import (
-    SnapshotBuckets,
-    _ATTR_CANON, _canon_attr, _MAC_STRIP_RE, _NON_ALNUM_RE, _normalize_text, ConfigEntrySnapshot,
-    DeviceSnapshot, EntitySnapshot, normalize_mac, SUPPORTED_SOURCES, TARGET_DOMAIN,
-)
 from .migrate_match import (
     _add_did_token, _BLE_MAC_PREFIX_RE, _extract_dids_from_token, _GENERIC_PREFIX_ATTR_RE,
     _match_entities_for_devices, _MIOT_ATTR_RE, _MIOT_SIID_PIID_RE, _MIOT_SIID_PROP_PIID_RE,
-    _MIOT_SIID_SVC_RE, _score_entity_pair, _UH_KEY_PROP_RE, _UH_KEY_SVC_RE, _XH_ACT_RE, _XH_EVT_RE,
-    _XH_PROP_RE, _XH_SVC_RE, extract_device_keys, match_devices, parse_source_unique_id,
-    parse_unihome_unique_id,
+    _MIOT_SIID_SVC_RE, _record_mac, _score_entity_pair, _UH_KEY_PROP_RE, _UH_KEY_SVC_RE,
+    _XH_ACT_RE, _XH_EVT_RE, _XH_PROP_RE, _XH_SVC_RE, extract_device_keys, match_devices,
+    parse_source_unique_id, parse_unihome_unique_id,
 )
-from .migrate_refs import (
-    _collect_scan_files, _ENTITY_ID_RE, _HEX32_RE, _infer_scan_kind, _MAX_SCAN_FILE_BYTES,
-    _read_text_checked, _record_regex_counts, _YAML_INCLUDE_RE, evaluate_references_for_options,
-    scan_references, scan_references_report,
+from .migrate_model import (
+    _ATTR_CANON, _canon_attr, ConfigEntrySnapshot, DeviceSnapshot, EntitySnapshot,
+    _MAC_STRIP_RE, _NON_ALNUM_RE, normalize_mac, _normalize_text, SnapshotBuckets,
+    SUPPORTED_SOURCES, TARGET_DOMAIN,
+)
+from .migrate_offline import (
+    _find_offline_entity_row, _get_offline_occupant, _load_offline_snapshots, _name_map,
+    _park_entity_row, _plan_from_snapshots, _read_core_registries, _read_storage_doc,
+    _read_storage_optional, _reassign_entity_id, _restore_indexed_rows, _rows_by,
+    _write_offline_registries, offline_apply_migration, offline_create_backup,
+    offline_restore_backup, offline_scan,
 )
 from .migrate_plan import (
     _collect_affected_snapshots, assemble_migration_plan, assert_plan_entries_current,
@@ -45,18 +46,18 @@ from .migrate_plan import (
     classify_match_action, classify_matches, locate_match, next_parked_entity_id,
     occupied_conflict, restore_order, validate_match_record, validate_plan_sources,
 )
-from .migrate_offline import (
-    _name_map, _rows_by,
-    _find_offline_entity_row, _get_offline_occupant, _load_offline_snapshots, _plan_from_snapshots,
-    _read_storage_doc, _read_storage_optional, _write_offline_registries, offline_apply_migration,
-    offline_create_backup, offline_restore_backup, offline_scan,
+from .migrate_refs import (
+    _collect_scan_files, _ENTITY_ID_RE, _HEX32_RE, _infer_scan_kind, _MAX_SCAN_FILE_BYTES,
+    _read_text_checked, _record_regex_counts, _YAML_INCLUDE_RE, evaluate_references_for_options,
+    scan_references, scan_references_report,
 )
 
 # The engine lives in the migrate_* modules; this module keeps every old name.
 __all__ = [
-    "_name_map", "_rows_by",
+    "_name_map", "_park_entity_row", "_read_core_registries", "_reassign_entity_id",
+    "_record_mac", "_restore_indexed_rows", "_rows_by",
     "SnapshotBuckets",
-    "atomic_write_json", "format_table", "read_json_file",
+    "atomic_write_json", "emit_output", "format_table", "read_json_file",
     "_add_did_token", "assemble_migration_plan", "assert_plan_entries_current", "_ATTR_CANON",
     "backup_dir_for", "BACKUP_SCHEMA_VERSION", "BACKUP_SUBDIR", "_BLE_MAC_PREFIX_RE",
     "build_apply_result", "build_backup_payload", "build_dry_run_result", "build_restore_result",
@@ -82,9 +83,6 @@ __all__ = [
     "_XH_EVT_RE", "_XH_PROP_RE", "_XH_SVC_RE", "_YAML_INCLUDE_RE",
 ]
 
-# ---------------------------------------------------------------------------
-# CLI Subcommand Registration & Execution
-# ---------------------------------------------------------------------------
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``unihome migrate ...`` subcommands."""
@@ -94,23 +92,21 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     )
     msub = m.add_subparsers(dest="migrate_cmd", required=True)
 
-    def _add_common(sp: argparse.ArgumentParser) -> None:
+    def _add_sub(name: str, help_text: str, *, with_sources: bool = False) -> argparse.ArgumentParser:
+        sp = msub.add_parser(name, help=help_text)
         sp.add_argument("--ha-config", required=True, help="Home Assistant config directory path")
         sp.add_argument("--json", action="store_true", help="print raw JSON")
+        if with_sources:
+            sp.add_argument("--sources", nargs="*", choices=SUPPORTED_SOURCES, help="filter source integrations")
+        return sp
 
-    p_scan = msub.add_parser("scan", help="scan HA .storage and YAML/dashboards offline")
-    _add_common(p_scan)
-    p_scan.add_argument("--sources", nargs="*", choices=SUPPORTED_SOURCES, help="filter source integrations")
+    _add_sub("scan", "scan HA .storage and YAML/dashboards offline", with_sources=True)
 
-    p_bkp = msub.add_parser("backup", help="create a SHA-256 verified migration backup")
-    _add_common(p_bkp)
-    p_bkp.add_argument("--sources", nargs="*", choices=SUPPORTED_SOURCES, help="filter source integrations")
+    p_bkp = _add_sub("backup", "create a SHA-256 verified migration backup", with_sources=True)
     p_bkp.add_argument("--tag", help="optional backup tag")
     p_bkp.add_argument("--out", help="optional destination JSON path to export the backup")
 
-    p_apply = msub.add_parser("apply", help="apply migration handover offline to HA .storage")
-    _add_common(p_apply)
-    p_apply.add_argument("--sources", nargs="*", choices=SUPPORTED_SOURCES, help="filter source integrations")
+    p_apply = _add_sub("apply", "apply migration handover offline to HA .storage", with_sources=True)
     p_apply.add_argument("--dry-run", action="store_true", help="preview changes without writing files")
     p_apply.add_argument("--disable-sources", action="store_true", help="disable source config_entries after handover")
     p_apply.add_argument("--no-disable-entities", action="store_true", help="keep source entities enabled")
@@ -119,12 +115,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p_apply.add_argument("--no-backup", action="store_true", help="skip automatic pre-migration backup")
     p_apply.add_argument("--tag", help="optional backup tag")
 
-    p_res = msub.add_parser("restore", help="lossless rollback from a verified backup")
-    _add_common(p_res)
+    p_res = _add_sub("restore", "lossless rollback from a verified backup")
     p_res.add_argument("--backup", required=True, help="backup_id or path to backup JSON")
 
-    p_list = msub.add_parser("backups", help="list available migration backups")
-    _add_common(p_list)
+    _add_sub("backups", "list available migration backups")
 
 
 def _fmt_scan(plan: Mapping[str, Any]) -> str:
@@ -177,23 +171,17 @@ def run_migrate(args: argparse.Namespace) -> int:
         print(f"error: HA config directory not found: {ha_config}", file=sys.stderr)
         return 2
     sub = args.migrate_cmd
+    sources = getattr(args, "sources", None)
     try:
         if sub == "scan":
-            res = offline_scan(ha_config, getattr(args, "sources", None))
-            print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else _fmt_scan(res))
+            res = offline_scan(ha_config, sources)
+            emit_output(args.json, res, _fmt_scan(res))
             return 0
         if sub == "backup":
-            bkp = offline_create_backup(
-                ha_config,
-                tag=getattr(args, "tag", None),
-                sources=getattr(args, "sources", None),
-            )
+            bkp = offline_create_backup(ha_config, tag=getattr(args, "tag", None), sources=sources)
             if getattr(args, "out", None):
                 export_backup_file(ha_config, bkp["backup_id"], args.out)
-            if args.json:
-                print(json.dumps(bkp, indent=2, ensure_ascii=False))
-            else:
-                print(f"Backup created: {bkp['backup_id']} (sha256={bkp['sha256'][:12]}...)")
+            emit_output(args.json, bkp, f"Backup created: {bkp['backup_id']} (sha256={bkp['sha256'][:12]}...)")
             return 0
         if sub == "apply":
             res = offline_apply_migration(
@@ -205,32 +193,29 @@ def run_migrate(args: argparse.Namespace) -> int:
                 copy_metadata=not getattr(args, "no_copy_metadata", False),
                 dry_run=bool(getattr(args, "dry_run", False)),
                 tag=getattr(args, "tag", None),
-                sources=getattr(args, "sources", None),
+                sources=sources,
             )
-            if args.json:
-                print(json.dumps(res, indent=2, ensure_ascii=False))
-            elif res.get("dry_run"):
-                print(f"DRY-RUN: {len(res['entity_handovers'])} handovers, {len(res['skipped_cross_domain'])} cross-domain skipped")
-            else:
-                print(
-                    f"Applied migration: {len(res['handed_over'])} handed over, "
-                    f"backup={res.get('backup_id') or 'none'}"
-                )
+            summary = (
+                f"DRY-RUN: {len(res['entity_handovers'])} handovers, "
+                f"{len(res['skipped_cross_domain'])} cross-domain skipped"
+                if res.get("dry_run")
+                else f"Applied migration: {len(res['handed_over'])} handed over, "
+                f"backup={res.get('backup_id') or 'none'}"
+            )
+            emit_output(args.json, res, summary)
             return 0
         if sub == "restore":
             res = offline_restore_backup(ha_config, args.backup)
-            if args.json:
-                print(json.dumps(res, indent=2, ensure_ascii=False))
-            else:
-                print(
-                    f"Restored backup {res['backup_id']}: "
-                    f"{len(res['restored_entities'])} entities, "
-                    f"{len(res['restored_config_entries'])} config entries"
-                )
+            emit_output(
+                args.json,
+                res,
+                f"Restored backup {res['backup_id']}: {len(res['restored_entities'])} entities, "
+                f"{len(res['restored_config_entries'])} config entries",
+            )
             return 0
         if sub == "backups":
             items = list_backup_files(ha_config)
-            print(json.dumps(items, indent=2, ensure_ascii=False) if args.json else _fmt_backups(items))
+            emit_output(args.json, items, _fmt_backups(items))
             return 0
     except MigrationIntegrityError as exc:
         print(f"error: integrity check failed: {exc}", file=sys.stderr)

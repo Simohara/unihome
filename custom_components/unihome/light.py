@@ -13,21 +13,29 @@ from homeassistant.components.light import (
     LightEntityFeature,
 )
 
-from .entity import UniHomeEntity, async_setup_platform_entities
+from ._platform_helpers import (
+    const_role_method,
+    linear_scale,
+    make_platform_setup,
+    role_bool_prop,
+    role_describe_prop,
+    role_int_prop,
+    role_vlist_prop,
+)
+from .entity import UniHomeEntity
 
 
 def to_ha_brightness(v: Any, lo: float, hi: float) -> int | None:
-    if v is None:
-        return None
-    if hi <= lo:
-        return 255
-    return max(1, min(255, round((float(v) - lo) / (hi - lo) * 254 + 1)))
+    scaled = linear_scale(v, lo, hi, 1.0, 255.0, degenerate=255.0)
+    return None if scaled is None else round(scaled)
 
 
 def from_ha_brightness(b: int, lo: float, hi: float) -> int:
     if hi <= lo:
         return int(hi)
-    return int(max(lo, min(hi, round(lo + (max(1, min(255, b)) - 1) / 254 * (hi - lo)))))
+    scaled = linear_scale(b, 1.0, 255.0, lo, hi)
+    assert scaled is not None
+    return round(scaled)
 
 
 def int_to_rgb(v: Any) -> tuple[int, int, int] | None:
@@ -44,6 +52,12 @@ def rgb_to_int(rgb: tuple[int, int, int]) -> int:
 
 
 class UniHomeLight(UniHomeEntity, LightEntity):
+    is_on = role_bool_prop("on")
+    color_temp_kelvin = role_int_prop("color_temp")
+    effect_list = role_vlist_prop("mode")
+    effect = role_describe_prop("mode")
+    async_turn_off = const_role_method("on", False)
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
         o = self.desc_opts
@@ -64,10 +78,6 @@ class UniHomeLight(UniHomeEntity, LightEntity):
             self._attr_supported_features = LightEntityFeature.EFFECT
 
     @property
-    def is_on(self) -> bool | None:
-        return self.pv_bool("on")
-
-    @property
     def brightness(self) -> int | None:
         if not self.has("brightness"):
             return None
@@ -78,21 +88,8 @@ class UniHomeLight(UniHomeEntity, LightEntity):
         return self._last_mode
 
     @property
-    def color_temp_kelvin(self) -> int | None:
-        v = self.pv("color_temp")
-        return None if v is None else int(v)
-
-    @property
     def rgb_color(self) -> tuple[int, int, int] | None:
         return int_to_rgb(self.pv("color")) if self.has("color") else None
-
-    @property
-    def effect_list(self) -> list[str] | None:
-        return self.vlist_descriptions("mode") or None
-
-    @property
-    def effect(self) -> str | None:
-        return self.pv_describe("mode")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         values: dict[str, Any] = {"on": True}
@@ -110,9 +107,5 @@ class UniHomeLight(UniHomeEntity, LightEntity):
             values["mode"] = self.lookup("mode", kwargs[ATTR_EFFECT])
         await self.async_set_roles(values)
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.async_set_roles({"on": False})
 
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "light", UniHomeLight, esphome=True)
+async_setup_entry = make_platform_setup("light", UniHomeLight, esphome=True)

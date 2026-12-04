@@ -6,7 +6,15 @@ from typing import Any
 from homeassistant.components import vacuum as ha_vacuum
 from homeassistant.components.vacuum import StateVacuumEntity, VacuumEntityFeature
 
-from .entity import UniHomeEntity, async_setup_platform_entities, first_keyword
+from ._platform_helpers import (
+    action_feature_flags,
+    lookup_role_method,
+    make_platform_setup,
+    role_describe_prop,
+    role_vlist_prop,
+    run_action_method,
+)
+from .entity import UniHomeEntity, first_keyword
 
 # HA >= 2025.1 uses VacuumActivity + ``activity``; older releases use string ``state``.
 VacuumActivity = getattr(ha_vacuum, "VacuumActivity", None)
@@ -26,15 +34,25 @@ def activity_word(description: str) -> str | None:
 
 
 class UniHomeVacuum(UniHomeEntity, StateVacuumEntity):
+    fan_speed_list = role_vlist_prop("fan_level", empty_none=False)
+    fan_speed = role_describe_prop("fan_level")
+    async_start = run_action_method("start")
+    async_stop = run_action_method("stop")
+    async_pause = run_action_method("pause")
+    async_return_to_base = run_action_method("dock")
+    async_set_fan_speed = lookup_role_method("fan_level", "fan_speed")
+
     def __init__(self, rt, info, desc, use_device_name=False) -> None:
         super().__init__(rt, info, desc, use_device_name)
-        f = VacuumEntityFeature.STATE | VacuumEntityFeature.START
-        if self.has_action("stop"):
-            f |= VacuumEntityFeature.STOP
-        if self.has_action("pause"):
-            f |= VacuumEntityFeature.PAUSE
-        if self.has_action("dock"):
-            f |= VacuumEntityFeature.RETURN_HOME
+        f = action_feature_flags(
+            self,
+            VacuumEntityFeature.STATE | VacuumEntityFeature.START,
+            (
+                ("stop", VacuumEntityFeature.STOP),
+                ("pause", VacuumEntityFeature.PAUSE),
+                ("dock", VacuumEntityFeature.RETURN_HOME),
+            ),
+        )
         if self.vlist("fan_level"):
             f |= VacuumEntityFeature.FAN_SPEED
         self._attr_supported_features = f
@@ -56,33 +74,9 @@ class UniHomeVacuum(UniHomeEntity, StateVacuumEntity):
             return self._word()
 
     @property
-    def fan_speed_list(self) -> list[str]:
-        return self.vlist_descriptions("fan_level")
-
-    @property
-    def fan_speed(self) -> str | None:
-        return self.pv_describe("fan_level")
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         b = self.pv("battery")
         return {"battery_level": b} if b is not None else None
 
-    async def async_start(self) -> None:
-        await self.async_run_action("start")
 
-    async def async_stop(self, **kwargs: Any) -> None:
-        await self.async_run_action("stop")
-
-    async def async_pause(self) -> None:
-        await self.async_run_action("pause")
-
-    async def async_return_to_base(self, **kwargs: Any) -> None:
-        await self.async_run_action("dock")
-
-    async def async_set_fan_speed(self, fan_speed: str, **kwargs: Any) -> None:
-        await self.async_set_roles({"fan_level": self.lookup("fan_level", fan_speed)})
-
-
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    await async_setup_platform_entities(hass, entry, async_add_entities, "vacuum", UniHomeVacuum)
+async_setup_entry = make_platform_setup("vacuum", UniHomeVacuum)

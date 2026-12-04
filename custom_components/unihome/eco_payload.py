@@ -13,7 +13,9 @@ from unihome.platforms.esphome import (
 )
 
 from .aqara import hub_rows
-from .eco_config import _MAX_PROTO_DEVICES, normalize_ecosystems_config, PROTOCOL_IDS
+from .eco_config import (
+    _MAX_PROTO_DEVICES, is_protocol_enabled, normalize_ecosystems_config, PROTOCOL_IDS,
+)
 from .eco_collect import _collect_ha_ecosystem_data
 
 
@@ -93,22 +95,26 @@ def _match_spec_id(by_id: dict[str, EspHomeNodeSpec], title: str, host: str) -> 
     return None
 
 
+_HAIER_STR_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("host", ""),
+    ("mac", ""),
+    ("model", "LHPA200-1.0HU1"),
+    ("name", ""),
+)
+
+
 def redact_haier_devices(devices: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Return configured Haier LAN devices with key replaced by ``has_key``."""
-    out: list[dict[str, Any]] = []
-    for d in devices or []:
-        if not isinstance(d, dict):
-            continue
-        out.append({
-            "host": str(d.get("host") or ""),
+    return [
+        {
+            **{field: str(d.get(field) or default) for field, default in _HAIER_STR_DEFAULTS},
             "port": int(d.get("port") or 56800),
-            "mac": str(d.get("mac") or ""),
-            "model": str(d.get("model") or "LHPA200-1.0HU1"),
-            "name": str(d.get("name") or ""),
             "enabled": bool(d.get("enabled", True)),
             "has_key": bool(d.get("key")),
-        })
-    return out
+        }
+        for d in (devices or ())
+        if isinstance(d, dict)
+    ]
 
 
 def is_esphome_enabled(options: dict[str, Any] | None) -> bool:
@@ -161,7 +167,7 @@ def build_ecosystems_payload(
     for pid in PROTOCOL_IDS:
         devs = proto_devices[pid]
         ents = ha_entries[pid]
-        is_on = (eco_cfg[pid]["enabled"] != "off") if pid == "aqara" else bool(eco_cfg[pid]["enabled"])
+        is_on = is_protocol_enabled(pid, eco_cfg[pid])
         detected = bool(ents or devs or (pid == "aqara" and aq_hubs))
         rec: dict[str, Any] = {
             "id": pid,

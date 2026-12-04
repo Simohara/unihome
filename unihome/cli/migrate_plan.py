@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ._common import dedup_lookup
 from .migrate_backup import BACKUP_SCHEMA_VERSION, MigrationStalePlanError
 from .migrate_model import ConfigEntrySnapshot, DeviceSnapshot, EntitySnapshot, TARGET_DOMAIN
 from .migrate_match import match_devices, _match_entities_for_devices
@@ -181,28 +182,11 @@ def _collect_affected_snapshots(
         if ce.get("entry_id"):
             entry_ids.append(ce["entry_id"])
 
-    entities: list[EntitySnapshot] = []
-    seen_e: set[str] = set()
-    for eid in ent_ids:
-        if eid and eid not in seen_e and eid in all_entities_by_id:
-            seen_e.add(eid)
-            entities.append(all_entities_by_id[eid])
-
-    devices: list[DeviceSnapshot] = []
-    seen_d: set[str] = set()
-    for did in dev_ids:
-        if did and did not in seen_d and did in devices_by_id:
-            seen_d.add(did)
-            devices.append(devices_by_id[did])
-
-    entries: list[ConfigEntrySnapshot] = []
-    seen_c: set[str] = set()
-    for cid in entry_ids:
-        if cid and cid not in seen_c and cid in entries_by_id:
-            seen_c.add(cid)
-            entries.append(entries_by_id[cid])
-
-    return entities, devices, entries
+    return (
+        dedup_lookup(ent_ids, all_entities_by_id),
+        dedup_lookup(dev_ids, devices_by_id),
+        dedup_lookup(entry_ids, entries_by_id),
+    )
 
 
 def next_parked_entity_id(entity_id: str, existing_ids: Mapping[str, Any] | set[str]) -> str:
