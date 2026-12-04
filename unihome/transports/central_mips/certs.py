@@ -189,7 +189,15 @@ def is_ca_cert(pem: bytes) -> bool:
             if bc.ca:
                 return True
         except Exception:
-            continue
+            # Recent cryptography rejects the Mijia Root ("extra data" after the TBS signature
+            # algorithm); OpenSSL accepts it, so ask OpenSSL whether the block is a CA.
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx.load_verify_locations(cadata=block.decode("ascii"))
+                if ctx.get_ca_certs():
+                    return True
+            except (ssl.SSLError, ValueError):
+                pass
     return False
 
 
