@@ -121,9 +121,14 @@ def check_value(p: AiProp, v: Any) -> tuple[Any, Any]:
             if v != int(v):
                 raise StepError(f"{p.id} needs a whole number")
             v = int(v)
-        if p.min is not None and p.max is not None and not p.min <= v <= p.max:
-            raise StepError(f"{p.id} must be within {p.min:g}..{p.max:g}")
-        if p.step and p.min is not None:
+        if p.min is not None and p.max is not None:
+            if not p.min <= v <= p.max:
+                raise StepError(f"{p.id} must be within {p.min:g}..{p.max:g}")
+        elif p.min is not None and v < p.min:
+            raise StepError(f"{p.id} must be >= {p.min:g}")
+        elif p.max is not None and v > p.max:
+            raise StepError(f"{p.id} must be <= {p.max:g}")
+        if p.step and p.step > 0 and math.isfinite(p.step) and p.min is not None:
             q = (v - p.min) / p.step
             if abs(q - round(q)) > 1e-6:
                 raise StepError(f"{p.id} must be a multiple of {p.step:g}")

@@ -31,7 +31,7 @@ except ImportError:  # offline stubs
 SECRET_KEYS = frozenset({
     "token", "password", "bindkey", "bindkeys", "ble_bindkeys", "beaconkey", "key", "secret",
     "access_token", "refresh_token", "service_token", "servicetoken", "ssecurity",
-    "passtoken", "cookie", "cookies", "cert", "certificate", "client_cert", "private_key",
+    "passtoken", "pass_token", "cookie", "cookies", "cert", "certificate", "client_cert", "private_key",
     "ca", "ca_pem", "cert_pem", "key_pem", "psk", "mac", "user_id", "userid", "session", "api",
     "stok", "oauth", "oauth_state", "key_path", "ssh_key", "passphrase", "client_secret",
     "authorization", "lan_password", "pincode", "passcode", "api_key", "apikey", "ai_api_key",
@@ -43,8 +43,13 @@ _SECRET_RE = re.compile(
     r"(?i)(token|secret|passw|passphrase|bindkey|beaconkey|cookie|ssecurity|_pem$|private|(?:^|_)certs?\b"
     r"|psk|encryption[_-]?key|api[_-]?key)"
 )
-_IP_KEYS = frozenset({"ip", "host", "localip", "local_ip"})
+_IP_KEYS = frozenset({"ip", "host", "localip", "local_ip", "mqtt_host"})
 _IP_LIST_KEYS = frozenset({"hosts", "ips"})
+_ENDPOINT_KEYS = frozenset({
+    "instance_id", "broker", "endpoint", "base_url", "hub_http", "otbr_url", "z2m_url", "server_url",
+})
+_IPV4_INLINE_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])")
+_IPV6_BRACKET_RE = re.compile(r"\[([0-9A-Fa-f:]+)\]")
 _MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}\b")
 
 
@@ -100,6 +105,14 @@ def _secret_key(k: str, v: Any) -> bool:
     return False
 
 
+def _mask_endpoint(v: str) -> str:
+    masked = _IPV4_INLINE_RE.sub(lambda m: _mask_ip(m.group(0)), v)
+    return _IPV6_BRACKET_RE.sub(
+        lambda m: f"[{_mask_ip(m.group(1))}]" if _mask_ip(m.group(1)) != m.group(1) else m.group(0),
+        masked,
+    )
+
+
 def _mask_dict_key(k: Any) -> Any:
     if not isinstance(k, str):
         return k
@@ -107,6 +120,18 @@ def _mask_dict_key(k: Any) -> Any:
         masked = _mask_ip(k)
         if masked != k:
             return masked
+        if k.startswith("[") and "]:" in k:
+            inner, _, port = k[1:].partition("]:")
+            if port.isdigit():
+                m_inner = _mask_ip(inner)
+                if m_inner != inner:
+                    return f"[{m_inner}]:{port}"
+        else:
+            host_part, sep, port_part = k.rpartition(":")
+            if sep and port_part.isdigit():
+                m_host = _mask_ip(host_part)
+                if m_host != host_part:
+                    return f"{m_host}:{port_part}"
     return _MAC_RE.sub(REDACTED, k)
 
 
@@ -126,6 +151,8 @@ def redact(obj: Any) -> Any:
                     out[out_k] = REDACTED
             elif ks.lower() in _IP_KEYS and isinstance(v, str):
                 out[out_k] = _mask_ip(v)
+            elif ks.lower() in _ENDPOINT_KEYS and isinstance(v, str):
+                out[out_k] = _MAC_RE.sub(REDACTED, _mask_endpoint(scrub(v)))
             elif ks.lower() in _IP_LIST_KEYS and isinstance(v, (list, tuple)):
                 out[out_k] = [_mask_ip(x) if isinstance(x, str) else redact(x) for x in v]
             else:
@@ -269,11 +296,21 @@ async def async_get_config_entry_diagnostics(
             # status and audit only: prompts and replies are never kept, the key never shown
             try:
                 st = ai.status()
+                raw_steward = st.get("steward")
+                if isinstance(raw_steward, Mapping):
+                    last = raw_steward.get("last")
+                    steward_diag: Any = {
+                        **raw_steward,
+                        "last": ({k: v for k, v in last.items() if k != "answer"}
+                                 if isinstance(last, Mapping) else last),
+                    }
+                else:
+                    steward_diag = raw_steward
                 out["ai"] = {**{k: st.get(k) for k in ("enabled", "actions_enabled", "model",
                                                        "detected", "key_set", "rules",
                                                        "pending")},
                              "allowed_count": len(st.get("allowed") or ()),
-                             "steward": st.get("steward"),
+                             "steward": steward_diag,
                              "audit": ai.executor.audit(limit=20)}
             except Exception as e:
                 out["ai"] = {"error": type(e).__name__}

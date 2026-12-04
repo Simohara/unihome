@@ -7,6 +7,7 @@ miIO RPCs (``get_status``, ``set_custom_mode``, ``app_start``, ``app_pause``,
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from unihome.core.types import ActionCall, PropKey, PropValue, TransportKind
@@ -64,9 +65,9 @@ def decode_roborock_status(
     if isinstance(raw_state, int) and not isinstance(raw_state, bool):
         values[(2, 1)] = _ROBOROCK_STATE_MAP.get(raw_state, 1)
         values[(3, 2)] = 1 if raw_state == 8 else 2
-    if isinstance(fan_power, (int, float)) and not isinstance(fan_power, bool):
+    if isinstance(fan_power, (int, float)) and not isinstance(fan_power, bool) and math.isfinite(fan_power):
         values[(2, 2)] = int(fan_power)
-    if isinstance(battery, (int, float)) and not isinstance(battery, bool):
+    if isinstance(battery, (int, float)) and not isinstance(battery, bool) and math.isfinite(battery):
         values[(3, 1)] = int(battery)
 
     out: dict[PropKey, PropValue] = {}
@@ -82,8 +83,11 @@ def decode_roborock_status(
 
 def encode_roborock_set(pv: PropValue) -> tuple[str, list[Any]] | None:
     """Encode a MIoT property write for Roborock into ``(rpc_method, params)``."""
-    if (pv.key.siid, pv.key.piid) == (2, 2) and pv.value is not None:
-        return ("set_custom_mode", [int(pv.value)])
+    if (pv.key.siid, pv.key.piid) == (2, 2) and pv.value is not None and not isinstance(pv.value, bool):
+        try:
+            return ("set_custom_mode", [int(pv.value)])
+        except (TypeError, ValueError, OverflowError):
+            return None
     return None
 
 

@@ -98,7 +98,7 @@ def _resolve_masked_secret(raw: Any, stored: Any, *, keep: bool = False) -> str:
 
 
 def _save_gateway_entry(hass: HomeAssistant, rt: Any, saved_host: str, row: dict[str, Any]) -> None:
-    gws = [g for g in rt.options.get("gateways") or [] if g.get("host") != saved_host]
+    gws = [g for g in rt.options.get("gateways") or [] if isinstance(g, Mapping) and g.get("host") != saved_host]
     gws.append(row)
     update_entry_options(hass, rt.entry, gateways=gws)
 

@@ -77,9 +77,11 @@ def decode_ble_event(payload: bytes | str | dict, *, model: str | int | None = N
     for entry in entries:
         eid = entry.get("eid")
         raw = _hex(entry.get("edata"))
-        if not isinstance(eid, int) or raw is None:
+        if isinstance(eid, bool) or not isinstance(eid, int) or raw is None:
             continue
         if eid in _PROP:
+            if not raw:
+                continue
             siid, piid, decode = _PROP[eid]
             try:
                 value = decode(raw)
@@ -91,6 +93,8 @@ def decode_ble_event(payload: bytes | str | dict, *, model: str | int | None = N
                           source=TransportKind.GATEWAY_ROOT)
             )
         elif eid in _EVENT:
+            if eid == 0x1001 and not raw:
+                continue
             siid, eiid, decode = _EVENT[eid]
             try:
                 args = decode(raw)
@@ -118,7 +122,7 @@ def _decode_virtual(payload: bytes | str | dict, model: str | int) -> tuple[list
     for entry in entries:
         eid = entry.get("eid")
         raw = _hex(entry.get("edata"))
-        if not isinstance(eid, int) or raw is None:
+        if isinstance(eid, bool) or not isinstance(eid, int) or raw is None:
             continue
         readings = decode_for_model(model, eid, raw)
         if readings is None:

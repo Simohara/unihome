@@ -125,6 +125,8 @@ def parse_txt(rdata: bytes) -> dict[str, str]:
     i = 0
     while i < len(rdata):
         ln = rdata[i]
+        if i + 1 + ln > len(rdata):
+            break
         piece = rdata[i + 1:i + 1 + ln]
         i += 1 + ln
         if not piece:
@@ -142,6 +144,8 @@ def parse_message(buf: bytes) -> list[Record]:
     off = 12
     for _ in range(qd):
         _, off = _read_name(buf, off)
+        if off + 4 > len(buf):
+            raise DnsError("short question")
         off += 4
     recs: list[Record] = []
     for _ in range(an + ns + ar):
@@ -156,12 +160,20 @@ def parse_message(buf: bytes) -> list[Record]:
         rdata = buf[rd_off:off]
         data: object = rdata
         if rtype == T_PTR:
-            data = _read_name(buf, rd_off)[0]
+            if rdlen < 1:
+                continue
+            target, end_off = _read_name(buf, rd_off)
+            if end_off > off:
+                raise DnsError("ptr target past rdata")
+            data = target
         elif rtype == T_SRV:
             if rdlen < 7:
                 continue   # too short to hold port + target; never hand raw bytes on as an SRV
             prio, weight, port = struct.unpack(">HHH", rdata[:6])
-            data = (prio, weight, port, _read_name(buf, rd_off + 6)[0])
+            target, end_off = _read_name(buf, rd_off + 6)
+            if end_off > off:
+                raise DnsError("srv target past rdata")
+            data = (prio, weight, port, target)
         elif rtype == T_A:
             if rdlen != 4:
                 continue   # a wrong-sized address record would become a bogus "b'..'" address

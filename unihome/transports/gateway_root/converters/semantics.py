@@ -13,6 +13,7 @@ notes it cites. Nothing here executes upstream code.
 """
 from __future__ import annotations
 
+import math
 import struct
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -146,7 +147,10 @@ def _ble_float(conv: Conv, value: Any) -> dict[str, Any]:
     b = _hexbytes(value)
     if b is None or len(b) != 4:
         return {}
-    return {conv.attr: _round(struct.unpack("<f", b)[0], conv.params.get("round"))}
+    f = struct.unpack("<f", b)[0]
+    if not math.isfinite(f):
+        return {}
+    return {conv.attr: _round(f, conv.params.get("round"))}
 
 
 def _ble_door(conv: Conv, value: Any) -> dict[str, Any]:
@@ -266,10 +270,12 @@ def encode(conv: Conv, value: Any) -> Any:
             if v == value:
                 return k
         return value
-    if conv.conv == "MathConv" and p.get("multiply", 1.0) != 1.0:
+    if conv.conv == "MathConv" and p.get("multiply", 1.0) not in (0, 0.0, 1.0):
         return value / p["multiply"]
     if conv.conv == "BrightnessConv":
-        return int(round(value / 255.0 * float(p.get("max", 100.0))))
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            return int(round(value / 255.0 * float(p.get("max", 100.0))))
+        return value
     return value
 
 

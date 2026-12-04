@@ -11,6 +11,7 @@ Flows are in-memory and expire after ``ttl`` seconds. Status objects carry no se
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import secrets
 import time
 from collections.abc import Callable
@@ -85,7 +86,7 @@ class LoginManager:
             m.append("oauth")
         return m
 
-    def _gc(self) -> None:
+    async def _gc(self) -> None:
         now = self._clock()
         for fid, f in list(self._flows.items()):
             if f.state == "pending" and now >= f.deadline:
@@ -94,17 +95,30 @@ class LoginManager:
                     f.task.cancel()
             if now >= f.deadline + self.ttl:
                 self._flows.pop(fid, None)
-                self._oauth.pop(fid, None)
+                client = self._oauth.pop(fid, None)
+                if f.task:
+                    f.task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await f.task
+                if f.api is not None:
+                    await f.api.close()
+                    f.api = None
+                if client is not None:
+                    await client.close()
 
     async def start(self, method: Method = "qr") -> LoginStart:
-        self._gc()
+        await self._gc()
         fid = secrets.token_urlsafe(12)
         flow = _Flow(id=fid, method=method, deadline=self._clock() + self.ttl)
         if method == "qr":
             if not self._make_legacy:
                 raise AuthError("QR login is not configured")
             auth = self._make_legacy()
-            qr = await auth.qr_start()
+            try:
+                qr = await auth.qr_start()
+            except BaseException:
+                await auth.close()
+                raise
             flow.task = asyncio.create_task(self._run_qr(flow, auth, qr["lp"]))
             self._flows[fid] = flow
             return LoginStart(fid, method, qr["login_url"], qr["qr"], self.ttl)
@@ -136,7 +150,7 @@ class LoginManager:
         flow.state = "done"
 
     async def submit_oauth_code(self, flow_id: str, code: str, state: str) -> LoginStatus:
-        self._gc()
+        await self._gc()
         flow = self._flows.get(flow_id)
         client = self._oauth.get(flow_id)
         if flow is None or client is None or flow.method != "oauth":
@@ -145,13 +159,17 @@ class LoginManager:
             return self._status(flow)
         if not secrets.compare_digest(state or "", flow.oauth_state):
             flow.state, flow.error = "error", "OAuth state mismatch"
+            self._oauth.pop(flow_id, None)
+            await client.close()
             return self._status(flow)
         try:
             await client.exchange_code(code, state=state)
         except (AuthError, CloudError) as e:
             flow.state, flow.error = "error", str(e)[:200]
+            self._oauth.pop(flow_id, None)
             await client.close()
             return self._status(flow)
+        self._oauth.pop(flow_id, None)
         flow.api = OAuthApi(client)
         flow.state = "done"
         return self._status(flow)
@@ -167,7 +185,7 @@ class LoginManager:
         return LoginStatus(f.id, f.method, f.state, f.error)
 
     async def poll(self, flow_id: str) -> LoginStatus:
-        self._gc()
+        await self._gc()
         f = self._flows.get(flow_id)
         if f is None:
             return LoginStatus(flow_id, "qr", "expired", "unknown or expired flow")
@@ -178,16 +196,22 @@ class LoginManager:
         f = self._flows.get(flow_id)
         if f is None or f.state != "done" or f.api is None:
             raise AuthError("login not finished")
+        api, f.api = f.api, None
         self._flows.pop(flow_id, None)
         self._oauth.pop(flow_id, None)
-        return f.api
+        return api
 
     async def cancel(self, flow_id: str) -> None:
         f = self._flows.pop(flow_id, None)
         client = self._oauth.pop(flow_id, None)
         if f and f.task:
             f.task.cancel()
-        if client:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await f.task
+        if f and f.api is not None:
+            await f.api.close()
+            f.api = None
+        if client is not None:
             await client.close()
 
     async def close(self) -> None:

@@ -274,13 +274,23 @@ async def ws_sgcc_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     stored = dict(rt.option("sgcc") or {})
     acct = str(msg.get("account") or "").strip() or str(stored.get("account") or "")
     pwd = _resolve_masked_secret(msg.get("password"), stored.get("password"), keep=bool(msg.get("keep_password")))
+    raw_budget = msg.get("daily_budget", 2)
+    raw_fresh = msg.get("fresh_hours", 8)
+    if (
+        isinstance(raw_budget, bool)
+        or not isinstance(raw_budget, int)
+        or isinstance(raw_fresh, bool)
+        or not isinstance(raw_fresh, int)
+    ):
+        connection.send_error(msg["id"], "invalid_args", "daily_budget and fresh_hours must be integers")
+        return
     saved = {
         "enabled": bool(msg.get("enabled", False)),
         "account": acct,
         "password": pwd,
         "tariff_override": str(msg.get("tariff_override") or "").strip(),
-        "daily_budget": max(1, min(5, int(msg.get("daily_budget", 2)))),
-        "fresh_hours": max(1, min(48, int(msg.get("fresh_hours", 8)))),
+        "daily_budget": max(1, min(5, raw_budget)),
+        "fresh_hours": max(1, min(48, raw_fresh)),
     }
     update_entry_options(hass, rt.entry, sgcc=saved)
     rt.sgcc.start()
@@ -377,6 +387,10 @@ def ws_haier_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     if not host:
         connection.send_error(msg["id"], "invalid_args", "host is required")
         return
+    port = msg.get("port", 56800)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        connection.send_error(msg["id"], "invalid_args", "port must be 1..65535")
+        return
     cur = dict(rt.option("haier") or {})
     devs = [dict(d) for d in (cur.get("devices") or []) if isinstance(d, dict)]
     existing = next((d for d in devs if d.get("host") == host), None)
@@ -387,7 +401,7 @@ def ws_haier_save(hass: HomeAssistant, connection: Any, msg: dict) -> None:
     )
     rec = {
         "host": host,
-        "port": max(1, min(65535, int(msg.get("port", 56800)))),
+        "port": port,
         "mac": str(msg.get("mac") or "").strip(),
         "key": final_key,
         "model": str(msg.get("model") or "LHPA200-1.0HU1").strip(),

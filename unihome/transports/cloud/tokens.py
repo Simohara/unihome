@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -42,14 +43,17 @@ class JsonFileTokenStore:
 
     def _load(self) -> dict[str, Any] | None:
         try:
-            return json.loads(self.path.read_text("utf-8"))
-        except FileNotFoundError:
+            doc = json.loads(self.path.read_text("utf-8"))
+        except (FileNotFoundError, ValueError, UnicodeDecodeError):
             return None
+        return doc if isinstance(doc, dict) else None
 
     def _save(self, data: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, self.path)

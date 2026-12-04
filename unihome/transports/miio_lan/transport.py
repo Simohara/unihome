@@ -356,6 +356,12 @@ class MiioLanTransport(Transport):
             peers[:] = [d for d in peers if d is not dev]
             if not peers:
                 self._by_addr.pop(old_addr, None)
+                for pk in [pk for pk in self._pending if pk[0] == old_addr]:
+                    fut = self._pending.pop(pk)
+                    self._pending.setdefault((new_addr, pk[1]), fut)
+        hfut = self._hello_wait.pop((old_addr, dev.info.did), None)
+        if hfut is not None and not hfut.done():
+            self._hello_wait.setdefault((new_addr, dev.info.did), hfut)
         dev.addr = new_addr
         dev.info.ip = new_addr[0]
         dev.dead_until = 0.0
@@ -785,7 +791,15 @@ class MiioLanTransport(Transport):
                 err = msg.get("error")
                 if err:
                     if isinstance(err, dict):
-                        raise MiioError(int(err.get("code", -1)), str(err.get("message", "")))
+                        raw_code = err.get("code")
+                        if isinstance(raw_code, bool):
+                            err_code = -1
+                        else:
+                            try:
+                                err_code = -1 if raw_code is None else int(raw_code)
+                            except (TypeError, ValueError, OverflowError):
+                                err_code = -1
+                        raise MiioError(err_code, str(err.get("message", "")))
                     raise MiioError(-1, str(err))
                 return msg.get("result")
         if quiet_probe:
@@ -936,7 +950,13 @@ class MiioLanTransport(Transport):
                 if not isinstance(item, dict):
                     continue
                 if "siid" in item and "piid" in item:
-                    idx[(int(item["siid"]), int(item["piid"]))] = item
+                    raw_s, raw_p = item["siid"], item["piid"]
+                    if isinstance(raw_s, bool) or isinstance(raw_p, bool):
+                        continue
+                    try:
+                        idx[(int(raw_s), int(raw_p))] = item
+                    except (TypeError, ValueError, OverflowError):
+                        continue
                 elif fallback_code is None:
                     code = item.get("code")
                     if isinstance(code, int) and not isinstance(code, bool) and code != 0:
@@ -949,7 +969,15 @@ class MiioLanTransport(Transport):
                 out[k] = PropValue(key=k, value=None, code=code, source=self.kind)
             else:
                 raw_code = item.get("code", 0)
-                code = 0 if raw_code is None else int(raw_code)
+                if raw_code is None:
+                    code = 0
+                elif isinstance(raw_code, bool):
+                    code = -1
+                else:
+                    try:
+                        code = int(raw_code)
+                    except (TypeError, ValueError, OverflowError):
+                        code = -1
                 out[k] = PropValue(key=k, value=item.get("value") if with_value else None,
                                    code=code, source=self.kind)
         return out

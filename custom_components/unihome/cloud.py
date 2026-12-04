@@ -741,7 +741,9 @@ class CloudAccountManager:
                 from unihome.transports.cloud.account import new_client_id
 
                 self.client_id = new_client_id()
-            old_central = dict(self.data.get("central") or {}) if preserve_ca else {}
+            raw_central = self.data.get("central")
+            old_central = dict(raw_central) if isinstance(raw_central, Mapping) else {}
+            old_uid = str(self.data.get("user_id") or "")
             try:
                 snap = await self._run_sync(api, region)
             except Exception as exc:
@@ -755,13 +757,19 @@ class CloudAccountManager:
                 }
                 return res
             merged = snapshot_to_dict(snap)
-            if (
-                preserve_ca
-                and isinstance(merged.get("central"), dict)
-                and not merged["central"].get("ca_pem")
-                and old_central.get("ca_pem")
-            ):
-                merged["central"]["ca_pem"] = old_central["ca_pem"]
+            new_uid = str(merged.get("user_id") or "")
+            same_user = not old_uid or not new_uid or old_uid == new_uid
+            if same_user:
+                if (
+                    isinstance(merged.get("central"), dict)
+                    and not merged["central"].get("ca_pem")
+                    and old_central.get("ca_pem")
+                ):
+                    merged["central"]["ca_pem"] = old_central["ca_pem"]
+                elif not merged.get("central") and old_central.get("cert_pem") and old_central.get("key_pem"):
+                    merged["central"] = old_central
+                    if old_central.get("client_id") and not self.client_id:
+                        self.client_id = str(old_central["client_id"])
             self._allow_session = True
             self.data = merged
             old, self.api = self.api, api
@@ -864,7 +872,9 @@ class CloudAccountManager:
         if self.api is None:
             raise LoginError("not logged in to the Xiaomi cloud")
         region = self.data.get("region", "cn")
-        old_central = dict(self.data.get("central") or {})
+        raw_central = self.data.get("central")
+        old_central = dict(raw_central) if isinstance(raw_central, Mapping) else {}
+        old_uid = str(self.data.get("user_id") or "")
         try:
             snap = await self._run_sync(self.api, region)
         except Exception as exc:
@@ -872,7 +882,9 @@ class CloudAccountManager:
                 self.report_auth_error(exc)
             raise LoginError(f"account sync failed: {type(exc).__name__}") from exc
         merged = snapshot_to_dict(snap)
-        if old_central:
+        new_uid = str(merged.get("user_id") or "")
+        same_user = not old_uid or not new_uid or old_uid == new_uid
+        if old_central and same_user:
             if not merged.get("central"):
                 merged["central"] = old_central
             elif not merged["central"].get("ca_pem") and old_central.get("ca_pem"):

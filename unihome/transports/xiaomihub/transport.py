@@ -19,7 +19,7 @@ import math
 import secrets
 import ssl
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -183,12 +183,13 @@ class XiaomiHubTransport(Transport):
     def status(self) -> dict[str, Any]:
         """Small, secret-free summary for the HA panel's "xiaomihub link" card."""
         br = self._hub_bridge or {}
+        st = br.get("status")
         return {
             "state": self._state,
             "broker": self._cand.label if self._cand and self._connected else None,
             "hub_http": self._hub_http_base or None,
             "bridge_online": self._bridge_online,
-            "hub_bridge_connected": (br.get("status") or {}).get("connected"),
+            "hub_bridge_connected": st.get("connected") if isinstance(st, Mapping) else None,
             "nodes": len(self._nodes),
             "error": self._last_error,
         }
@@ -259,7 +260,10 @@ class XiaomiHubTransport(Transport):
         topics = P.Topics(cand.topic_prefix, cand.discovery_prefix)
         ctx = None
         if cand.tls:
-            ctx = ssl.create_default_context(cafile=self.cfg.ca_file or None)
+            try:
+                ctx = await asyncio.to_thread(ssl.create_default_context, cafile=self.cfg.ca_file or None)
+            except (OSError, ssl.SSLError):
+                return None
             if not self.cfg.tls_verify:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
@@ -664,7 +668,14 @@ class XiaomiHubTransport(Transport):
             out.append(PropValue(k, v.value, WRITE_ACCEPTED, source=self.kind))
             waits.append((len(out) - 1, ikey, pw))
         if confirm and waits:
-            done, _ = await asyncio.wait([w.fut for _, _, w in waits], timeout=self.cfg.confirm_timeout_s)
+            try:
+                done, _ = await asyncio.wait([w.fut for _, _, w in waits], timeout=self.cfg.confirm_timeout_s)
+            except BaseException:
+                for _, ikey, w in waits:
+                    self._remove_inflight(ikey, w)
+                    if not w.fut.done():
+                        w.fut.cancel()
+                raise
             for i, ikey, w in waits:
                 if w.fut in done and not w.fut.cancelled():
                     out[i].code = 0
